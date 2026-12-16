@@ -7,12 +7,14 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.personal.lifeos.LifeOsApp
+import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.TxSource
 import com.personal.lifeos.ui.util.Formatters
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 class BankNotificationListenerService : NotificationListenerService() {
@@ -63,16 +65,40 @@ class BankNotificationListenerService : NotificationListenerService() {
         val body = bigText ?: linesText ?: normalText.orEmpty()
         val postTime = statusNotif.postTime.takeIf { it > 0 } ?: System.currentTimeMillis()
 
-        val parsed = BankNotificationParser.parse(
+        val eval = BankNotificationParser.evaluate(
             packageName = pkg,
             title = title,
             body = body,
             receivedAtMs = postTime
         )
 
-        if (parsed == null) {
-            appendLog("${walletMapping.displayName}: dilewati (bukan mutasi nominal / diblokir filter OTP)")
-            return
+        val app = applicationContext as? LifeOsApp ?: return
+
+        val parsed = when (eval) {
+            is BankNotifResult.Ignored -> {
+                appendLog("${walletMapping.displayName}: diabaikan (tanpa nominal / filter OTP)")
+                return
+            }
+            is BankNotifResult.SkippedForInbox -> {
+                appendLog("${walletMapping.displayName}: masuk Kotak Dilewati (${eval.reason})")
+                app.appScope.launch {
+                    app.repository.recordSkippedNotificationIfNew(
+                        SkippedNotificationEntity(
+                            id = UUID.randomUUID().toString(),
+                            packageName = eval.packageName,
+                            walletId = eval.walletId,
+                            walletName = eval.walletDisplayName,
+                            title = eval.title,
+                            body = eval.body,
+                            detectedAmount = eval.detectedAmount,
+                            reason = eval.reason,
+                            receivedAtMs = eval.receivedAtMs
+                        )
+                    )
+                }
+                return
+            }
+            is BankNotifResult.Matched -> eval.parsed
         }
 
         val fingerprint = "${parsed.packageName}|${parsed.amount}|${parsed.type}|${parsed.merchant}"
@@ -80,7 +106,6 @@ class BankNotificationListenerService : NotificationListenerService() {
         if (lastSeen != null && kotlin.math.abs(postTime - lastSeen) < 20_000L) return
         recentFingerprints[fingerprint] = postTime
 
-        val app = applicationContext as? LifeOsApp ?: return
         app.appScope.launch {
             app.repository.ensureSeeded()
 

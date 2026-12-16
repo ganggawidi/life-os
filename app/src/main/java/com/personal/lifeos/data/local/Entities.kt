@@ -72,3 +72,19 @@ object TxSource {
     const val NOTIF_AUTO = "NOTIF_AUTO"
     const val NOTION_IMPORT = "NOTION_IMPORT"
 }
+
+@Entity(
+    tableName = "skipped_notifications",
+    indices = [Index("receivedAtMs")]
+)
+data class SkippedNotificationEntity(
+    @PrimaryKey val id: String,
+    val packageName: String,
+    val walletId: String,
+    val walletName: String,
+    val title: String,
+    val body: String,
+    val detectedAmount: Long?,
+    val reason: String,
+    val receivedAtMs: Long
+)

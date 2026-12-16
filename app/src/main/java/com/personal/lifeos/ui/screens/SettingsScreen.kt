@@ -30,10 +30,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.personal.lifeos.BuildConfig
+import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.ThemeModePref
+import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.notification.BankNotificationListenerService
 import com.personal.lifeos.ui.FinanceUiState
 import com.personal.lifeos.ui.components.CleanCard
+import com.personal.lifeos.ui.util.Formatters
 import com.personal.lifeos.update.AppUpdater
 import com.personal.lifeos.update.ReleaseInfo
 import kotlinx.coroutines.launch
@@ -50,6 +53,9 @@ fun SettingsScreen(
     onSimulateAutoNotification: () -> Unit,
     onImportNotionCsvClick: () -> Unit,
     onExportBackupCsvClick: () -> Unit,
+    onRecordSkipped: (SkippedNotificationEntity, String) -> Unit,
+    onDismissSkipped: (String) -> Unit,
+    onClearAllSkipped: () -> Unit,
     onThemeChange: (ThemeModePref) -> Unit
 ) {
     val context = LocalContext.current
@@ -233,6 +239,51 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+        }
+
+        // 1b. Lapis 3: Kotak Notifikasi Bank Dilewati (Promo / Ambigu)
+        if (state.skippedNotifications.isNotEmpty()) {
+            item {
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Notifikasi Bank Dilewati (${state.skippedNotifications.size})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        OutlinedButton(onClick = onClearAllSkipped) {
+                            Text("Bersihkan")
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    state.skippedNotifications.take(8).forEach { skipped ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "${skipped.walletName} · ${skipped.detectedAmount?.let { Formatters.rupiah(it) } ?: "-"}",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "${skipped.body} (${skipped.reason})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onRecordSkipped(skipped, TxType.EXPENSE) }) {
+                                Text("Catat Keluar")
+                            }
+                            OutlinedButton(onClick = { onRecordSkipped(skipped, TxType.INCOME) }) {
+                                Text("Masuk")
+                            }
+                            OutlinedButton(onClick = { onDismissSkipped(skipped.id) }) {
+                                Text("Abaikan")
+                            }
+                        }
                     }
                 }
             }

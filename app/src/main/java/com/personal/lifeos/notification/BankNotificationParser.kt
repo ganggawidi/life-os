@@ -14,6 +14,21 @@ data class ParsedBankNotification(
     val receivedAtMs: Long
 )
 
+sealed class BankNotifResult {
+    data class Matched(val parsed: ParsedBankNotification) : BankNotifResult()
+    data class SkippedForInbox(
+        val packageName: String,
+        val walletId: String,
+        val walletDisplayName: String,
+        val title: String,
+        val body: String,
+        val detectedAmount: Long?,
+        val reason: String,
+        val receivedAtMs: Long
+    ) : BankNotifResult()
+    data object Ignored : BankNotifResult()
+}
+
 object BankNotificationParser {
 
     data class WalletMapping(val walletId: String, val displayName: String)
@@ -38,8 +53,21 @@ object BankNotificationParser {
         return WHITELISTED_PACKAGES_LOWER[packageName.trim().lowercase()]
     }
 
+    // Lapis Keamanan: blokir 100% pesan OTP/PIN/Password (tidak pernah disimpan bahkan ke kotak dilewati)
     private val SENSITIVE_REGEX = Regex(
         pattern = "\\b(otp|pin|cvv|cvc|token|passcode|password|sandi|kode\\s+rahasia|kode\\s+verifikasi|kode\\s+keamanan|jangan\\s+berikan|verifikasi\\s+login)\\b",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    // Lapis 1 Blacklist Promo: menolak notifikasi marketing/iklan yang mencantumkan nominal Rp
+    private val PROMO_REGEX = Regex(
+        pattern = "\\b(promo|diskon|voucher|kupon|cashback\\s+hingga|cashback\\s+s/d|hemat\\s+hingga|hemat\\s+s/d|buruan|klaim\\s+sekarang|klaim\\s+voucher|undian|menangkan|ajukan\\s+sekarang|limit\\s+hingga|bunga\\s+mulai|cicilan\\s+0%|khusus\\s+hari\\s+ini|spesial\\s+buat|penawaran|gratis\\s+ongkir|cek\\s+sekarang|jangan\\s+lewatkan)\\b",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    // Penanda transaksi pasti (menang terhadap kata promo jika transaksi nyata kebetulan dapat cashback)
+    private val CONFIRMED_TX_REGEX = Regex(
+        pattern = "\\b(pengeluaran|pemasukan|berhasil|sukses|terpotong|diterima|mutasi|pembayaran\\s+berhasil|transaksi\\s+berhasil|transfer\\s+berhasil|top\\s*up\\s+berhasil)\\b",
         option = RegexOption.IGNORE_CASE
     )
 
@@ -49,12 +77,7 @@ object BankNotificationParser {
     )
 
     private val INCOME_REGEX = Regex(
-        pattern = "\\b(pemasukan|diterima|uang\\s+masuk|dana\\s+masuk|transfer\\s+masuk|saldo\\s+masuk|mutasi\\s+kredit|top\\s*up\\s+berhasil|isi\\s+saldo\\s+berhasil|terima\\s+uang|terima\\s+dana|setoran|pencairan|kredit|cr\\b|cashback|refund|pengembalian\\s+dana|bunga\\s+tabungan)\\b",
-        option = RegexOption.IGNORE_CASE
-    )
-
-    private val EXPENSE_REGEX = Regex(
-        pattern = "\\b(pengeluaran|berhasil|pembayaran|bayar|transaksi|transfer\\s+ke|transfer\\s+keluar|uang\\s+keluar|dana\\s+keluar|kirim\\s+uang|pemakaian|terpakai|mutasi\\s+debet|debet|qris|debit|db\\b|keluar|pembelian|belanja|tagihan|tarik\\s+tunai|autodebet|potongan|biaya)\\b",
+        pattern = "\\b(pemasukan|diterima|uang\\s+masuk|dana\\s+masuk|transfer\\s+masuk|saldo\\s+masuk|mutasi\\s+kredit|top\\s*up\\s+berhasil|isi\\s+saldo\\s+berhasil|terima\\s+uang|terima\\s+dana|setoran|pencairan|kredit|cr\\b|cashback\\s+diterima|refund|pengembalian\\s+dana|bunga\\s+tabungan)\\b",
         option = RegexOption.IGNORE_CASE
     )
 
@@ -68,33 +91,50 @@ object BankNotificationParser {
         option = RegexOption.IGNORE_CASE
     )
 
-    fun parse(
+    fun evaluate(
         packageName: String,
         title: String,
         body: String,
         receivedAtMs: Long = System.currentTimeMillis()
-    ): ParsedBankNotification? {
-        val wallet = resolveWallet(packageName) ?: return null
+    ): BankNotifResult {
+        val wallet = resolveWallet(packageName) ?: return BankNotifResult.Ignored
         val combined = "$title $body".replace(Regex("\\s+"), " ").trim()
-        if (combined.isBlank()) return null
+        if (combined.isBlank()) return BankNotifResult.Ignored
 
-        // 1. Blokir ketat lokal semua pesan OTP / PIN / Password / Kode Verifikasi
-        if (SENSITIVE_REGEX.containsMatchIn(combined)) return null
+        // 1. Blokir ketat OTP / PIN / Password -> langsung buang total
+        if (SENSITIVE_REGEX.containsMatchIn(combined)) return BankNotifResult.Ignored
 
-        // 2. Ekstrak nominal Rupiah / IDR
-        val amountMatch = AMOUNT_REGEX.find(combined) ?: return null
-        val amount = parseRupiahToLong(amountMatch.groupValues[1]) ?: return null
-        if (amount <= 0L) return null
+        // 2. Cari nominal Rupiah / IDR
+        val amountMatch = AMOUNT_REGEX.find(combined) ?: return BankNotifResult.Ignored
+        val amount = parseRupiahToLong(amountMatch.groupValues[1]) ?: return BankNotifResult.Ignored
+        if (amount <= 0L) return BankNotifResult.Ignored
 
-        // 3. Klasifikasi arah transaksi (Pemasukan vs Pengeluaran)
+        // 3. Lapis 1 Blacklist Promo: jika tampak seperti promo & bukan konfirmasi mutasi -> masuk Kotak Dilewati (Lapis 3)
+        val looksLikePromo = PROMO_REGEX.containsMatchIn(combined)
+        val hasConfirmedTx = CONFIRMED_TX_REGEX.containsMatchIn(combined)
+        if (looksLikePromo && !hasConfirmedTx) {
+            return BankNotifResult.SkippedForInbox(
+                packageName = packageName,
+                walletId = wallet.walletId,
+                walletDisplayName = wallet.displayName,
+                title = title.ifBlank { wallet.displayName },
+                body = body.ifBlank { combined },
+                detectedAmount = amount,
+                reason = "Diduga promo / penawaran",
+                receivedAtMs = receivedAtMs
+            )
+        }
+
+        // 4. Tangkap Fleksibel: semua notifikasi dari 8 bank yang punya nominal & bukan promo/OTP langsung dicatat!
         val lower = combined.lowercase()
         val hasExplicitExpense = lower.contains("pengeluaran") ||
             lower.contains("transfer ke") ||
             lower.contains("pembayaran") ||
-            lower.contains("pembelian")
+            lower.contains("pembelian") ||
+            lower.contains("terpotong") ||
+            lower.contains("debet") ||
+            lower.contains("debit")
         val isIncome = INCOME_REGEX.containsMatchIn(combined)
-        val isExpense = EXPENSE_REGEX.containsMatchIn(combined)
-        if (!isIncome && !isExpense) return null
 
         val type = if (isIncome && !hasExplicitExpense) {
             TxType.INCOME
@@ -102,7 +142,6 @@ object BankNotificationParser {
             TxType.EXPENSE
         }
 
-        // Tangani pola khusus myBCA Catatan Finansial: "Pengeluaran sebesar IDR 11,000.00 di kategori Belanja."
         val myBcaCategory = MYBCA_CATEGORY_REGEX.find(combined)?.groupValues?.getOrNull(1)?.trim()
 
         val rawMerchant = if (myBcaCategory != null) {
@@ -122,17 +161,28 @@ object BankNotificationParser {
 
         val categoryId = guessCategoryId(myBcaCategory ?: combined, type)
 
-        return ParsedBankNotification(
-            packageName = packageName,
-            walletId = wallet.walletId,
-            walletDisplayName = wallet.displayName,
-            amount = amount,
-            type = type,
-            categoryId = categoryId,
-            merchant = merchant,
-            rawText = combined,
-            receivedAtMs = receivedAtMs
+        return BankNotifResult.Matched(
+            ParsedBankNotification(
+                packageName = packageName,
+                walletId = wallet.walletId,
+                walletDisplayName = wallet.displayName,
+                amount = amount,
+                type = type,
+                categoryId = categoryId,
+                merchant = merchant,
+                rawText = combined,
+                receivedAtMs = receivedAtMs
+            )
         )
+    }
+
+    fun parse(
+        packageName: String,
+        title: String,
+        body: String,
+        receivedAtMs: Long = System.currentTimeMillis()
+    ): ParsedBankNotification? {
+        return (evaluate(packageName, title, body, receivedAtMs) as? BankNotifResult.Matched)?.parsed
     }
 
     fun parseRupiahToLong(raw: String): Long? {

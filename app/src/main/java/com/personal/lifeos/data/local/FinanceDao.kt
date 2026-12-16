@@ -124,4 +124,20 @@ interface FinanceDao {
         reverseBalanceEffect(existing)
         deleteRawTransactionById(txId)
     }
+
+    // Lapis 3: Kotak Notifikasi Bank Dilewati
+    @Query("SELECT * FROM skipped_notifications ORDER BY receivedAtMs DESC LIMIT 30")
+    fun observeSkippedNotifications(): Flow<List<SkippedNotificationEntity>>
+
+    @Query("SELECT * FROM skipped_notifications WHERE receivedAtMs >= :sinceMs")
+    suspend fun getSkippedSince(sinceMs: Long): List<SkippedNotificationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSkippedNotification(item: SkippedNotificationEntity)
+
+    @Query("DELETE FROM skipped_notifications WHERE id = :id")
+    suspend fun deleteSkippedNotificationById(id: String)
+
+    @Query("DELETE FROM skipped_notifications")
+    suspend fun clearAllSkippedNotifications()
 }

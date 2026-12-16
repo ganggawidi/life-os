@@ -10,6 +10,7 @@ import com.personal.lifeos.data.FinanceRepository
 import com.personal.lifeos.data.NotionCsvImporter
 import com.personal.lifeos.data.local.AppPreferences
 import com.personal.lifeos.data.local.CategoryEntity
+import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.ThemeModePref
 import com.personal.lifeos.data.local.TransactionEntity
 import com.personal.lifeos.data.local.TxSource
@@ -54,7 +55,8 @@ data class FinanceUiState(
     val categorySpentThisMonth: Map<String, Long> = emptyMap(),
     val safeToSpendToday: Long = 0L,
     val statusBannerMessage: String? = null,
-    val pendingCsvPreview: PendingCsvPreview? = null
+    val pendingCsvPreview: PendingCsvPreview? = null,
+    val skippedNotifications: List<SkippedNotificationEntity> = emptyList()
 )
 
 private data class FilterState(
@@ -75,10 +77,11 @@ class FinanceViewModel(
     val uiState: StateFlow<FinanceUiState> = combine(
         repository.wallets,
         repository.categories,
-        repository.transactions,
+        combine(repository.transactions, repository.skippedNotifications) { t, s -> t to s },
         combine(prefs.hideBalances, prefs.monthlySavingsTarget, prefs.themeMode) { h, s, t -> Triple(h, s, t) },
         filters
-    ) { wallets, categories, txs, prefTriple, f ->
+    ) { wallets, categories, txAndSkipped, prefTriple, f ->
+        val (txs, skippedNotifs) = txAndSkipped
         val (hide, savingsTarget, theme) = prefTriple
         val totalBal = wallets.sumOf { it.balance }
 
@@ -141,7 +144,8 @@ class FinanceViewModel(
             categorySpentThisMonth = catSpend,
             safeToSpendToday = safeToday,
             statusBannerMessage = f.message,
-            pendingCsvPreview = f.csvPreview
+            pendingCsvPreview = f.csvPreview,
+            skippedNotifications = skippedNotifs
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FinanceUiState())
 
@@ -312,6 +316,33 @@ class FinanceViewModel(
                 message = "Simulasi berhasil: -Rp 28.000 (BRImo - FORE COFFEE) tercatat otomatis."
             )
         }
+    }
+
+    fun recordSkippedNotification(item: SkippedNotificationEntity, asType: String) {
+        val amount = item.detectedAmount ?: return
+        viewModelScope.launch {
+            repository.addTransaction(
+                walletId = item.walletId,
+                categoryId = BankNotificationParser.guessCategoryId(item.body, asType),
+                amount = amount,
+                type = asType,
+                merchant = item.title.ifBlank { item.walletName },
+                note = item.body.take(120),
+                source = TxSource.NOTIF_AUTO,
+                rawNotification = "${item.title} ${item.body}",
+                occurredAt = item.receivedAtMs
+            )
+            repository.dismissSkippedNotification(item.id)
+            filters.value = filters.value.copy(message = "Notifikasi tercatat ke ${item.walletName}.")
+        }
+    }
+
+    fun dismissSkippedNotification(id: String) {
+        viewModelScope.launch { repository.dismissSkippedNotification(id) }
+    }
+
+    fun clearSkippedNotifications() {
+        viewModelScope.launch { repository.clearAllSkippedNotifications() }
     }
 
     class Factory(private val app: LifeOsApp) : ViewModelProvider.Factory {

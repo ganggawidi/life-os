@@ -3,6 +3,7 @@ package com.personal.lifeos.data
 import com.personal.lifeos.data.local.CategoryEntity
 import com.personal.lifeos.data.local.FinanceDao
 import com.personal.lifeos.data.local.LifeOsDatabase
+import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.TransactionEntity
 import com.personal.lifeos.data.local.TxSource
 import com.personal.lifeos.data.local.TxType
@@ -15,6 +16,7 @@ class FinanceRepository(private val dao: FinanceDao) {
     val wallets: Flow<List<WalletEntity>> = dao.observeWallets()
     val categories: Flow<List<CategoryEntity>> = dao.observeCategories()
     val transactions: Flow<List<TransactionEntity>> = dao.observeTransactions()
+    val skippedNotifications: Flow<List<SkippedNotificationEntity>> = dao.observeSkippedNotifications()
 
     suspend fun ensureSeeded() {
         dao.insertWalletsIgnore(LifeOsDatabase.DEFAULT_WALLETS)
@@ -152,5 +154,22 @@ class FinanceRepository(private val dao: FinanceDao) {
         )
         dao.editTransactionAtomic(merged)
         return merged
+    }
+
+    suspend fun recordSkippedNotificationIfNew(item: SkippedNotificationEntity) {
+        val dup = dao.getSkippedSince(item.receivedAtMs - 15_000L).any {
+            it.walletId == item.walletId && it.detectedAmount == item.detectedAmount && it.body == item.body
+        }
+        if (!dup) {
+            dao.insertSkippedNotification(item)
+        }
+    }
+
+    suspend fun dismissSkippedNotification(id: String) {
+        dao.deleteSkippedNotificationById(id)
+    }
+
+    suspend fun clearAllSkippedNotifications() {
+        dao.clearAllSkippedNotifications()
     }
 }

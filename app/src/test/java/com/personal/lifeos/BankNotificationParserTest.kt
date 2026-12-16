@@ -1,10 +1,12 @@
 package com.personal.lifeos
 
 import com.personal.lifeos.data.local.TxType
+import com.personal.lifeos.notification.BankNotifResult
 import com.personal.lifeos.notification.BankNotificationParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BankNotificationParserTest {
@@ -82,5 +84,42 @@ class BankNotificationParserTest {
             "Sudah transfer Rp 100.000 berhasil ya"
         )
         assertNull(wa)
+    }
+
+    @Test
+    fun capturesUnusualBankWordingFlexiblyViaLayer1() {
+        val unusual = BankNotificationParser.evaluate(
+            "id.bni.wondr",
+            "wondr",
+            "Saldo Anda berkurang Rp 45.000 di Warteg Bahari"
+        )
+        assertTrue(unusual is BankNotifResult.Matched)
+        val parsed = (unusual as BankNotifResult.Matched).parsed
+        assertEquals(45_000L, parsed.amount)
+        assertEquals(TxType.EXPENSE, parsed.type)
+        assertEquals("wondr", parsed.walletId)
+    }
+
+    @Test
+    fun routesPromosToSkippedInboxInsteadOfRecording() {
+        val promo = BankNotificationParser.evaluate(
+            "id.dana",
+            "DANA",
+            "Promo khusus hari ini! Diskon Rp 50.000 klaim voucher sekarang."
+        )
+        assertTrue(promo is BankNotifResult.SkippedForInbox)
+        val skipped = promo as BankNotifResult.SkippedForInbox
+        assertEquals(50_000L, skipped.detectedAmount)
+        assertEquals("dana", skipped.walletId)
+    }
+
+    @Test
+    fun otpIsStrictlyIgnoredAndNeverSavedToSkippedInbox() {
+        val otp = BankNotificationParser.evaluate(
+            "id.co.bri.brimo",
+            "BRImo",
+            "Kode OTP 123456 untuk transaksi Rp 200.000"
+        )
+        assertTrue(otp is BankNotifResult.Ignored)
     }
 }

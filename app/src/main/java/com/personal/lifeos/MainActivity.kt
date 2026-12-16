@@ -322,6 +322,9 @@ class MainActivity : ComponentActivity() {
                                 onSimulateAutoNotification = { financeViewModel.simulateBankNotification(this@MainActivity) },
                                 onImportNotionCsvClick = { csvOpenLauncher.launch(arrayOf("*/*")) },
                                 onExportBackupCsvClick = { csvSaveLauncher.launch("life_os_backup.csv") },
+                                onRecordSkipped = financeViewModel::recordSkippedNotification,
+                                onDismissSkipped = financeViewModel::dismissSkippedNotification,
+                                onClearAllSkipped = financeViewModel::clearSkippedNotifications,
                                 onThemeChange = financeViewModel::setThemeMode
                             )
                         } else {
