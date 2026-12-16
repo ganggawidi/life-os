@@ -327,7 +327,7 @@ object GeminiClient {
                 return JSONObject(text)
             }
             lastError = "Gemini API error ($code): ${text.take(220)}"
-            if (code != 404) {
+            if (code != 404 && code != 503 && code != 429) {
                 throw IllegalStateException(lastError)
             }
         }
