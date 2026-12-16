@@ -128,6 +128,8 @@ class MainActivity : ComponentActivity() {
                 var showAddTxSheet by remember { mutableStateOf(false) }
                 var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
                 var editingWallet by remember { mutableStateOf<WalletEntity?>(null) }
+                var showEditWeeklyLimit by remember { mutableStateOf(false) }
+                var showEditMonthlyLimit by remember { mutableStateOf(false) }
 
                 var showAddTodoSheet by remember { mutableStateOf(false) }
                 var editingTodo by remember { mutableStateOf<TodoEntity?>(null) }
@@ -322,6 +324,7 @@ class MainActivity : ComponentActivity() {
                                 onSimulateAutoNotification = { financeViewModel.simulateBankNotification(this@MainActivity) },
                                 onImportNotionCsvClick = { csvOpenLauncher.launch(arrayOf("*/*")) },
                                 onExportBackupCsvClick = { csvSaveLauncher.launch("life_os_backup.csv") },
+                                onRemoveDuplicateCsvClick = financeViewModel::removeDuplicateImportedTransactions,
                                 onRecordSkipped = financeViewModel::recordSkippedNotification,
                                 onDismissSkipped = financeViewModel::dismissSkippedNotification,
                                 onClearAllSkipped = financeViewModel::clearSkippedNotifications,
@@ -335,6 +338,8 @@ class MainActivity : ComponentActivity() {
                                     isNotificationListenerActive = isNotifListenerActive,
                                     onTogglePrivacy = financeViewModel::togglePrivacy,
                                     onOpenNotificationAccessSettings = ::openNotificationAccessSettings,
+                                    onEditWeeklyLimit = { showEditWeeklyLimit = true },
+                                    onEditMonthlyLimit = { showEditMonthlyLimit = true },
                                     onEditWalletBalance = { editingWallet = it },
                                     onEditTransaction = { editingTx = it },
                                     onToggleTodo = productivityViewModel::toggleTodo,
@@ -485,6 +490,30 @@ class MainActivity : ComponentActivity() {
                         onConfirm = { newBal ->
                             financeViewModel.setExactWalletBalance(w.id, newBal)
                             editingWallet = null
+                        }
+                    )
+                }
+
+                if (showEditWeeklyLimit) {
+                    NumberEditDialog(
+                        title = "Target Pengeluaran Mingguan",
+                        initialValue = finState.weeklyExpenseLimit,
+                        onDismiss = { showEditWeeklyLimit = false },
+                        onConfirm = { newLimit ->
+                            financeViewModel.setWeeklyExpenseLimit(newLimit)
+                            showEditWeeklyLimit = false
+                        }
+                    )
+                }
+
+                if (showEditMonthlyLimit) {
+                    NumberEditDialog(
+                        title = "Target Pengeluaran Bulanan",
+                        initialValue = finState.monthlyExpenseLimit,
+                        onDismiss = { showEditMonthlyLimit = false },
+                        onConfirm = { newLimit ->
+                            financeViewModel.setMonthlyExpenseLimit(newLimit)
+                            showEditMonthlyLimit = false
                         }
                     )
                 }

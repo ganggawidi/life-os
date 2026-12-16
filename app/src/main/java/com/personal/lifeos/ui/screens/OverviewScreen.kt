@@ -1,5 +1,6 @@
 package com.personal.lifeos.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.personal.lifeos.data.local.TodoEntity
@@ -44,10 +47,11 @@ import com.personal.lifeos.ui.theme.AmberNoticeDark
 import com.personal.lifeos.ui.theme.AmberNoticeLight
 import com.personal.lifeos.ui.theme.EmeraldPositiveDark
 import com.personal.lifeos.ui.theme.EmeraldPositiveLight
+import com.personal.lifeos.ui.theme.RedNegativeDark
+import com.personal.lifeos.ui.theme.RedNegativeLight
 import com.personal.lifeos.ui.util.Formatters
 import java.time.Instant
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.ZoneId
 
 @Composable
@@ -57,6 +61,8 @@ fun OverviewScreen(
     isNotificationListenerActive: Boolean,
     onTogglePrivacy: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
+    onEditWeeklyLimit: () -> Unit,
+    onEditMonthlyLimit: () -> Unit,
     onEditWalletBalance: (WalletEntity) -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
     onToggleTodo: (TodoEntity) -> Unit,
@@ -66,24 +72,23 @@ fun OverviewScreen(
 ) {
     val dark = isSystemInDarkTheme()
     val positiveColor = if (dark) EmeraldPositiveDark else EmeraldPositiveLight
+    val negativeColor = if (dark) RedNegativeDark else RedNegativeLight
     val noticeColor = if (dark) AmberNoticeDark else AmberNoticeLight
 
     val walletMap = state.wallets.associate { it.id to it.name }
     val categoryMap = state.categories.associate { it.id to it.name }
-    val budgetRemaining = state.totalMonthlyBudget - state.monthExpense
 
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
-    val nowYm = YearMonth.now(zone)
-    val remainingDays = (nowYm.lengthOfMonth() - today.dayOfMonth + 1).coerceAtLeast(1)
 
-    // Safe-to-Spend yang ikut memperhitungkan tagihan aktif di Bill Radar bulan ini
-    val billsDueThisMonth = prodState.activeBills.filter { r ->
-        YearMonth.from(Instant.ofEpochMilli(r.triggerAtEpochMs).atZone(zone)) == nowYm
-    }.sumOf { it.billAmount ?: 0L }
-
-    val smartSafeToSpend = ((state.totalBalance - state.monthlySavingsTarget - billsDueThisMonth)
-        .coerceAtLeast(0L)) / remainingDays
+    val weekRemaining = state.weeklyExpenseLimit - state.weekExpense
+    val monthRemaining = state.monthlyExpenseLimit - state.monthExpense
+    val weekProgress = if (state.weeklyExpenseLimit > 0L) {
+        (state.weekExpense.toFloat() / state.weeklyExpenseLimit.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val monthProgress = if (state.monthlyExpenseLimit > 0L) {
+        (state.monthExpense.toFloat() / state.monthlyExpenseLimit.toFloat()).coerceIn(0f, 1f)
+    } else 0f
 
     val todayEvents = remember(prodState.monthCalendarEvents, today) {
         val start = today.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -107,7 +112,7 @@ fun OverviewScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Total Balance + Smart Safe-to-Spend
+        // 1. Total Saldo Bersih + Pengeluaran Hari Ini / Minggu Ini / Bulan Ini
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -144,22 +149,124 @@ fun OverviewScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     MetricColumn(
-                        label = "Aman Hari Ini",
-                        value = Formatters.rupiah(smartSafeToSpend, hide = state.hideBalances)
+                        label = "Hari Ini",
+                        value = Formatters.rupiah(state.todayExpense, hide = state.hideBalances)
                     )
                     MetricColumn(
-                        label = "Keluar Bulan Ini",
+                        label = "Minggu Ini",
+                        value = Formatters.rupiah(state.weekExpense, hide = state.hideBalances)
+                    )
+                    MetricColumn(
+                        label = "Bulan Ini",
                         value = Formatters.rupiah(state.monthExpense, hide = state.hideBalances)
-                    )
-                    MetricColumn(
-                        label = "Sisa Budget",
-                        value = Formatters.rupiah(budgetRemaining, hide = state.hideBalances)
                     )
                 }
             }
         }
 
-        // 2. Auto-Notifikasi Live Status Card
+        // 2. Target & Sisa Pengeluaran (Mingguan 500rb & Bulanan 2jt)
+        item {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Batas Pengeluaran", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(12.dp))
+
+                // Mingguan
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onEditWeeklyLimit)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Column {
+                            Text(
+                                text = "Minggu Ini (Target ${Formatters.rupiah(state.weeklyExpenseLimit, hide = state.hideBalances)})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Terpakai ${Formatters.rupiah(state.weekExpense, hide = state.hideBalances)}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = if (weekRemaining >= 0L) "Sisa" else "Melebihi",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = Formatters.rupiah(kotlin.math.abs(weekRemaining), hide = state.hideBalances),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (weekRemaining >= 0L) positiveColor else negativeColor
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { weekProgress },
+                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                        color = if (weekRemaining >= 0L) MaterialTheme.colorScheme.primary else negativeColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        strokeCap = StrokeCap.Round
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(14.dp))
+
+                // Bulanan
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onEditMonthlyLimit)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Column {
+                            Text(
+                                text = "Bulan Ini (Target ${Formatters.rupiah(state.monthlyExpenseLimit, hide = state.hideBalances)})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Terpakai ${Formatters.rupiah(state.monthExpense, hide = state.hideBalances)}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = if (monthRemaining >= 0L) "Sisa" else "Melebihi",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = Formatters.rupiah(kotlin.math.abs(monthRemaining), hide = state.hideBalances),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (monthRemaining >= 0L) positiveColor else negativeColor
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { monthProgress },
+                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                        color = if (monthRemaining >= 0L) MaterialTheme.colorScheme.primary else negativeColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        strokeCap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+
+        // 3. Auto-Notifikasi Live Status Card
         item {
             CleanCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -198,7 +305,7 @@ fun OverviewScreen(
             }
         }
 
-        // 3. Fokus, Agenda & Tagihan Hari Ini
+        // 4. Fokus, Agenda & Tagihan Hari Ini
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -260,7 +367,7 @@ fun OverviewScreen(
             }
         }
 
-        // 4. Horizontal Wallets Strip
+        // 5. Horizontal Wallets Strip
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -291,7 +398,7 @@ fun OverviewScreen(
             }
         }
 
-        // 5. Recent Transactions
+        // 6. Recent Transactions
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Row(

@@ -53,6 +53,7 @@ fun SettingsScreen(
     onSimulateAutoNotification: () -> Unit,
     onImportNotionCsvClick: () -> Unit,
     onExportBackupCsvClick: () -> Unit,
+    onRemoveDuplicateCsvClick: () -> Unit,
     onRecordSkipped: (SkippedNotificationEntity, String) -> Unit,
     onDismissSkipped: (String) -> Unit,
     onClearAllSkipped: () -> Unit,
@@ -313,6 +314,13 @@ fun SettingsScreen(
                     ) {
                         Text("Export CSV")
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onRemoveDuplicateCsvClick,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Hapus Duplikat Import CSV")
                 }
             }
         }

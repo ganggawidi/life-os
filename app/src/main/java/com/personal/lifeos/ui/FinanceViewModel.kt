@@ -26,9 +26,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 
 data class PendingCsvPreview(
     val rawCsv: String,
@@ -44,11 +47,15 @@ data class FinanceUiState(
     val filteredTransactions: List<TransactionEntity> = emptyList(),
     val hideBalances: Boolean = false,
     val monthlySavingsTarget: Long = 1_000_000L,
+    val weeklyExpenseLimit: Long = 500_000L,
+    val monthlyExpenseLimit: Long = 2_000_000L,
     val themeMode: ThemeModePref = ThemeModePref.SYSTEM,
     val searchQuery: String = "",
     val typeFilter: String = "ALL", // ALL, EXPENSE, INCOME, TRANSFER, NOTIF_AUTO
     val walletFilter: String = "ALL",
     val totalBalance: Long = 0L,
+    val todayExpense: Long = 0L,
+    val weekExpense: Long = 0L,
     val monthExpense: Long = 0L,
     val monthIncome: Long = 0L,
     val totalMonthlyBudget: Long = 0L,
@@ -67,6 +74,14 @@ private data class FilterState(
     val csvPreview: PendingCsvPreview? = null
 )
 
+private data class PrefSnapshot(
+    val hideBalances: Boolean,
+    val savingsTarget: Long,
+    val weeklyLimit: Long,
+    val monthlyLimit: Long,
+    val themeMode: ThemeModePref
+)
+
 class FinanceViewModel(
     private val repository: FinanceRepository,
     private val prefs: AppPreferences
@@ -74,35 +89,52 @@ class FinanceViewModel(
 
     private val filters = MutableStateFlow(FilterState())
 
+    private val prefFlow = combine(
+        prefs.hideBalances,
+        prefs.monthlySavingsTarget,
+        prefs.weeklyExpenseLimit,
+        prefs.monthlyExpenseLimit,
+        prefs.themeMode
+    ) { h, s, w, m, t -> PrefSnapshot(h, s, w, m, t) }
+
     val uiState: StateFlow<FinanceUiState> = combine(
         repository.wallets,
         repository.categories,
         combine(repository.transactions, repository.skippedNotifications) { t, s -> t to s },
-        combine(prefs.hideBalances, prefs.monthlySavingsTarget, prefs.themeMode) { h, s, t -> Triple(h, s, t) },
+        prefFlow,
         filters
-    ) { wallets, categories, txAndSkipped, prefTriple, f ->
+    ) { wallets, categories, txAndSkipped, prefSnap, f ->
         val (txs, skippedNotifs) = txAndSkipped
-        val (hide, savingsTarget, theme) = prefTriple
+        val hide = prefSnap.hideBalances
+        val savingsTarget = prefSnap.savingsTarget
+        val theme = prefSnap.themeMode
         val totalBal = wallets.sumOf { it.balance }
 
         val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
         val nowYm = YearMonth.now(zone)
-        val todayDay = java.time.LocalDate.now(zone).dayOfMonth
-        val remainingDays = (nowYm.lengthOfMonth() - todayDay + 1).coerceAtLeast(1)
+        val weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val weekEnd = weekStart.plusDays(6)
+        val remainingDays = (nowYm.lengthOfMonth() - today.dayOfMonth + 1).coerceAtLeast(1)
 
+        var dExpense = 0L
+        var wExpense = 0L
         var mExpense = 0L
         var mIncome = 0L
         val catSpend = mutableMapOf<String, Long>()
 
         for (tx in txs) {
-            val ym = YearMonth.from(Instant.ofEpochMilli(tx.occurredAt).atZone(zone))
-            if (ym == nowYm) {
-                if (tx.type == TxType.EXPENSE) {
+            val txDate = Instant.ofEpochMilli(tx.occurredAt).atZone(zone).toLocalDate()
+            val ym = YearMonth.from(txDate)
+            if (tx.type == TxType.EXPENSE) {
+                if (txDate == today) dExpense += tx.amount
+                if (!txDate.isBefore(weekStart) && !txDate.isAfter(weekEnd)) wExpense += tx.amount
+                if (ym == nowYm) {
                     mExpense += tx.amount
                     catSpend[tx.categoryId] = (catSpend[tx.categoryId] ?: 0L) + tx.amount
-                } else if (tx.type == TxType.INCOME) {
-                    mIncome += tx.amount
                 }
+            } else if (tx.type == TxType.INCOME && ym == nowYm) {
+                mIncome += tx.amount
             }
         }
 
@@ -133,11 +165,15 @@ class FinanceViewModel(
             filteredTransactions = filtered,
             hideBalances = hide,
             monthlySavingsTarget = savingsTarget,
+            weeklyExpenseLimit = prefSnap.weeklyLimit,
+            monthlyExpenseLimit = prefSnap.monthlyLimit,
             themeMode = theme,
             searchQuery = f.query,
             typeFilter = f.typeFilter,
             walletFilter = f.walletFilter,
             totalBalance = totalBal,
+            todayExpense = dExpense,
+            weekExpense = wExpense,
             monthExpense = mExpense,
             monthIncome = mIncome,
             totalMonthlyBudget = totalBudget,
@@ -152,6 +188,39 @@ class FinanceViewModel(
     fun togglePrivacy() = prefs.togglePrivacyMode()
     fun setThemeMode(mode: ThemeModePref) = prefs.setThemeMode(mode)
     fun setSavingsTarget(amount: Long) = prefs.setMonthlySavingsTarget(amount)
+    fun setWeeklyExpenseLimit(amount: Long) = prefs.setWeeklyExpenseLimit(amount)
+    fun setMonthlyExpenseLimit(amount: Long) = prefs.setMonthlyExpenseLimit(amount)
+
+    /**
+     * Menghapus transaksi duplikat (tanggal hari, merchant, nominal, dan tipe yang sama persis)
+     * tanpa mengubah saldo dompet saat ini (khusus membersihkan impor CSV yang ganda).
+     */
+    fun removeDuplicateImportedTransactions() {
+        viewModelScope.launch {
+            val removedCount = withContext(Dispatchers.IO) {
+                val zone = ZoneId.systemDefault()
+                val all = repository.getAllTransactionsSnapshot()
+                val seen = HashSet<String>()
+                var removed = 0
+                for (tx in all) {
+                    val dayKey = Instant.ofEpochMilli(tx.occurredAt).atZone(zone).toLocalDate().toString()
+                    val sig = "$dayKey|${tx.type}|${tx.amount}|${tx.merchant.trim().lowercase()}"
+                    if (!seen.add(sig) && tx.source == TxSource.NOTION_IMPORT) {
+                        repository.deleteTransactionRawOnly(tx.id)
+                        removed++
+                    }
+                }
+                removed
+            }
+            filters.value = filters.value.copy(
+                message = if (removedCount > 0) {
+                    "Berhasil menghapus $removedCount transaksi duplikat CSV."
+                } else {
+                    "Tidak ditemukan transaksi duplikat CSV."
+                }
+            )
+        }
+    }
 
     fun setSearchQuery(q: String) {
         filters.value = filters.value.copy(query = q)

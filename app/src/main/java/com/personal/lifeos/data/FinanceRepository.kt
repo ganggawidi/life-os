@@ -65,6 +65,10 @@ class FinanceRepository(private val dao: FinanceDao) {
         dao.deleteTransactionAtomic(id)
     }
 
+    suspend fun deleteTransactionRawOnly(id: String) {
+        dao.deleteRawTransactionById(id)
+    }
+
     suspend fun setWalletBalance(walletId: String, exactBalance: Long) {
         dao.setExactWalletBalance(walletId, exactBalance)
     }
