@@ -1,0 +1,222 @@
+package com.personal.lifeos.ui
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.personal.lifeos.LifeOsApp
+import com.personal.lifeos.ai.AiToolExecutor
+import com.personal.lifeos.ai.GeminiClient
+import com.personal.lifeos.ai.ScannedReceiptItem
+import com.personal.lifeos.ai.SmartScanResult
+import com.personal.lifeos.data.local.AiMessageEntity
+import com.personal.lifeos.data.local.ReceiptLineItemEntity
+import com.personal.lifeos.data.local.TxSource
+import com.personal.lifeos.data.local.TxType
+import com.personal.lifeos.data.local.WearableActivityEntity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+data class AiUiState(
+    val messages: List<AiMessageEntity> = emptyList(),
+    val isSending: Boolean = false,
+    val isScanningImage: Boolean = false,
+    val pendingScanResult: SmartScanResult? = null,
+    val scanError: String? = null,
+    val hasApiKey: Boolean = false,
+    val proactiveBriefingsEnabled: Boolean = true
+)
+
+private data class AiTransient(
+    val isSending: Boolean = false,
+    val isScanning: Boolean = false,
+    val scanResult: SmartScanResult? = null,
+    val scanError: String? = null
+)
+
+class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
+
+    private val dao = app.database.aiAndReceiptDao()
+    private val toolExecutor = AiToolExecutor(app)
+    private val transient = MutableStateFlow(AiTransient())
+
+    val uiState: StateFlow<AiUiState> = combine(
+        dao.observeMessages(),
+        app.preferences.geminiApiKey,
+        app.preferences.proactiveBriefingsEnabled,
+        transient
+    ) { msgs, key, proactive, tr ->
+        AiUiState(
+            messages = msgs,
+            isSending = tr.isSending,
+            isScanningImage = tr.isScanning,
+            pendingScanResult = tr.scanResult,
+            scanError = tr.scanError,
+            hasApiKey = key.isNotBlank(),
+            proactiveBriefingsEnabled = proactive
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AiUiState())
+
+    fun setGeminiApiKey(key: String) {
+        app.preferences.setGeminiApiKey(key)
+    }
+
+    fun setProactiveBriefingsEnabled(enabled: Boolean) {
+        app.preferences.setProactiveBriefingsEnabled(enabled)
+        if (enabled) {
+            com.personal.lifeos.ai.ProactiveBriefingWorker.scheduleAll(app)
+        } else {
+            com.personal.lifeos.ai.ProactiveBriefingWorker.cancelAll(app)
+        }
+    }
+
+    fun clearChat() {
+        viewModelScope.launch { dao.clearConversation() }
+    }
+
+    fun clearScanState() {
+        transient.value = transient.value.copy(scanResult = null, scanError = null, isScanning = false)
+    }
+
+    fun sendUserPrompt(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty() || transient.value.isSending) return
+
+        viewModelScope.launch {
+            dao.insertMessage(
+                AiMessageEntity(
+                    id = UUID.randomUUID().toString(),
+                    isUser = true,
+                    content = clean
+                )
+            )
+            transient.value = transient.value.copy(isSending = true)
+
+            val history = dao.getRecentMessagesSnapshot()
+                .reversed()
+                .dropLast(1)
+                .map { it.isUser to it.content }
+
+            val apiKey = app.preferences.geminiApiKey.value
+            val result = GeminiClient.chatWithTools(
+                apiKey = apiKey,
+                userMessage = clean,
+                recentHistory = history,
+                toolExecutor = toolExecutor::execute
+            )
+
+            result.onSuccess { res ->
+                dao.insertMessage(
+                    AiMessageEntity(
+                        id = UUID.randomUUID().toString(),
+                        isUser = false,
+                        content = res.replyText,
+                        actionSummary = res.actionSummaries.joinToString(" · ")
+                    )
+                )
+            }.onFailure { err ->
+                dao.insertMessage(
+                    AiMessageEntity(
+                        id = UUID.randomUUID().toString(),
+                        isUser = false,
+                        content = err.message ?: "Terjadi kesalahan saat menghubungi Gemini AI."
+                    )
+                )
+            }
+            transient.value = transient.value.copy(isSending = false)
+        }
+    }
+
+    fun analyzeImageUri(context: Context, uri: Uri) {
+        transient.value = transient.value.copy(isScanning = true, scanResult = null, scanError = null)
+        viewModelScope.launch {
+            val apiKey = app.preferences.geminiApiKey.value
+            val compressed = GeminiClient.compressUriToBase64Jpeg(context, uri)
+            compressed.onFailure { err ->
+                transient.value = transient.value.copy(isScanning = false, scanError = err.message)
+                return@launch
+            }
+            val b64 = compressed.getOrThrow()
+            val analyzed = GeminiClient.analyzeSmartImage(apiKey, b64)
+            analyzed.onSuccess { res ->
+                transient.value = transient.value.copy(isScanning = false, scanResult = res, scanError = null)
+            }.onFailure { err ->
+                transient.value = transient.value.copy(isScanning = false, scanError = err.message)
+            }
+        }
+    }
+
+    fun confirmSaveScannedReceipt(
+        merchant: String,
+        totalAmount: Long,
+        walletId: String,
+        categoryId: String,
+        note: String,
+        items: List<ScannedReceiptItem>
+    ) {
+        if (totalAmount <= 0L) return
+        viewModelScope.launch {
+            val itemNote = if (items.isNotEmpty()) {
+                val summary = items.joinToString(", ") { "${it.name} (${it.quantity}x)" }
+                if (note.isNotBlank()) "$note · $summary" else summary
+            } else note
+
+            val savedTx = app.repository.addTransaction(
+                walletId = walletId,
+                categoryId = categoryId,
+                amount = totalAmount,
+                type = TxType.EXPENSE,
+                merchant = merchant,
+                note = itemNote.take(240),
+                source = TxSource.MANUAL
+            )
+
+            if (items.isNotEmpty()) {
+                val entities = items.map { item ->
+                    ReceiptLineItemEntity(
+                        id = UUID.randomUUID().toString(),
+                        transactionId = savedTx.id,
+                        itemName = item.name,
+                        quantity = item.quantity,
+                        unitPrice = item.unitPrice,
+                        subtotal = item.subtotal
+                    )
+                }
+                dao.insertLineItems(entities)
+            }
+            clearScanState()
+        }
+    }
+
+    fun confirmSaveScannedHuaweiWorkout(workout: SmartScanResult.HuaweiWorkout) {
+        viewModelScope.launch {
+            val entity = WearableActivityEntity(
+                id = "huawei_scan_${UUID.randomUUID().toString().take(8)}",
+                title = workout.title,
+                sportType = workout.sportType,
+                durationSeconds = workout.durationMinutes * 60,
+                distanceMeters = workout.distanceKm * 1000.0,
+                caloriesKcal = workout.caloriesKcal,
+                avgHeartRateBpm = workout.avgHeartRateBpm,
+                maxHeartRateBpm = workout.maxHeartRateBpm,
+                startedAtEpochMs = System.currentTimeMillis(),
+                source = "Huawei Health · AI Scan"
+            )
+            app.gymRepository.saveWearableActivities(listOf(entity))
+            clearScanState()
+        }
+    }
+
+    class Factory(private val app: LifeOsApp) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return AiAssistantViewModel(app) as T
+        }
+    }
+}

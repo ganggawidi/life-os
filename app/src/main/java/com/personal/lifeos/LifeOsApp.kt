@@ -29,6 +29,10 @@ class LifeOsApp : Application() {
         super.onCreate()
         AutoFinanceNotifier.ensureChannel(this)
         ReminderScheduler.ensureChannels(this)
+        com.personal.lifeos.ai.ProactiveBriefingWorker.ensureChannel(this)
+        if (preferences.proactiveBriefingsEnabled.value) {
+            com.personal.lifeos.ai.ProactiveBriefingWorker.scheduleAll(this)
+        }
         com.personal.lifeos.notification.BankNotificationListenerService.requestRebindIfEnabled(this)
         appScope.launch {
             repository.ensureSeeded()

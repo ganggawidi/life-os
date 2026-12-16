@@ -32,7 +32,10 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -78,10 +81,13 @@ import com.personal.lifeos.health.StravaSyncManager
 import com.personal.lifeos.notification.AutoFinanceNotifier
 import com.personal.lifeos.notification.BankNotificationListenerService
 import com.personal.lifeos.reminder.ReminderScheduler
+import com.personal.lifeos.ui.AiAssistantViewModel
 import com.personal.lifeos.ui.FinanceViewModel
 import com.personal.lifeos.ui.GymViewModel
 import com.personal.lifeos.ui.ProductivityViewModel
+import com.personal.lifeos.ui.components.SmartScannerSheet
 import com.personal.lifeos.ui.components.TransactionEditorSheet
+import com.personal.lifeos.ui.screens.AiAssistantScreen
 import com.personal.lifeos.ui.screens.CalendarEventCreatorSheet
 import com.personal.lifeos.ui.screens.CalendarScreen
 import com.personal.lifeos.ui.screens.GymScreen
@@ -112,8 +118,13 @@ class MainActivity : ComponentActivity() {
         GymViewModel.Factory(application as LifeOsApp)
     }
 
+    private val aiViewModel: AiAssistantViewModel by viewModels {
+        AiAssistantViewModel.Factory(application as LifeOsApp)
+    }
+
     private val pendingEditTxId = MutableStateFlow<String?>(null)
     private val pendingStravaCode = MutableStateFlow<String?>(null)
+    private val pendingSharedImageUri = MutableStateFlow<Uri?>(null)
 
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,19 +136,26 @@ class MainActivity : ComponentActivity() {
         StravaSyncManager.extractCodeFromCallbackUri(intent?.data)?.let {
             pendingStravaCode.value = it
         }
+        extractSharedImageUri(intent)?.let {
+            pendingSharedImageUri.value = it
+        }
 
         setContent {
             val finState by financeViewModel.uiState.collectAsStateWithLifecycle()
             val prodState by productivityViewModel.uiState.collectAsStateWithLifecycle()
             val gymState by gymViewModel.uiState.collectAsStateWithLifecycle()
+            val aiState by aiViewModel.uiState.collectAsStateWithLifecycle()
             val deepLinkTxId by pendingEditTxId.collectAsStateWithLifecycle()
             val stravaCode by pendingStravaCode.collectAsStateWithLifecycle()
+            val sharedImgUri by pendingSharedImageUri.collectAsStateWithLifecycle()
 
             LifeOsTheme(themePref = finState.themeMode) {
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
                 var financeSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Mutasi, 1 = Dompet & Budget
                 var scheduleSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Kalender, 1 = Reminder & Bill Radar
                 var showSettingsPage by rememberSaveable { mutableStateOf(false) }
+                var showAiPage by rememberSaveable { mutableStateOf(false) }
+                var showScannerSheet by remember { mutableStateOf(false) }
 
                 var showAddTxSheet by remember { mutableStateOf(false) }
                 var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
@@ -155,8 +173,9 @@ class MainActivity : ComponentActivity() {
 
                 val snackbarHostState = remember { SnackbarHostState() }
 
-                BackHandler(enabled = showSettingsPage) {
+                BackHandler(enabled = showSettingsPage || showAiPage) {
                     showSettingsPage = false
+                    showAiPage = false
                 }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -194,8 +213,16 @@ class MainActivity : ComponentActivity() {
                     val code = stravaCode ?: return@LaunchedEffect
                     selectedTab = 4
                     showSettingsPage = false
+                    showAiPage = false
                     gymViewModel.handleStravaOAuthCode(code)
                     pendingStravaCode.value = null
+                }
+
+                LaunchedEffect(sharedImgUri) {
+                    val uri = sharedImgUri ?: return@LaunchedEffect
+                    showScannerSheet = true
+                    aiViewModel.analyzeImageUri(this@MainActivity, uri)
+                    pendingSharedImageUri.value = null
                 }
 
                 LaunchedEffect(finState.statusBannerMessage) {
@@ -247,19 +274,43 @@ class MainActivity : ComponentActivity() {
                         TopAppBar(
                             title = {
                                 Text(
-                                    text = if (showSettingsPage) "Sistem & Pembaruan" else tabTitles[selectedTab],
+                                    text = when {
+                                        showSettingsPage -> "Sistem & Pembaruan"
+                                        showAiPage -> "Personal AI"
+                                        else -> tabTitles[selectedTab]
+                                    },
                                     style = MaterialTheme.typography.titleLarge
                                 )
                             },
                             navigationIcon = {
-                                if (showSettingsPage) {
-                                    IconButton(onClick = { showSettingsPage = false }) {
+                                if (showSettingsPage || showAiPage) {
+                                    IconButton(
+                                        onClick = {
+                                            showSettingsPage = false
+                                            showAiPage = false
+                                        }
+                                    ) {
                                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
                                     }
                                 }
                             },
                             actions = {
-                                if (!showSettingsPage) {
+                                if (showAiPage) {
+                                    IconButton(onClick = aiViewModel::clearChat) {
+                                        Icon(Icons.Outlined.DeleteSweep, contentDescription = "Bersihkan Chat")
+                                    }
+                                } else if (!showSettingsPage) {
+                                    IconButton(
+                                        onClick = {
+                                            aiViewModel.clearScanState()
+                                            showScannerSheet = true
+                                        }
+                                    ) {
+                                        Icon(Icons.Outlined.DocumentScanner, contentDescription = "Scan Struk / Huawei Health")
+                                    }
+                                    IconButton(onClick = { showAiPage = true }) {
+                                        Icon(Icons.Outlined.Forum, contentDescription = "Personal AI")
+                                    }
                                     IconButton(onClick = { showSettingsPage = true }) {
                                         Icon(Icons.Outlined.Tune, contentDescription = "Sistem & Update")
                                     }
@@ -273,6 +324,7 @@ class MainActivity : ComponentActivity() {
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     floatingActionButton = {
                         val showFab = !showSettingsPage &&
+                            !showAiPage &&
                             !(selectedTab == 1 && financeSubTab == 1) &&
                             selectedTab != 4
                         if (showFab) {
@@ -307,7 +359,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     bottomBar = {
-                        if (!showSettingsPage) {
+                        if (!showSettingsPage && !showAiPage) {
                             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                                 NavigationBarItem(
                                     selected = selectedTab == 0,
@@ -362,7 +414,24 @@ class MainActivity : ComponentActivity() {
                                 onRecordSkipped = financeViewModel::recordSkippedNotification,
                                 onDismissSkipped = financeViewModel::dismissSkippedNotification,
                                 onClearAllSkipped = financeViewModel::clearSkippedNotifications,
+                                hasGeminiKey = aiState.hasApiKey,
+                                proactiveBriefingsEnabled = aiState.proactiveBriefingsEnabled,
+                                onSaveGeminiKey = aiViewModel::setGeminiApiKey,
+                                onToggleProactiveBriefings = aiViewModel::setProactiveBriefingsEnabled,
                                 onThemeChange = financeViewModel::setThemeMode
+                            )
+                        } else if (showAiPage) {
+                            AiAssistantScreen(
+                                state = aiState,
+                                onSendPrompt = aiViewModel::sendUserPrompt,
+                                onOpenScanner = {
+                                    aiViewModel.clearScanState()
+                                    showScannerSheet = true
+                                },
+                                onOpenSettingsForKey = {
+                                    showAiPage = false
+                                    showSettingsPage = true
+                                }
                             )
                         } else {
                             when (selectedTab) {
@@ -494,7 +563,11 @@ class MainActivity : ComponentActivity() {
                                 }
                                 4 -> GymScreen(
                                     state = gymState,
-                                    viewModel = gymViewModel
+                                    viewModel = gymViewModel,
+                                    onOpenHuaweiHealthScanner = {
+                                        aiViewModel.clearScanState()
+                                        showScannerSheet = true
+                                    }
                                 )
                             }
                         }
@@ -502,6 +575,21 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // Modal Sheets & Dialogs
+                if (showScannerSheet) {
+                    SmartScannerSheet(
+                        aiState = aiState,
+                        wallets = finState.wallets,
+                        categories = finState.categories,
+                        onDismiss = {
+                            showScannerSheet = false
+                            aiViewModel.clearScanState()
+                        },
+                        onAnalyzeUri = { uri -> aiViewModel.analyzeImageUri(this@MainActivity, uri) },
+                        onSaveReceipt = aiViewModel::confirmSaveScannedReceipt,
+                        onSaveHuaweiWorkout = aiViewModel::confirmSaveScannedHuaweiWorkout
+                    )
+                }
+
                 if (showAddTxSheet || editingTx != null) {
                     TransactionEditorSheet(
                         existing = editingTx,
@@ -655,6 +743,20 @@ class MainActivity : ComponentActivity() {
         }
         StravaSyncManager.extractCodeFromCallbackUri(intent.data)?.let {
             pendingStravaCode.value = it
+        }
+        extractSharedImageUri(intent)?.let {
+            pendingSharedImageUri.value = it
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSharedImageUri(intent: Intent?): Uri? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        if (intent.type?.startsWith("image/") != true) return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
         }
     }
 

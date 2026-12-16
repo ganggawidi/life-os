@@ -39,6 +39,12 @@
                     android:host="lifeos.local"
                     android:pathPrefix="/strava" />
             </intent-filter>
+            <!-- Share Target: Terima Gambar Struk Bank/Belanja & Ringkasan Huawei Health -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
 
         <!-- Auto-Notification Listener untuk 8 Bank & E-Wallet Indonesia -->

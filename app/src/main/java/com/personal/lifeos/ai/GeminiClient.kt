@@ -1,0 +1,430 @@
+package com.personal.lifeos.ai
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.ZonedDateTime
+
+data class ScannedReceiptItem(
+    val name: String,
+    val quantity: Int,
+    val unitPrice: Long,
+    val subtotal: Long
+)
+
+sealed class SmartScanResult {
+    data class Receipt(
+        val merchant: String,
+        val totalAmount: Long,
+        val walletId: String,
+        val categoryId: String,
+        val note: String,
+        val items: List<ScannedReceiptItem>
+    ) : SmartScanResult()
+
+    data class HuaweiWorkout(
+        val title: String,
+        val sportType: String,
+        val durationMinutes: Int,
+        val caloriesKcal: Int,
+        val distanceKm: Double,
+        val avgHeartRateBpm: Int?,
+        val maxHeartRateBpm: Int?
+    ) : SmartScanResult()
+}
+
+data class AiChatResult(
+    val replyText: String,
+    val actionSummaries: List<String>
+)
+
+object GeminiClient {
+
+    private const val MODEL = "gemini-2.5-flash"
+
+    fun compressUriToBase64Jpeg(context: Context, uri: Uri, maxDim: Int = 1280): Result<String> = runCatching {
+        val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Gagal membaca gambar.")
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        val largest = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        var sample = 1
+        while (largest / sample > maxDim) sample *= 2
+
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+            ?: throw IllegalStateException("Format gambar tidak didukung.")
+
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        bmp.recycle()
+        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
+
+    suspend fun analyzeSmartImage(
+        apiKey: String,
+        imageBase64: String
+    ): Result<SmartScanResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (apiKey.isBlank()) {
+                throw IllegalStateException("Masukkan Gemini API Key gratis di menu Sistem terlebih dahulu.")
+            }
+
+            val prompt = """
+                Analisis gambar ini. Ada 2 kemungkinan jenis gambar:
+                1. "RECEIPT" = struk belanja fisik (minimarket, restoran, kafe, apotek) ATAU bukti transfer/QRIS bank/e-wallet Indonesia (myBCA, BRImo, OVO, GoPay, DANA, Jago, SeaBank, wondr).
+                2. "HUAWEI_WORKOUT" = screenshot ringkasan olahraga/latihan dari Huawei Health / Watch Fit 4 / Strava.
+
+                Kembalikan HANYA JSON valid dengan skema persis berikut:
+                Jika RECEIPT:
+                {
+                  "kind": "RECEIPT",
+                  "merchant": "nama toko atau penerima",
+                  "total_amount": 50000,
+                  "wallet_id": "pilih satu: mybca, brimo, jago, seabank, wondr, gopay, ovo, dana, cash",
+                  "category_id": "pilih satu: cat_food, cat_transport, cat_bills, cat_shopping, cat_laundry, cat_personal_care, cat_health, cat_entertainment, cat_other",
+                  "note": "ringkasan singkat opsional",
+                  "items": [
+                    {"name": "nama barang", "qty": 1, "unit_price": 25000, "subtotal": 25000}
+                  ]
+                }
+                Jika HUAWEI_WORKOUT:
+                {
+                  "kind": "HUAWEI_WORKOUT",
+                  "title": "misal: Latihan Beban atau Lari Pagi",
+                  "sport_type": "WeightTraining / Run / Walk / Ride / Swim / HIIT / Workout",
+                  "duration_minutes": 45,
+                  "calories_kcal": 320,
+                  "distance_km": 0.0,
+                  "avg_hr_bpm": 135,
+                  "max_hr_bpm": 168
+                }
+                Catatan: semua nominal uang dalam Rupiah bulat (integer tanpa titik/koma). Jika struk belanja punya rincian barang, WAJIB isi array "items" selengkap mungkin.
+            """.trimIndent()
+
+            val reqBody = JSONObject()
+                .put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject().put("role", "user").put(
+                            "parts",
+                            JSONArray()
+                                .put(JSONObject().put("text", prompt))
+                                .put(
+                                    JSONObject().put(
+                                        "inlineData",
+                                        JSONObject()
+                                            .put("mimeType", "image/jpeg")
+                                            .put("data", imageBase64)
+                                    )
+                                )
+                        )
+                    )
+                )
+                .put(
+                    "generationConfig",
+                    JSONObject().put("responseMimeType", "application/json")
+                )
+
+            val responseJson = postGenerateContent(apiKey, reqBody)
+            val text = extractFirstText(responseJson)
+            parseSmartScanJson(text)
+        }
+    }
+
+    fun parseSmartScanJson(rawJsonText: String): SmartScanResult {
+        val cleaned = rawJsonText
+            .trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val obj = JSONObject(cleaned)
+        val kind = obj.optString("kind", "RECEIPT").uppercase()
+
+        return if (kind == "HUAWEI_WORKOUT") {
+            SmartScanResult.HuaweiWorkout(
+                title = obj.optString("title", "Latihan Watch Fit 4").ifBlank { "Latihan Watch Fit 4" },
+                sportType = obj.optString("sport_type", "Workout"),
+                durationMinutes = obj.optInt("duration_minutes", 30).coerceAtLeast(1),
+                caloriesKcal = obj.optInt("calories_kcal", 0).coerceAtLeast(0),
+                distanceKm = obj.optDouble("distance_km", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+                avgHeartRateBpm = obj.optInt("avg_hr_bpm", 0).takeIf { it > 0 },
+                maxHeartRateBpm = obj.optInt("max_hr_bpm", 0).takeIf { it > 0 }
+            )
+        } else {
+            val itemsArr = obj.optJSONArray("items") ?: JSONArray()
+            val items = buildList {
+                for (i in 0 until itemsArr.length()) {
+                    val itObj = itemsArr.optJSONObject(i) ?: continue
+                    val name = itObj.optString("name", "").trim()
+                    val sub = itObj.optLong("subtotal", 0L)
+                    if (name.isNotEmpty() && sub > 0L) {
+                        val qty = itObj.optInt("qty", 1).coerceAtLeast(1)
+                        val unit = itObj.optLong("unit_price", sub / qty)
+                        add(ScannedReceiptItem(name = name, quantity = qty, unitPrice = unit, subtotal = sub))
+                    }
+                }
+            }
+            val parsedTotal = obj.optLong("total_amount", 0L)
+            val finalTotal = if (parsedTotal > 0L) parsedTotal else items.sumOf { it.subtotal }
+            SmartScanResult.Receipt(
+                merchant = obj.optString("merchant", "Transaksi Struk").ifBlank { "Transaksi Struk" },
+                totalAmount = finalTotal,
+                walletId = obj.optString("wallet_id", "cash").ifBlank { "cash" },
+                categoryId = obj.optString("category_id", "cat_other").ifBlank { "cat_other" },
+                note = obj.optString("note", "").trim(),
+                items = items
+            )
+        }
+    }
+
+    suspend fun chatWithTools(
+        apiKey: String,
+        userMessage: String,
+        recentHistory: List<Pair<Boolean, String>>,
+        toolExecutor: suspend (toolName: String, args: JSONObject) -> Pair<JSONObject, String?>
+    ): Result<AiChatResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (apiKey.isBlank()) {
+                throw IllegalStateException("Gemini API Key belum diisi. Masuk ke ikon Pengaturan (Sistem) untuk menempelkan API Key gratis dari aistudio.google.com.")
+            }
+
+            val systemPrompt = """
+                Kamu adalah Personal AI untuk aplikasi pribadi "Life OS" di HP Android milik pengguna di Indonesia.
+                Gaya komunikasi: ringkas, jelas, langsung ke poin, natural Bahasa Indonesia, tanpa basa-basi berlebihan.
+                Kamu terhubung langsung ke 6 modul: Keuangan (9 dompet), To-Do List, Kalender Google, Reminder/Bill Radar, dan Gym Goals + Huawei Watch Fit 4.
+                Aturan:
+                - Jika pengguna mencatat transaksi, membuat to-do, atau membuat reminder/tagihan, SELALU panggil tool yang sesuai.
+                - Jika pengguna bertanya soal saldo, pengeluaran, budget, agenda, tugas, atau progres gym, SELALU panggil tool pembacaan data dulu sebelum menjawab.
+                - Satu pesan boleh memanggil beberapa tool sekaligus.
+                - Waktu lokal saat ini: ${ZonedDateTime.now()}.
+            """.trimIndent()
+
+            val contents = JSONArray()
+            for ((isUser, text) in recentHistory.takeLast(8)) {
+                contents.put(
+                    JSONObject()
+                        .put("role", if (isUser) "user" else "model")
+                        .put("parts", JSONArray().put(JSONObject().put("text", text)))
+                )
+            }
+            contents.put(
+                JSONObject()
+                    .put("role", "user")
+                    .put("parts", JSONArray().put(JSONObject().put("text", userMessage)))
+            )
+
+            val tools = buildToolDeclarations()
+            val actionLabels = mutableListOf<String>()
+            var finalReply = "Maaf, saya belum bisa memproses permintaan tersebut."
+
+            for (step in 0 until 4) {
+                val reqBody = JSONObject()
+                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
+                    .put("contents", contents)
+                    .put("tools", tools)
+
+                val respJson = postGenerateContent(apiKey, reqBody)
+                val parts = respJson.optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?: JSONArray()
+
+                val functionCalls = mutableListOf<JSONObject>()
+                val textChunks = mutableListOf<String>()
+                for (i in 0 until parts.length()) {
+                    val p = parts.optJSONObject(i) ?: continue
+                    if (p.has("functionCall")) functionCalls.add(p.getJSONObject("functionCall"))
+                    if (p.has("text")) textChunks.add(p.optString("text", ""))
+                }
+
+                if (functionCalls.isEmpty()) {
+                    finalReply = textChunks.joinToString("\n").trim().ifBlank { finalReply }
+                    break
+                }
+
+                contents.put(JSONObject().put("role", "model").put("parts", parts))
+
+                val responseParts = JSONArray()
+                for (fc in functionCalls) {
+                    val name = fc.optString("name", "")
+                    val args = fc.optJSONObject("args") ?: JSONObject()
+                    val (resultObj, label) = toolExecutor(name, args)
+                    if (!label.isNullOrBlank()) actionLabels.add(label)
+
+                    responseParts.put(
+                        JSONObject().put(
+                            "functionResponse",
+                            JSONObject()
+                                .put("name", name)
+                                .put("response", resultObj)
+                        )
+                    )
+                }
+                contents.put(JSONObject().put("role", "user").put("parts", responseParts))
+            }
+
+            AiChatResult(replyText = finalReply, actionSummaries = actionLabels)
+        }
+    }
+
+    suspend fun summarizeBriefing(apiKey: String, rawStats: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val reqBody = JSONObject().put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put("role", "user").put(
+                        "parts",
+                        JSONArray().put(
+                            JSONObject().put(
+                                "text",
+                                "Ringkas data pribadi berikut menjadi 2-3 kalimat briefing yang padat, jelas, dan membantu dalam Bahasa Indonesia (tanpa emoji):\n$rawStats"
+                            )
+                        )
+                    )
+                )
+            )
+            val resp = postGenerateContent(apiKey, reqBody)
+            extractFirstText(resp)
+        }
+    }
+
+    private fun postGenerateContent(apiKey: String, body: JSONObject): JSONObject {
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey"
+        val bytes = body.toString().toByteArray(Charsets.UTF_8)
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 20_000
+            readTimeout = 45_000
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        conn.outputStream.use { it.write(bytes) }
+
+        if (conn.responseCode !in 200..299) {
+            val err = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+            throw IllegalStateException("Gemini API error (${conn.responseCode}): ${err.take(160)}")
+        }
+        val raw = conn.inputStream.bufferedReader().use { it.readText() }
+        return JSONObject(raw)
+    }
+
+    private fun extractFirstText(respJson: JSONObject): String {
+        val parts = respJson.optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?: throw IllegalStateException("Respons AI kosong.")
+
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) {
+            val t = parts.optJSONObject(i)?.optString("text", "").orEmpty()
+            if (t.isNotBlank()) sb.append(t)
+        }
+        return sb.toString().trim()
+    }
+
+    private fun buildToolDeclarations(): JSONArray {
+        val decls = JSONArray()
+
+        decls.put(
+            JSONObject()
+                .put("name", "add_transaction")
+                .put("description", "Catat pengeluaran, pemasukan, atau transfer keuangan baru.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("wallet_name", JSONObject().put("type", "STRING").put("description", "myBCA, BRImo, GoPay, OVO, DANA, Jago, SeaBank, wondr, atau Cash"))
+                                .put("target_wallet_name", JSONObject().put("type", "STRING").put("description", "Dompet tujuan jika type TRANSFER"))
+                                .put("amount", JSONObject().put("type", "NUMBER").put("description", "Nominal Rupiah"))
+                                .put("type", JSONObject().put("type", "STRING").put("enum", JSONArray().put("EXPENSE").put("INCOME").put("TRANSFER")))
+                                .put("category_id", JSONObject().put("type", "STRING").put("description", "cat_food, cat_transport, cat_bills, cat_shopping, cat_laundry, cat_personal_care, cat_health, cat_entertainment, cat_income, cat_other"))
+                                .put("merchant", JSONObject().put("type", "STRING"))
+                                .put("note", JSONObject().put("type", "STRING"))
+                        )
+                        .put("required", JSONArray().put("wallet_name").put("amount").put("type").put("merchant"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "get_finance_summary")
+                .put("description", "Ambil saldo seluruh dompet, pengeluaran hari ini, minggu ini vs target, dan bulan ini vs target.")
+                .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "add_todo")
+                .put("description", "Tambah tugas baru ke To-Do List (opsional dengan jam time-blocking di Kalender).")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("title", JSONObject().put("type", "STRING"))
+                                .put("project", JSONObject().put("type", "STRING").put("description", "Pribadi, Kerja, Keuangan, Kesehatan"))
+                                .put("priority", JSONObject().put("type", "INTEGER").put("description", "0=Normal, 1=Penting, 2=Mendesak"))
+                                .put("days_from_today", JSONObject().put("type", "INTEGER").put("description", "0=hari ini, 1=besok, -1=Inbox tanpa tanggal"))
+                                .put("time_block_hour", JSONObject().put("type", "INTEGER").put("description", "Jam mulai 0-23 jika ingin diblok di kalender"))
+                        )
+                        .put("required", JSONArray().put("title"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "get_todos_and_calendar")
+                .put("description", "Ambil daftar To-Do aktif dan agenda Google Calendar hari ini serta besok.")
+                .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "add_reminder")
+                .put("description", "Buat pengingat / Alarm Penting / Bill Radar.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("title", JSONObject().put("type", "STRING"))
+                                .put("hours_from_now", JSONObject().put("type", "NUMBER").put("description", "Jumlah jam dari sekarang"))
+                                .put("is_high_alarm", JSONObject().put("type", "BOOLEAN"))
+                                .put("is_bill", JSONObject().put("type", "BOOLEAN"))
+                                .put("bill_amount", JSONObject().put("type", "NUMBER"))
+                        )
+                        .put("required", JSONArray().put("title").put("hours_from_now"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "get_gym_summary")
+                .put("description", "Ambil ringkasan latihan Gym minggu ini, streak, langkah/kalori Huawei Watch Fit 4, dan target Gym.")
+                .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
+        )
+
+        return JSONArray().put(JSONObject().put("functionDeclarations", decls))
+    }
+}

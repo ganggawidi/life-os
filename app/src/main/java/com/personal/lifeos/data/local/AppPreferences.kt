@@ -103,4 +103,22 @@ class AppPreferences(context: Context) {
             .apply()
         _stravaConnected.value = false
     }
+
+    // Gemini AI Key & Proactive Briefing Preferences
+    private val _geminiApiKey = MutableStateFlow(prefs.getString("gemini_api_key", "").orEmpty())
+    val geminiApiKey: StateFlow<String> = _geminiApiKey.asStateFlow()
+
+    private val _proactiveBriefingsEnabled = MutableStateFlow(prefs.getBoolean("proactive_briefings", true))
+    val proactiveBriefingsEnabled: StateFlow<Boolean> = _proactiveBriefingsEnabled.asStateFlow()
+
+    fun setGeminiApiKey(key: String) {
+        val clean = key.trim()
+        prefs.edit().putString("gemini_api_key", clean).apply()
+        _geminiApiKey.value = clean
+    }
+
+    fun setProactiveBriefingsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("proactive_briefings", enabled).apply()
+        _proactiveBriefingsEnabled.value = enabled
+    }
 }

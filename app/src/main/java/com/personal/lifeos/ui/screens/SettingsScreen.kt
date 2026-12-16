@@ -1,5 +1,7 @@
 package com.personal.lifeos.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,9 +16,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -26,8 +30,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.personal.lifeos.BuildConfig
 import com.personal.lifeos.data.local.SkippedNotificationEntity
@@ -57,6 +63,10 @@ fun SettingsScreen(
     onRecordSkipped: (SkippedNotificationEntity, String) -> Unit,
     onDismissSkipped: (String) -> Unit,
     onClearAllSkipped: () -> Unit,
+    hasGeminiKey: Boolean,
+    proactiveBriefingsEnabled: Boolean,
+    onSaveGeminiKey: (String) -> Unit,
+    onToggleProactiveBriefings: (Boolean) -> Unit,
     onThemeChange: (ThemeModePref) -> Unit
 ) {
     val context = LocalContext.current
@@ -172,6 +182,75 @@ fun SettingsScreen(
                             Text("Unduh & Update")
                         }
                     }
+                }
+            }
+        }
+
+        // 0b. Personal AI & Scanner (Gemini 2.5 Flash — Gratis via Google AI Studio)
+        item {
+            var keyDraft by remember { mutableStateOf("") }
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Personal AI & Scanner Struk (Gemini)", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (hasGeminiKey) {
+                        "Status API Key: Aktif tersimpan lokal di HP Anda."
+                    } else {
+                        "Status API Key: Belum diatur (ambil gratis di aistudio.google.com/apikey)."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = keyDraft,
+                    onValueChange = { keyDraft = it.trim() },
+                    label = { Text(if (hasGeminiKey) "Ganti Gemini API Key" else "Tempel Gemini API Key") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = keyDraft.isNotBlank(),
+                        onClick = {
+                            onSaveGeminiKey(keyDraft)
+                            keyDraft = ""
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Simpan Key")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Ambil Gratis")
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("AI Proaktif (Morning & Weekly)", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Briefing pagi 07:00 & evaluasi Minggu 20:00",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = proactiveBriefingsEnabled,
+                        onCheckedChange = onToggleProactiveBriefings
+                    )
                 }
             }
         }
@@ -358,10 +437,10 @@ fun SettingsScreen(
         // 4. Milestone Status
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Life OS · Milestone 3 Aktif", style = MaterialTheme.typography.titleMedium)
+                Text("Life OS · Milestone 4 Aktif", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Modul Aktif: Keuangan + Auto-Notif 8 Bank + Kalender (2-Arah Google Calendar) + Reminder/Bill Radar + To-Do List + Gym Goals (Workout, Overload, Rest Timer & Body Tracker).\n\nMilestone berikutnya:\n• Milestone 4: Scanner Struk (Pecah Item) & Personal AI (Reaktif + Proaktif)\n• Milestone 5: Sinkronisasi Cloud Supabase & Web Dashboard",
+                    text = "Seluruh 7 fitur inti aktif: Keuangan + Auto-Notif 8 Bank, Kalender 2-Arah Google, Reminder/Bill Radar, To-Do List, Gym Goals + Huawei Watch Fit 4, Scanner Struk (Pecah Item), serta Personal AI (Teks, Suara, & Proaktif).\n\nTahap berikutnya:\n• Milestone 5: Sinkronisasi Cloud Supabase & Web Dashboard",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -84,7 +84,8 @@ import com.personal.lifeos.ui.util.Formatters
 @Composable
 fun GymScreen(
     state: GymUiState,
-    viewModel: GymViewModel
+    viewModel: GymViewModel,
+    onOpenHuaweiHealthScanner: () -> Unit
 ) {
     var subTab by rememberSaveable { mutableIntStateOf(0) } // 0=Latihan, 1=Progres & PR, 2=Tubuh & Target
     var editingTemplate by remember { mutableStateOf<WorkoutTemplateEntity?>(null) }
@@ -119,7 +120,7 @@ fun GymScreen(
                 onNewTemplate = { showNewTemplateSheet = true },
                 onEditTemplate = { editingTemplate = it },
                 onAddActiveExercise = { showAddExerciseDialog = true },
-                onOpenStravaSetup = { showStravaConnectSheet = true }
+                onOpenHuaweiScan = onOpenHuaweiHealthScanner
             )
             1 -> OverloadProgressSubScreen(
                 state = state,
@@ -262,7 +263,7 @@ private fun WorkoutSubScreen(
     onNewTemplate: () -> Unit,
     onEditTemplate: (WorkoutTemplateEntity) -> Unit,
     onAddActiveExercise: () -> Unit,
-    onOpenStravaSetup: () -> Unit
+    onOpenHuaweiScan: () -> Unit
 ) {
     val active = state.activeWorkout
     if (active != null) {
@@ -308,20 +309,8 @@ private fun WorkoutSubScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (state.isStravaConnected) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TextButton(onClick = onOpenStravaSetup) { Text("Akun") }
-                            OutlinedButton(
-                                enabled = !state.isSyncingStrava,
-                                onClick = viewModel::syncStravaActivitiesNow
-                            ) {
-                                Text(if (state.isSyncingStrava) "Sinkron..." else "Sinkron")
-                            }
-                        }
-                    } else {
-                        OutlinedButton(onClick = onOpenStravaSetup) {
-                            Text("Tautkan Strava")
-                        }
+                    OutlinedButton(onClick = onOpenHuaweiScan) {
+                        Text("Scan Huawei")
                     }
                 }
             }

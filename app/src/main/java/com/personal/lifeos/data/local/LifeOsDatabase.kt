@@ -21,15 +21,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BodyMetricEntity::class,
         GymGoalEntity::class,
         DailyHealthSummaryEntity::class,
-        WearableActivityEntity::class
+        WearableActivityEntity::class,
+        ReceiptLineItemEntity::class,
+        AiMessageEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class LifeOsDatabase : RoomDatabase() {
     abstract fun financeDao(): FinanceDao
     abstract fun productivityDao(): ProductivityDao
     abstract fun gymDao(): GymDao
+    abstract fun aiAndReceiptDao(): AiAndReceiptDao
 
     companion object {
         @Volatile
@@ -238,6 +241,40 @@ abstract class LifeOsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `receipt_line_items` (
+                        `id` TEXT NOT NULL,
+                        `transactionId` TEXT NOT NULL,
+                        `itemName` TEXT NOT NULL,
+                        `quantity` INTEGER NOT NULL,
+                        `unitPrice` INTEGER NOT NULL,
+                        `subtotal` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`transactionId`) REFERENCES `transactions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_receipt_line_items_transactionId` ON `receipt_line_items` (`transactionId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_messages` (
+                        `id` TEXT NOT NULL,
+                        `isUser` INTEGER NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `actionSummary` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_messages_createdAtEpochMs` ON `ai_messages` (`createdAtEpochMs`)")
+            }
+        }
+
         fun getInstance(context: Context): LifeOsDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -245,7 +282,7 @@ abstract class LifeOsDatabase : RoomDatabase() {
                     LifeOsDatabase::class.java,
                     "life_os_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }
