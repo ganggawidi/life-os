@@ -1,0 +1,516 @@
+package com.personal.lifeos.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.personal.lifeos.calendar.DeviceCalendarEvent
+import com.personal.lifeos.calendar.WritableCalendarAccount
+import com.personal.lifeos.data.local.ReminderEntity
+import com.personal.lifeos.data.local.TodoEntity
+import com.personal.lifeos.ui.ProductivityUiState
+import com.personal.lifeos.ui.components.CleanCard
+import com.personal.lifeos.ui.components.CleanDatePickerModal
+import com.personal.lifeos.ui.components.CleanTimePickerModal
+import com.personal.lifeos.ui.components.combineLocalDateTimeToEpochMs
+import com.personal.lifeos.ui.util.Formatters
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+@Composable
+fun CalendarScreen(
+    state: ProductivityUiState,
+    hideBalances: Boolean,
+    onRequestCalendarPermissions: () -> Unit,
+    onPrevMonth: () -> Unit,
+    onNextMonth: () -> Unit,
+    onSelectDate: (LocalDate) -> Unit,
+    onToggleTodo: (TodoEntity) -> Unit,
+    onCompleteReminder: (ReminderEntity) -> Unit,
+    onDeleteCalendarEvent: (Long) -> Unit
+) {
+    val zone = ZoneId.systemDefault()
+    val monthFormatter = remember { DateTimeFormatter.ofPattern("MMMM yyyy", Locale("id", "ID")) }
+    val selectedDayFormatter = remember { DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale("id", "ID")) }
+
+    val daysWithItems = remember(state.monthCalendarEvents, state.allTodos, state.activeReminders) {
+        buildSet {
+            state.monthCalendarEvents.forEach { ev ->
+                add(Instant.ofEpochMilli(ev.startMs).atZone(zone).toLocalDate())
+            }
+            state.allTodos.filter { !it.isCompleted }.forEach { t ->
+                val ms = t.timeBlockStartEpochMs ?: t.dueDateEpochMs
+                if (ms != null) add(Instant.ofEpochMilli(ms).atZone(zone).toLocalDate())
+            }
+            state.activeReminders.forEach { r ->
+                add(Instant.ofEpochMilli(r.triggerAtEpochMs).atZone(zone).toLocalDate())
+            }
+        }
+    }
+
+    val dayEvents = remember(state.monthCalendarEvents, state.selectedDate) {
+        val dayStart = state.selectedDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEnd = state.selectedDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        state.monthCalendarEvents.filter { ev ->
+            ev.startMs < dayEnd && ev.endMs > dayStart
+        }
+    }
+
+    val dayTodos = remember(state.allTodos, state.selectedDate) {
+        state.allTodos.filter { t ->
+            val ms = t.timeBlockStartEpochMs ?: t.dueDateEpochMs ?: return@filter false
+            Instant.ofEpochMilli(ms).atZone(zone).toLocalDate() == state.selectedDate
+        }
+    }
+
+    val dayReminders = remember(state.activeReminders, state.selectedDate) {
+        state.activeReminders.filter { r ->
+            Instant.ofEpochMilli(r.triggerAtEpochMs).atZone(zone).toLocalDate() == state.selectedDate
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (!state.hasCalendarPermission) {
+            item {
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Text("Sinkronisasi 2-Arah Google Calendar", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Berikan izin Kalender agar Life OS menampilkan agenda Google Calendar di HP Anda dan bisa menambahkan jadwal langsung ke Google Calendar.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(onClick = onRequestCalendarPermissions) {
+                        Text("Hubungkan Google Calendar")
+                    }
+                }
+            }
+        }
+
+        // Month Grid Card
+        item {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onPrevMonth) {
+                        Icon(Icons.Outlined.ChevronLeft, contentDescription = "Bulan Sebelumnya")
+                    }
+                    Text(
+                        text = state.selectedMonth.atDay(1).format(monthFormatter)
+                            .replaceFirstChar { it.titlecase(Locale("id", "ID")) },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { onSelectDate(LocalDate.now(zone)) }) {
+                            Text("Hari Ini")
+                        }
+                        IconButton(onClick = onNextMonth) {
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = "Bulan Berikutnya")
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                val weekDays = listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    weekDays.forEach { d ->
+                        Text(
+                            text = d,
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                val firstDay = state.selectedMonth.atDay(1)
+                // Monday = 1 -> offset 0 .. Sunday = 7 -> offset 6
+                val leadingEmpty = firstDay.dayOfWeek.value - 1
+                val totalDays = state.selectedMonth.lengthOfMonth()
+                val totalCells = ((leadingEmpty + totalDays + 6) / 7) * 7
+                val today = LocalDate.now(zone)
+
+                for (week in 0 until (totalCells / 7)) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        for (dow in 0 until 7) {
+                            val cellIdx = week * 7 + dow
+                            val dayNum = cellIdx - leadingEmpty + 1
+                            if (dayNum !in 1..totalDays) {
+                                Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
+                            } else {
+                                val cellDate = state.selectedMonth.atDay(dayNum)
+                                val isSelected = cellDate == state.selectedDate
+                                val isToday = cellDate == today
+                                val hasDot = daysWithItems.contains(cellDate)
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(1f)
+                                        .padding(2.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (isSelected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.surface
+                                        )
+                                        .then(
+                                            if (isToday && !isSelected) {
+                                                Modifier.border(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.outline,
+                                                    RoundedCornerShape(10.dp)
+                                                )
+                                            } else Modifier
+                                        )
+                                        .clickable { onSelectDate(cellDate) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = dayNum.toString(),
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (isSelected || isToday) FontWeight.SemiBold else FontWeight.Normal
+                                            ),
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (hasDot) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(4.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                                        else MaterialTheme.colorScheme.primary
+                                                    )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Unified Daily Timeline
+        item {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = state.selectedDate.format(selectedDayFormatter)
+                        .replaceFirstChar { it.titlecase(Locale("id", "ID")) },
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(Modifier.height(8.dp))
+
+                if (dayEvents.isEmpty() && dayTodos.isEmpty() && dayReminders.isEmpty()) {
+                    Text(
+                        text = "Tidak ada agenda, time-block To-Do, atau pengingat pada tanggal ini.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    // 1. Google Calendar Events
+                    dayEvents.forEach { ev ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                val timeRange = if (ev.allDay) {
+                                    "Seharian"
+                                } else {
+                                    "${Formatters.timeOnly(ev.startMs)} – ${Formatters.timeOnly(ev.endMs)}"
+                                }
+                                Text(ev.title, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "$timeRange · ${ev.calendarName.ifBlank { "Google Calendar" }}" +
+                                        if (ev.location.isNotBlank()) " · ${ev.location}" else "",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { onDeleteCalendarEvent(ev.eventId) }) {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Hapus Event",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+
+                    // 2. Time-Blocked & Scheduled To-Dos
+                    dayTodos.forEach { todo ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = todo.isCompleted,
+                                onCheckedChange = { onToggleTodo(todo) }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                val blockInfo = todo.timeBlockStartEpochMs?.let { s ->
+                                    "${Formatters.timeOnly(s)} – ${Formatters.timeOnly(s + todo.timeBlockDurationMinutes * 60_000L)} · "
+                                } ?: ""
+                                Text(todo.title, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "${blockInfo}To-Do · ${todo.project}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+
+                    // 3. Reminders & Bills
+                    dayReminders.forEach { rem ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(rem.title, style = MaterialTheme.typography.titleMedium)
+                                val billTag = if (rem.isBill && rem.billAmount != null) {
+                                    " · Tagihan ${Formatters.rupiah(rem.billAmount, hide = hideBalances)}"
+                                } else ""
+                                Text(
+                                    text = "${Formatters.timeOnly(rem.triggerAtEpochMs)} · Reminder$billTag",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedButton(onClick = { onCompleteReminder(rem) }) {
+                                Text("Selesai")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun CalendarEventCreatorSheet(
+    initialDate: LocalDate,
+    writableCalendars: List<WritableCalendarAccount>,
+    onDismiss: () -> Unit,
+    onCreateEvent: (
+        title: String,
+        description: String,
+        location: String,
+        startMs: Long,
+        endMs: Long,
+        calendarId: Long?
+    ) -> Unit
+) {
+    val dateFmt = remember { DateTimeFormatter.ofPattern("d MMM yyyy", Locale("id", "ID")) }
+
+    var title by remember { mutableStateOf("") }
+    var location by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var eventDate by remember(initialDate) { mutableStateOf(initialDate) }
+    var startTime by remember { mutableStateOf(LocalTime.of(9, 0)) }
+    var durationMin by remember { mutableIntStateOf(60) }
+    var selectedCalendarId by remember(writableCalendars) {
+        mutableStateOf(writableCalendars.firstOrNull()?.calendarId)
+    }
+
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            Text("Event Baru (Google Calendar)", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Judul Agenda") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            if (writableCalendars.isNotEmpty()) {
+                Text("Kalender Tujuan", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    writableCalendars.take(4).forEach { cal ->
+                        FilterChip(
+                            selected = selectedCalendarId == cal.calendarId,
+                            onClick = { selectedCalendarId = cal.calendarId },
+                            label = { Text(cal.displayName) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = { showDatePicker = true }, modifier = Modifier.weight(1f)) {
+                    Text(eventDate.format(dateFmt))
+                }
+                OutlinedButton(onClick = { showTimePicker = true }, modifier = Modifier.weight(1f)) {
+                    Text("%02d:%02d WIB".format(startTime.hour, startTime.minute))
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Text("Durasi", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(30 to "30m", 60 to "1 Jam", 90 to "1.5 Jam", 120 to "2 Jam").forEach { (m, lab) ->
+                    FilterChip(
+                        selected = durationMin == m,
+                        onClick = { durationMin = m },
+                        label = { Text(lab) }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = location,
+                onValueChange = { location = it },
+                label = { Text("Lokasi (Opsional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = description,
+                onValueChange = { description = it },
+                label = { Text("Catatan Agenda (Opsional)") },
+                maxLines = 3,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(18.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    Text("Batal")
+                }
+                Button(
+                    enabled = title.isNotBlank(),
+                    onClick = {
+                        val startMs = combineLocalDateTimeToEpochMs(eventDate, startTime)
+                        val endMs = startMs + durationMin * 60_000L
+                        onCreateEvent(title, description, location, startMs, endMs, selectedCalendarId)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1.4f)
+                ) {
+                    Text("Simpan ke Kalender")
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+
+    if (showDatePicker) {
+        CleanDatePickerModal(
+            initialDate = eventDate,
+            onDismiss = { showDatePicker = false },
+            onDateSelected = { eventDate = it }
+        )
+    }
+
+    if (showTimePicker) {
+        CleanTimePickerModal(
+            initialTime = startTime,
+            onDismiss = { showTimePicker = false },
+            onTimeSelected = { startTime = it }
+        )
+    }
+}

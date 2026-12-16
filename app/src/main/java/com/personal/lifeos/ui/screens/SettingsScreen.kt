@@ -271,10 +271,10 @@ fun SettingsScreen(
         // 4. Milestone Status
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Life OS · Milestone 1 (Fondasi & Keuangan)", style = MaterialTheme.typography.titleMedium)
+                Text("Life OS · Milestone 2 Aktif", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Milestone berikutnya yang telah terjadwal di Blueprint:\n• Milestone 2: Kalender (2-Arah Google Calendar), Reminder & To-Do List\n• Milestone 3: Gym Goals (Workout, Progressive Overload & Body Tracker)\n• Milestone 4: Scanner Struk (Pecah Item) & Personal AI\n• Milestone 5: Sinkronisasi Cloud Supabase & Web Dashboard",
+                    text = "Modul Aktif: Keuangan + Auto-Notif 8 Bank + Kalender (2-Arah Google Calendar) + Reminder/Bill Radar + To-Do List.\n\nMilestone berikutnya:\n• Milestone 3: Gym Goals (Workout, Progressive Overload & Body Tracker)\n• Milestone 4: Scanner Struk (Pecah Item) & Personal AI\n• Milestone 5: Sinkronisasi Cloud Supabase & Web Dashboard",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

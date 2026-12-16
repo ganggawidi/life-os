@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,13 +28,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.personal.lifeos.data.local.TodoEntity
 import com.personal.lifeos.data.local.TransactionEntity
 import com.personal.lifeos.data.local.WalletEntity
 import com.personal.lifeos.ui.FinanceUiState
+import com.personal.lifeos.ui.ProductivityUiState
 import com.personal.lifeos.ui.components.CleanCard
 import com.personal.lifeos.ui.components.TransactionRowItem
 import com.personal.lifeos.ui.theme.AmberNoticeDark
@@ -41,15 +45,23 @@ import com.personal.lifeos.ui.theme.AmberNoticeLight
 import com.personal.lifeos.ui.theme.EmeraldPositiveDark
 import com.personal.lifeos.ui.theme.EmeraldPositiveLight
 import com.personal.lifeos.ui.util.Formatters
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
 
 @Composable
 fun OverviewScreen(
     state: FinanceUiState,
+    prodState: ProductivityUiState,
     isNotificationListenerActive: Boolean,
     onTogglePrivacy: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
     onEditWalletBalance: (WalletEntity) -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
+    onToggleTodo: (TodoEntity) -> Unit,
+    onOpenTodos: () -> Unit,
+    onOpenCalendar: () -> Unit,
     onViewAllTransactions: () -> Unit
 ) {
     val dark = isSystemInDarkTheme()
@@ -60,12 +72,42 @@ fun OverviewScreen(
     val categoryMap = state.categories.associate { it.id to it.name }
     val budgetRemaining = state.totalMonthlyBudget - state.monthExpense
 
+    val zone = ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
+    val nowYm = YearMonth.now(zone)
+    val remainingDays = (nowYm.lengthOfMonth() - today.dayOfMonth + 1).coerceAtLeast(1)
+
+    // Safe-to-Spend yang ikut memperhitungkan tagihan aktif di Bill Radar bulan ini
+    val billsDueThisMonth = prodState.activeBills.filter { r ->
+        YearMonth.from(Instant.ofEpochMilli(r.triggerAtEpochMs).atZone(zone)) == nowYm
+    }.sumOf { it.billAmount ?: 0L }
+
+    val smartSafeToSpend = ((state.totalBalance - state.monthlySavingsTarget - billsDueThisMonth)
+        .coerceAtLeast(0L)) / remainingDays
+
+    val todayEvents = remember(prodState.monthCalendarEvents, today) {
+        val start = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        prodState.monthCalendarEvents.filter { it.startMs < end && it.endMs > start }.take(3)
+    }
+
+    val todayTodos = remember(prodState.allTodos, today) {
+        prodState.allTodos.filter { t ->
+            !t.isCompleted && t.dueDateEpochMs != null &&
+                !Instant.ofEpochMilli(t.dueDateEpochMs).atZone(zone).toLocalDate().isAfter(today)
+        }.take(4)
+    }
+
+    val upcomingRems = remember(prodState.activeReminders) {
+        prodState.activeReminders.take(3)
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Total Balance + Privacy Mode
+        // 1. Total Balance + Smart Safe-to-Spend
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -103,7 +145,7 @@ fun OverviewScreen(
                 ) {
                     MetricColumn(
                         label = "Aman Hari Ini",
-                        value = Formatters.rupiah(state.safeToSpendToday, hide = state.hideBalances)
+                        value = Formatters.rupiah(smartSafeToSpend, hide = state.hideBalances)
                     )
                     MetricColumn(
                         label = "Keluar Bulan Ini",
@@ -156,7 +198,69 @@ fun OverviewScreen(
             }
         }
 
-        // 3. Horizontal Wallets Strip
+        // 3. Fokus, Agenda & Tagihan Hari Ini
+        item {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Agenda & Tugas Hari Ini", style = MaterialTheme.typography.titleMedium)
+                    Row {
+                        TextButton(onClick = onOpenCalendar) { Text("Kalender") }
+                        TextButton(onClick = onOpenTodos) { Text("To-Do") }
+                    }
+                }
+
+                if (todayEvents.isEmpty() && todayTodos.isEmpty() && upcomingRems.isEmpty()) {
+                    Text(
+                        text = "Belum ada agenda Google Calendar, To-Do hari ini, atau pengingat aktif.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    todayEvents.forEach { ev ->
+                        val tStr = if (ev.allDay) "Seharian" else Formatters.timeOnly(ev.startMs)
+                        Text(
+                            text = "$tStr · ${ev.title}",
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                    todayTodos.forEach { todo ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = todo.isCompleted,
+                                onCheckedChange = { onToggleTodo(todo) },
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Text(
+                                text = todo.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.padding(start = 6.dp)
+                            )
+                        }
+                    }
+                    upcomingRems.forEach { rem ->
+                        val billPart = if (rem.isBill && rem.billAmount != null) {
+                            " (${Formatters.rupiah(rem.billAmount, hide = state.hideBalances)})"
+                        } else ""
+                        Text(
+                            text = "Pengingat ${Formatters.dateTime(rem.triggerAtEpochMs)} · ${rem.title}$billPart",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Horizontal Wallets Strip
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -187,7 +291,7 @@ fun OverviewScreen(
             }
         }
 
-        // 4. Recent Transactions
+        // 5. Recent Transactions
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -205,7 +309,7 @@ fun OverviewScreen(
                 if (state.allTransactions.isEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Belum ada transaksi. Tekan tombol + di kanan bawah, impor CSV Notion di tab Sistem, atau lakukan transaksi via bank/e-wallet Anda.",
+                        text = "Belum ada transaksi.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -2,9 +2,11 @@ package com.personal.lifeos
 
 import android.app.Application
 import com.personal.lifeos.data.FinanceRepository
+import com.personal.lifeos.data.ProductivityRepository
 import com.personal.lifeos.data.local.AppPreferences
 import com.personal.lifeos.data.local.LifeOsDatabase
 import com.personal.lifeos.notification.AutoFinanceNotifier
+import com.personal.lifeos.reminder.ReminderScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,11 +18,15 @@ class LifeOsApp : Application() {
 
     val database: LifeOsDatabase by lazy { LifeOsDatabase.getInstance(this) }
     val repository: FinanceRepository by lazy { FinanceRepository(database.financeDao()) }
+    val productivityRepository: ProductivityRepository by lazy {
+        ProductivityRepository(database.productivityDao(), this)
+    }
     val preferences: AppPreferences by lazy { AppPreferences(this) }
 
     override fun onCreate() {
         super.onCreate()
         AutoFinanceNotifier.ensureChannel(this)
+        ReminderScheduler.ensureChannels(this)
         appScope.launch {
             repository.ensureSeeded()
             val syncKey = "real_balances_sync_2026_12_16_v1"

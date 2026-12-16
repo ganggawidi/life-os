@@ -1,0 +1,165 @@
+package com.personal.lifeos.data
+
+import android.content.Context
+import com.personal.lifeos.data.local.ProductivityDao
+import com.personal.lifeos.data.local.Recurrence
+import com.personal.lifeos.data.local.ReminderEntity
+import com.personal.lifeos.data.local.SubtaskCodec
+import com.personal.lifeos.data.local.SubtaskItem
+import com.personal.lifeos.data.local.TodoEntity
+import com.personal.lifeos.reminder.ReminderScheduler
+import kotlinx.coroutines.flow.Flow
+import java.util.UUID
+
+class ProductivityRepository(
+    private val dao: ProductivityDao,
+    private val appContext: Context
+) {
+    val todos: Flow<List<TodoEntity>> = dao.observeTodos()
+    val reminders: Flow<List<ReminderEntity>> = dao.observeReminders()
+
+    suspend fun saveTodo(
+        existingId: String? = null,
+        title: String,
+        notes: String = "",
+        project: String = "Pribadi",
+        priority: Int = 0,
+        dueDateEpochMs: Long? = null,
+        timeBlockStartEpochMs: Long? = null,
+        timeBlockDurationMinutes: Int = 60,
+        subtasks: List<SubtaskItem> = emptyList(),
+        recurrence: String = Recurrence.NONE
+    ): TodoEntity {
+        val prev = existingId?.let { dao.getTodoById(it) }
+        val entity = TodoEntity(
+            id = prev?.id ?: UUID.randomUUID().toString(),
+            title = title.trim(),
+            notes = notes.trim(),
+            project = project.trim().ifBlank { "Pribadi" },
+            priority = priority,
+            dueDateEpochMs = dueDateEpochMs,
+            timeBlockStartEpochMs = timeBlockStartEpochMs,
+            timeBlockDurationMinutes = timeBlockDurationMinutes.coerceIn(15, 720),
+            subtasksJson = SubtaskCodec.encode(subtasks),
+            recurrence = recurrence,
+            isCompleted = prev?.isCompleted ?: false,
+            completedAt = prev?.completedAt,
+            createdAt = prev?.createdAt ?: System.currentTimeMillis(),
+            isDirtyForSync = true
+        )
+        dao.upsertTodo(entity)
+        return entity
+    }
+
+    suspend fun toggleTodoCompleted(todo: TodoEntity) {
+        val nowCompleted = !todo.isCompleted
+        dao.upsertTodo(
+            todo.copy(
+                isCompleted = nowCompleted,
+                completedAt = if (nowCompleted) System.currentTimeMillis() else null,
+                isDirtyForSync = true
+            )
+        )
+        // Jika berulang dan baru diselesaikan, jadwalkan kemunculan berikutnya otomatis
+        if (nowCompleted && todo.recurrence != Recurrence.NONE) {
+            val baseDate = todo.dueDateEpochMs ?: System.currentTimeMillis()
+            val nextDue = Recurrence.nextOccurrence(baseDate, todo.recurrence)
+            val nextBlock = todo.timeBlockStartEpochMs?.let { Recurrence.nextOccurrence(it, todo.recurrence) }
+            val resetSubtasks = SubtaskCodec.decode(todo.subtasksJson).map { it.copy(isDone = false) }
+            if (nextDue != null) {
+                dao.upsertTodo(
+                    todo.copy(
+                        id = UUID.randomUUID().toString(),
+                        dueDateEpochMs = nextDue,
+                        timeBlockStartEpochMs = nextBlock,
+                        subtasksJson = SubtaskCodec.encode(resetSubtasks),
+                        isCompleted = false,
+                        completedAt = null,
+                        createdAt = System.currentTimeMillis(),
+                        isDirtyForSync = true
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun toggleSubtask(todo: TodoEntity, subtaskIndex: Int) {
+        val items = SubtaskCodec.decode(todo.subtasksJson).toMutableList()
+        if (subtaskIndex !in items.indices) return
+        items[subtaskIndex] = items[subtaskIndex].copy(isDone = !items[subtaskIndex].isDone)
+        dao.upsertTodo(todo.copy(subtasksJson = SubtaskCodec.encode(items), isDirtyForSync = true))
+    }
+
+    suspend fun deleteTodo(id: String) {
+        dao.deleteTodoById(id)
+    }
+
+    // Reminders
+    suspend fun saveReminder(
+        existingId: String? = null,
+        title: String,
+        notes: String = "",
+        triggerAtEpochMs: Long,
+        recurrence: String = Recurrence.NONE,
+        isHighPriorityAlarm: Boolean = false,
+        isBill: Boolean = false,
+        billAmount: Long? = null,
+        billWalletId: String? = null
+    ): ReminderEntity {
+        val prev = existingId?.let { dao.getReminderById(it) }
+        val entity = ReminderEntity(
+            id = prev?.id ?: UUID.randomUUID().toString(),
+            title = title.trim(),
+            notes = notes.trim(),
+            triggerAtEpochMs = triggerAtEpochMs,
+            recurrence = recurrence,
+            isHighPriorityAlarm = isHighPriorityAlarm,
+            isBill = isBill,
+            billAmount = if (isBill) billAmount else null,
+            billWalletId = if (isBill) billWalletId else null,
+            isCompleted = false,
+            createdAt = prev?.createdAt ?: System.currentTimeMillis(),
+            isDirtyForSync = true
+        )
+        dao.upsertReminder(entity)
+        ReminderScheduler.schedule(appContext, entity)
+        return entity
+    }
+
+    suspend fun completeOrAdvanceReminder(reminderId: String) {
+        val r = dao.getReminderById(reminderId) ?: return
+        ReminderScheduler.cancel(appContext, r.id)
+        val nextTime = Recurrence.nextOccurrence(r.triggerAtEpochMs, r.recurrence)
+        if (nextTime != null) {
+            // Untuk pengingat/tagihan berulang, majukan ke periode berikutnya
+            val advanced = r.copy(triggerAtEpochMs = nextTime, isCompleted = false, isDirtyForSync = true)
+            dao.upsertReminder(advanced)
+            ReminderScheduler.schedule(appContext, advanced)
+        } else {
+            dao.upsertReminder(r.copy(isCompleted = true, isDirtyForSync = true))
+        }
+    }
+
+    suspend fun snoozeReminder(reminderId: String, minutes: Int) {
+        val r = dao.getReminderById(reminderId) ?: return
+        val snoozedTime = System.currentTimeMillis() + minutes * 60_000L
+        val updated = r.copy(triggerAtEpochMs = snoozedTime, isCompleted = false, isDirtyForSync = true)
+        dao.upsertReminder(updated)
+        ReminderScheduler.schedule(appContext, updated)
+    }
+
+    suspend fun deleteReminder(id: String) {
+        ReminderScheduler.cancel(appContext, id)
+        dao.deleteReminderById(id)
+    }
+
+    suspend fun rescheduleAllActive() {
+        val active = dao.getActiveRemindersSnapshot()
+        val now = System.currentTimeMillis()
+        for (r in active) {
+            if (r.triggerAtEpochMs > now - 60_000L) {
+                ReminderScheduler.schedule(appContext, r)
+            }
+        }
+    }
+}

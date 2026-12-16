@@ -4,22 +4,79 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
         WalletEntity::class,
         CategoryEntity::class,
-        TransactionEntity::class
+        TransactionEntity::class,
+        TodoEntity::class,
+        ReminderEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class LifeOsDatabase : RoomDatabase() {
     abstract fun financeDao(): FinanceDao
+    abstract fun productivityDao(): ProductivityDao
 
     companion object {
         @Volatile
         private var INSTANCE: LifeOsDatabase? = null
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `todos` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `project` TEXT NOT NULL,
+                        `priority` INTEGER NOT NULL,
+                        `dueDateEpochMs` INTEGER,
+                        `timeBlockStartEpochMs` INTEGER,
+                        `timeBlockDurationMinutes` INTEGER NOT NULL,
+                        `subtasksJson` TEXT NOT NULL,
+                        `recurrence` TEXT NOT NULL,
+                        `isCompleted` INTEGER NOT NULL,
+                        `completedAt` INTEGER,
+                        `createdAt` INTEGER NOT NULL,
+                        `isDirtyForSync` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_todos_dueDateEpochMs` ON `todos` (`dueDateEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_todos_isCompleted` ON `todos` (`isCompleted`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_todos_project` ON `todos` (`project`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reminders` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `triggerAtEpochMs` INTEGER NOT NULL,
+                        `recurrence` TEXT NOT NULL,
+                        `isHighPriorityAlarm` INTEGER NOT NULL,
+                        `isBill` INTEGER NOT NULL,
+                        `billAmount` INTEGER,
+                        `billWalletId` TEXT,
+                        `isCompleted` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `isDirtyForSync` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_reminders_triggerAtEpochMs` ON `reminders` (`triggerAtEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_reminders_isCompleted` ON `reminders` (`isCompleted`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_reminders_isBill` ON `reminders` (`isBill`)")
+            }
+        }
 
         fun getInstance(context: Context): LifeOsDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -28,7 +85,7 @@ abstract class LifeOsDatabase : RoomDatabase() {
                     LifeOsDatabase::class.java,
                     "life_os_offline.db"
                 )
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(MIGRATION_1_2)
                     .build()
                     .also { INSTANCE = it }
             }

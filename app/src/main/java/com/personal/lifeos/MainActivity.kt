@@ -3,10 +3,12 @@ package com.personal.lifeos
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,27 +20,38 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.DisposableEffect
@@ -48,8 +61,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -58,16 +69,27 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.personal.lifeos.calendar.GoogleCalendarBridge
+import com.personal.lifeos.data.local.ReminderEntity
+import com.personal.lifeos.data.local.TodoEntity
 import com.personal.lifeos.data.local.TransactionEntity
 import com.personal.lifeos.data.local.WalletEntity
 import com.personal.lifeos.notification.AutoFinanceNotifier
 import com.personal.lifeos.notification.BankNotificationListenerService
+import com.personal.lifeos.reminder.ReminderScheduler
 import com.personal.lifeos.ui.FinanceViewModel
+import com.personal.lifeos.ui.ProductivityViewModel
 import com.personal.lifeos.ui.components.TransactionEditorSheet
+import com.personal.lifeos.ui.screens.CalendarEventCreatorSheet
+import com.personal.lifeos.ui.screens.CalendarScreen
 import com.personal.lifeos.ui.screens.LedgerScreen
 import com.personal.lifeos.ui.screens.NumberEditDialog
 import com.personal.lifeos.ui.screens.OverviewScreen
+import com.personal.lifeos.ui.screens.ReminderEditorSheet
+import com.personal.lifeos.ui.screens.ReminderScreen
 import com.personal.lifeos.ui.screens.SettingsScreen
+import com.personal.lifeos.ui.screens.TodoEditorSheet
+import com.personal.lifeos.ui.screens.TodoScreen
 import com.personal.lifeos.ui.screens.WalletsBudgetScreen
 import com.personal.lifeos.ui.theme.LifeOsTheme
 import com.personal.lifeos.ui.util.Formatters
@@ -75,8 +97,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: FinanceViewModel by viewModels {
+    private val financeViewModel: FinanceViewModel by viewModels {
         FinanceViewModel.Factory(application as LifeOsApp)
+    }
+
+    private val productivityViewModel: ProductivityViewModel by viewModels {
+        ProductivityViewModel.Factory(application as LifeOsApp)
     }
 
     private val pendingEditTxId = MutableStateFlow<String?>(null)
@@ -90,24 +116,40 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val finState by financeViewModel.uiState.collectAsStateWithLifecycle()
+            val prodState by productivityViewModel.uiState.collectAsStateWithLifecycle()
             val deepLinkTxId by pendingEditTxId.collectAsStateWithLifecycle()
 
-            LifeOsTheme(themePref = state.themeMode) {
+            LifeOsTheme(themePref = finState.themeMode) {
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-                var showAddSheet by remember { mutableStateOf(false) }
+                var financeSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Mutasi, 1 = Dompet & Budget
+                var showSettingsPage by rememberSaveable { mutableStateOf(false) }
+
+                var showAddTxSheet by remember { mutableStateOf(false) }
                 var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
                 var editingWallet by remember { mutableStateOf<WalletEntity?>(null) }
 
+                var showAddTodoSheet by remember { mutableStateOf(false) }
+                var editingTodo by remember { mutableStateOf<TodoEntity?>(null) }
+
+                var showAddCalendarSheet by remember { mutableStateOf(false) }
+
+                var showAddReminderSheet by remember { mutableStateOf(false) }
+                var editingReminder by remember { mutableStateOf<ReminderEntity?>(null) }
+
                 val snackbarHostState = remember { SnackbarHostState() }
 
-                // Refresh permission statuses every time user returns from Android Settings
+                BackHandler(enabled = showSettingsPage) {
+                    showSettingsPage = false
+                }
+
                 val lifecycleOwner = LocalLifecycleOwner.current
                 var isNotifListenerActive by remember {
                     mutableStateOf(BankNotificationListenerService.isEnabled(this))
                 }
-                var isPostNotifGranted by remember {
-                    mutableStateOf(checkPostNotifGranted())
+                var isPostNotifGranted by remember { mutableStateOf(checkPostNotifGranted()) }
+                var canScheduleExactAlarms by remember {
+                    mutableStateOf(ReminderScheduler.canScheduleExact(this))
                 }
 
                 DisposableEffect(lifecycleOwner) {
@@ -115,38 +157,45 @@ class MainActivity : ComponentActivity() {
                         if (event == Lifecycle.Event.ON_RESUME) {
                             isNotifListenerActive = BankNotificationListenerService.isEnabled(this@MainActivity)
                             isPostNotifGranted = checkPostNotifGranted()
+                            canScheduleExactAlarms = ReminderScheduler.canScheduleExact(this@MainActivity)
+                            productivityViewModel.refreshCalendarEvents()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                 }
 
-                // Open TransactionEditorSheet if user tapped an Auto-Finance notification
-                LaunchedEffect(deepLinkTxId, state.allTransactions) {
+                LaunchedEffect(deepLinkTxId, finState.allTransactions) {
                     val id = deepLinkTxId ?: return@LaunchedEffect
-                    val match = state.allTransactions.firstOrNull { it.id == id }
+                    val match = finState.allTransactions.firstOrNull { it.id == id }
                     if (match != null) {
                         editingTx = match
                         pendingEditTxId.value = null
                     }
                 }
 
-                LaunchedEffect(state.statusBannerMessage) {
-                    val msg = state.statusBannerMessage ?: return@LaunchedEffect
+                LaunchedEffect(finState.statusBannerMessage) {
+                    val msg = finState.statusBannerMessage ?: return@LaunchedEffect
                     snackbarHostState.showSnackbar(msg)
-                    viewModel.clearMessage()
+                    financeViewModel.clearMessage()
+                }
+
+                LaunchedEffect(prodState.feedbackMessage) {
+                    val msg = prodState.feedbackMessage ?: return@LaunchedEffect
+                    snackbarHostState.showSnackbar(msg)
+                    productivityViewModel.clearFeedback()
                 }
 
                 val csvOpenLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
                 ) { uri ->
-                    if (uri != null) viewModel.prepareNotionCsvUri(this, uri)
+                    if (uri != null) financeViewModel.prepareNotionCsvUri(this, uri)
                 }
 
                 val csvSaveLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.CreateDocument("text/csv")
                 ) { uri ->
-                    if (uri != null) viewModel.exportBackupCsvUri(this, uri)
+                    if (uri != null) financeViewModel.exportBackupCsvUri(this, uri)
                 }
 
                 val postNotifPermLauncher = rememberLauncherForActivityResult(
@@ -155,16 +204,36 @@ class MainActivity : ComponentActivity() {
                     isPostNotifGranted = granted
                 }
 
-                val tabTitles = listOf("Ringkasan", "Mutasi", "Dompet & Budget", "Sistem")
+                val calendarPermLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) {
+                    productivityViewModel.onCalendarPermissionChanged()
+                }
+
+                val tabTitles = listOf("Ringkasan", "Keuangan", "To-Do", "Kalender", "Reminder")
 
                 Scaffold(
                     topBar = {
                         TopAppBar(
                             title = {
                                 Text(
-                                    text = tabTitles[selectedTab],
+                                    text = if (showSettingsPage) "Sistem & Pembaruan" else tabTitles[selectedTab],
                                     style = MaterialTheme.typography.titleLarge
                                 )
+                            },
+                            navigationIcon = {
+                                if (showSettingsPage) {
+                                    IconButton(onClick = { showSettingsPage = false }) {
+                                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
+                                    }
+                                }
+                            },
+                            actions = {
+                                if (!showSettingsPage) {
+                                    IconButton(onClick = { showSettingsPage = true }) {
+                                        Icon(Icons.Outlined.Tune, contentDescription = "Sistem & Update")
+                                    }
+                                }
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
                                 containerColor = MaterialTheme.colorScheme.background
@@ -173,74 +242,75 @@ class MainActivity : ComponentActivity() {
                     },
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     floatingActionButton = {
-                        if (selectedTab == 0 || selectedTab == 1) {
+                        if (!showSettingsPage && !(selectedTab == 1 && financeSubTab == 1)) {
                             FloatingActionButton(
-                                onClick = { showAddSheet = true },
+                                onClick = {
+                                    when (selectedTab) {
+                                        0, 1 -> showAddTxSheet = true
+                                        2 -> showAddTodoSheet = true
+                                        3 -> {
+                                            if (GoogleCalendarBridge.hasWritePermission(this@MainActivity)) {
+                                                showAddCalendarSheet = true
+                                            } else {
+                                                calendarPermLauncher.launch(
+                                                    arrayOf(
+                                                        Manifest.permission.READ_CALENDAR,
+                                                        Manifest.permission.WRITE_CALENDAR
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        4 -> showAddReminderSheet = true
+                                    }
+                                },
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ) {
-                                Icon(Icons.Outlined.Add, contentDescription = "Catat Transaksi")
+                                Icon(Icons.Outlined.Add, contentDescription = "Tambah")
                             }
                         }
                     },
                     bottomBar = {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        ) {
-                            NavigationBarItem(
-                                selected = selectedTab == 0,
-                                onClick = { selectedTab = 0 },
-                                icon = { Icon(Icons.Outlined.Dashboard, contentDescription = null) },
-                                label = { Text("Ringkasan") }
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 1,
-                                onClick = { selectedTab = 1 },
-                                icon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null) },
-                                label = { Text("Mutasi") }
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 2,
-                                onClick = { selectedTab = 2 },
-                                icon = { Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null) },
-                                label = { Text("Dompet") }
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 3,
-                                onClick = { selectedTab = 3 },
-                                icon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
-                                label = { Text("Sistem") }
-                            )
+                        if (!showSettingsPage) {
+                            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                                NavigationBarItem(
+                                    selected = selectedTab == 0,
+                                    onClick = { selectedTab = 0 },
+                                    icon = { Icon(Icons.Outlined.Dashboard, contentDescription = null) },
+                                    label = { Text("Ringkas") }
+                                )
+                                NavigationBarItem(
+                                    selected = selectedTab == 1,
+                                    onClick = { selectedTab = 1 },
+                                    icon = { Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null) },
+                                    label = { Text("Keuangan") }
+                                )
+                                NavigationBarItem(
+                                    selected = selectedTab == 2,
+                                    onClick = { selectedTab = 2 },
+                                    icon = { Icon(Icons.Outlined.CheckBox, contentDescription = null) },
+                                    label = { Text("To-Do") }
+                                )
+                                NavigationBarItem(
+                                    selected = selectedTab == 3,
+                                    onClick = { selectedTab = 3 },
+                                    icon = { Icon(Icons.Outlined.CalendarMonth, contentDescription = null) },
+                                    label = { Text("Kalender") }
+                                )
+                                NavigationBarItem(
+                                    selected = selectedTab == 4,
+                                    onClick = { selectedTab = 4 },
+                                    icon = { Icon(Icons.Outlined.Notifications, contentDescription = null) },
+                                    label = { Text("Reminder") }
+                                )
+                            }
                         }
                     }
                 ) { innerPadding ->
-                    Box(modifier = Modifier.padding(innerPadding)) {
-                        when (selectedTab) {
-                            0 -> OverviewScreen(
-                                state = state,
-                                isNotificationListenerActive = isNotifListenerActive,
-                                onTogglePrivacy = viewModel::togglePrivacy,
-                                onOpenNotificationAccessSettings = ::openNotificationAccessSettings,
-                                onEditWalletBalance = { editingWallet = it },
-                                onEditTransaction = { editingTx = it },
-                                onViewAllTransactions = { selectedTab = 1 }
-                            )
-                            1 -> LedgerScreen(
-                                state = state,
-                                onSearchChange = viewModel::setSearchQuery,
-                                onTypeFilterChange = viewModel::setTypeFilter,
-                                onWalletFilterChange = viewModel::setWalletFilter,
-                                onEditTransaction = { editingTx = it }
-                            )
-                            2 -> WalletsBudgetScreen(
-                                state = state,
-                                onEditWalletBalance = { editingWallet = it },
-                                onAddCustomWallet = viewModel::addCustomWallet,
-                                onUpdateCategoryBudget = viewModel::updateCategoryBudget,
-                                onUpdateSavingsTarget = viewModel::setSavingsTarget
-                            )
-                            3 -> SettingsScreen(
-                                state = state,
+                    Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
+                        if (showSettingsPage) {
+                            SettingsScreen(
+                                state = finState,
                                 isNotificationListenerActive = isNotifListenerActive,
                                 isPostNotificationsGranted = isPostNotifGranted,
                                 onOpenNotificationAccessSettings = ::openNotificationAccessSettings,
@@ -249,27 +319,157 @@ class MainActivity : ComponentActivity() {
                                         postNotifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
                                 },
-                                onSimulateAutoNotification = { viewModel.simulateBankNotification(this@MainActivity) },
+                                onSimulateAutoNotification = { financeViewModel.simulateBankNotification(this@MainActivity) },
                                 onImportNotionCsvClick = { csvOpenLauncher.launch(arrayOf("*/*")) },
                                 onExportBackupCsvClick = { csvSaveLauncher.launch("life_os_backup.csv") },
-                                onThemeChange = viewModel::setThemeMode
+                                onThemeChange = financeViewModel::setThemeMode
                             )
+                        } else {
+                            when (selectedTab) {
+                                0 -> OverviewScreen(
+                                    state = finState,
+                                    prodState = prodState,
+                                    isNotificationListenerActive = isNotifListenerActive,
+                                    onTogglePrivacy = financeViewModel::togglePrivacy,
+                                    onOpenNotificationAccessSettings = ::openNotificationAccessSettings,
+                                    onEditWalletBalance = { editingWallet = it },
+                                    onEditTransaction = { editingTx = it },
+                                    onToggleTodo = productivityViewModel::toggleTodo,
+                                    onOpenTodos = { selectedTab = 2 },
+                                    onOpenCalendar = { selectedTab = 3 },
+                                    onViewAllTransactions = {
+                                        selectedTab = 1
+                                        financeSubTab = 0
+                                    }
+                                )
+                                1 -> Column(modifier = Modifier.fillMaxSize()) {
+                                    SingleChoiceSegmentedButtonRow(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    ) {
+                                        SegmentedButton(
+                                            selected = financeSubTab == 0,
+                                            onClick = { financeSubTab = 0 },
+                                            shape = SegmentedButtonDefaults.itemShape(0, 2)
+                                        ) { Text("Mutasi") }
+                                        SegmentedButton(
+                                            selected = financeSubTab == 1,
+                                            onClick = { financeSubTab = 1 },
+                                            shape = SegmentedButtonDefaults.itemShape(1, 2)
+                                        ) { Text("Dompet & Budget") }
+                                    }
+                                    if (financeSubTab == 0) {
+                                        LedgerScreen(
+                                            state = finState,
+                                            onSearchChange = financeViewModel::setSearchQuery,
+                                            onTypeFilterChange = financeViewModel::setTypeFilter,
+                                            onWalletFilterChange = financeViewModel::setWalletFilter,
+                                            onEditTransaction = { editingTx = it }
+                                        )
+                                    } else {
+                                        WalletsBudgetScreen(
+                                            state = finState,
+                                            onEditWalletBalance = { editingWallet = it },
+                                            onAddCustomWallet = financeViewModel::addCustomWallet,
+                                            onUpdateCategoryBudget = financeViewModel::updateCategoryBudget,
+                                            onUpdateSavingsTarget = financeViewModel::setSavingsTarget
+                                        )
+                                    }
+                                }
+                                2 -> TodoScreen(
+                                    state = prodState,
+                                    onSelectSection = productivityViewModel::setTodoSection,
+                                    onSelectProject = productivityViewModel::setSelectedProject,
+                                    onToggleTodo = productivityViewModel::toggleTodo,
+                                    onToggleSubtask = productivityViewModel::toggleSubtask,
+                                    onEditTodo = { editingTodo = it }
+                                )
+                                3 -> CalendarScreen(
+                                    state = prodState,
+                                    hideBalances = finState.hideBalances,
+                                    onRequestCalendarPermissions = {
+                                        calendarPermLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.READ_CALENDAR,
+                                                Manifest.permission.WRITE_CALENDAR
+                                            )
+                                        )
+                                    },
+                                    onPrevMonth = { productivityViewModel.changeCalendarMonth(-1) },
+                                    onNextMonth = { productivityViewModel.changeCalendarMonth(1) },
+                                    onSelectDate = productivityViewModel::selectCalendarDate,
+                                    onToggleTodo = productivityViewModel::toggleTodo,
+                                    onCompleteReminder = { productivityViewModel.completeReminder(it.id) },
+                                    onDeleteCalendarEvent = productivityViewModel::deleteGoogleCalendarEvent
+                                )
+                                4 -> ReminderScreen(
+                                    state = prodState,
+                                    wallets = finState.wallets,
+                                    hideBalances = finState.hideBalances,
+                                    canScheduleExactAlarms = canScheduleExactAlarms,
+                                    onOpenExactAlarmSettings = ::openExactAlarmSettings,
+                                    onCompleteReminder = { productivityViewModel.completeReminder(it.id) },
+                                    onSnooze30m = { productivityViewModel.snoozeReminder(it.id, 30) },
+                                    onPayBill = { rem ->
+                                        val fallback = finState.wallets.firstOrNull()?.id ?: "brimo"
+                                        productivityViewModel.payBillAndAdvance(rem, fallback)
+                                    },
+                                    onEditReminder = { editingReminder = it }
+                                )
+                            }
                         }
                     }
                 }
 
-                if (showAddSheet || editingTx != null) {
+                // Modal Sheets & Dialogs
+                if (showAddTxSheet || editingTx != null) {
                     TransactionEditorSheet(
                         existing = editingTx,
-                        wallets = state.wallets,
-                        categories = state.categories,
+                        wallets = finState.wallets,
+                        categories = finState.categories,
                         onDismiss = {
-                            showAddSheet = false
+                            showAddTxSheet = false
                             editingTx = null
                         },
-                        onSaveNew = viewModel::saveNewTransaction,
-                        onUpdateExisting = viewModel::updateExistingTransaction,
-                        onDeleteExisting = viewModel::deleteTransaction
+                        onSaveNew = financeViewModel::saveNewTransaction,
+                        onUpdateExisting = financeViewModel::updateExistingTransaction,
+                        onDeleteExisting = financeViewModel::deleteTransaction
+                    )
+                }
+
+                if (showAddTodoSheet || editingTodo != null) {
+                    TodoEditorSheet(
+                        existing = editingTodo,
+                        availableProjects = prodState.availableProjects,
+                        onDismiss = {
+                            showAddTodoSheet = false
+                            editingTodo = null
+                        },
+                        onSave = productivityViewModel::saveTodo,
+                        onDelete = productivityViewModel::deleteTodo
+                    )
+                }
+
+                if (showAddCalendarSheet) {
+                    CalendarEventCreatorSheet(
+                        initialDate = prodState.selectedDate,
+                        writableCalendars = prodState.writableCalendars,
+                        onDismiss = { showAddCalendarSheet = false },
+                        onCreateEvent = productivityViewModel::createGoogleCalendarEvent
+                    )
+                }
+
+                if (showAddReminderSheet || editingReminder != null) {
+                    ReminderEditorSheet(
+                        existing = editingReminder,
+                        wallets = finState.wallets,
+                        onDismiss = {
+                            showAddReminderSheet = false
+                            editingReminder = null
+                        },
+                        onSave = productivityViewModel::saveReminder,
+                        onDelete = productivityViewModel::deleteReminder
                     )
                 }
 
@@ -280,20 +480,20 @@ class MainActivity : ComponentActivity() {
                         allowNegative = true,
                         onDismiss = { editingWallet = null },
                         onConfirm = { newBal ->
-                            viewModel.setExactWalletBalance(w.id, newBal)
+                            financeViewModel.setExactWalletBalance(w.id, newBal)
                             editingWallet = null
                         }
                     )
                 }
 
-                state.pendingCsvPreview?.let { preview ->
+                finState.pendingCsvPreview?.let { preview ->
                     var defaultWalletId by remember {
-                        mutableStateOf(state.wallets.firstOrNull { it.id == "cash" }?.id ?: state.wallets.first().id)
+                        mutableStateOf(finState.wallets.firstOrNull { it.id == "cash" }?.id ?: finState.wallets.first().id)
                     }
                     var affectBalances by remember { mutableStateOf(false) }
 
                     AlertDialog(
-                        onDismissRequest = viewModel::dismissCsvPreview,
+                        onDismissRequest = financeViewModel::dismissCsvPreview,
                         title = { Text("Konfirmasi Import CSV") },
                         text = {
                             Column(
@@ -310,7 +510,7 @@ class MainActivity : ComponentActivity() {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    state.wallets.forEach { w ->
+                                    finState.wallets.forEach { w ->
                                         FilterChip(
                                             selected = defaultWalletId == w.id,
                                             onClick = { defaultWalletId = w.id },
@@ -333,11 +533,11 @@ class MainActivity : ComponentActivity() {
                         },
                         confirmButton = {
                             TextButton(
-                                onClick = { viewModel.confirmNotionCsvImport(defaultWalletId, affectBalances) }
+                                onClick = { financeViewModel.confirmNotionCsvImport(defaultWalletId, affectBalances) }
                             ) { Text("Impor Sekarang") }
                         },
                         dismissButton = {
-                            TextButton(onClick = viewModel::dismissCsvPreview) { Text("Batal") }
+                            TextButton(onClick = financeViewModel::dismissCsvPreview) { Text("Batal") }
                         }
                     )
                 }
@@ -354,6 +554,17 @@ class MainActivity : ComponentActivity() {
 
     private fun openNotificationAccessSettings() {
         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+
+    private fun openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        }
     }
 
     private fun checkPostNotifGranted(): Boolean {
