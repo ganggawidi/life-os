@@ -1,0 +1,51 @@
+package com.personal.lifeos
+
+import com.personal.lifeos.data.local.GymCalculator
+import com.personal.lifeos.data.local.TemplateExerciseCodec
+import com.personal.lifeos.data.local.TemplateExerciseItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GymLogicTest {
+
+    @Test
+    fun calculatesEpleyOneRmAccurately() {
+        // 60 kg x 10 reps => 60 * (1 + 10/30) = 80.0 kg
+        assertEquals(80.0, GymCalculator.estimateOneRm(60.0, 10), 0.05)
+        assertEquals(100.0, GymCalculator.estimateOneRm(100.0, 1), 0.01)
+    }
+
+    @Test
+    fun calculatesStrengthAndCuttingGoalProgressCorrectly() {
+        // Strength gain: 50 -> 80 kg, current 65 kg => 50%
+        assertEquals(0.5f, GymCalculator.computeGoalProgress(50.0, 65.0, 80.0), 0.01f)
+        assertFalse(GymCalculator.isGoalReached(50.0, 65.0, 80.0))
+        assertTrue(GymCalculator.isGoalReached(50.0, 80.0, 80.0))
+
+        // Body weight cutting: 78 -> 70 kg, current 74 kg => 50%
+        assertEquals(0.5f, GymCalculator.computeGoalProgress(78.0, 74.0, 70.0), 0.01f)
+        assertFalse(GymCalculator.isGoalReached(78.0, 74.0, 70.0))
+        assertTrue(GymCalculator.isGoalReached(78.0, 69.8, 70.0))
+    }
+
+    @Test
+    fun encodesAndDecodesWorkoutTemplateExercisesAndDays() {
+        val list = listOf(
+            TemplateExerciseItem("Bench Press", 4, "6-8"),
+            TemplateExerciseItem("Incline Dumbbell", 3, "10-12")
+        )
+        val raw = TemplateExerciseCodec.encode(list)
+        val parsed = TemplateExerciseCodec.decode(raw)
+
+        assertEquals(2, parsed.size)
+        assertEquals("Bench Press", parsed[0].name)
+        assertEquals(4, parsed[0].targetSets)
+        assertEquals("6-8", parsed[0].targetReps)
+
+        val daysCsv = TemplateExerciseCodec.encodeScheduledDays(setOf(5, 1, 3))
+        assertEquals("1,3,5", daysCsv)
+        assertEquals(setOf(1, 3, 5), TemplateExerciseCodec.parseScheduledDays(daysCsv))
+    }
+}

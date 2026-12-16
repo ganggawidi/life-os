@@ -14,14 +14,20 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TransactionEntity::class,
         TodoEntity::class,
         ReminderEntity::class,
-        SkippedNotificationEntity::class
+        SkippedNotificationEntity::class,
+        WorkoutTemplateEntity::class,
+        WorkoutSessionEntity::class,
+        WorkoutSetEntity::class,
+        BodyMetricEntity::class,
+        GymGoalEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class LifeOsDatabase : RoomDatabase() {
     abstract fun financeDao(): FinanceDao
     abstract fun productivityDao(): ProductivityDao
+    abstract fun gymDao(): GymDao
 
     companion object {
         @Volatile
@@ -101,6 +107,99 @@ abstract class LifeOsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `workout_templates` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `scheduledDaysCsv` TEXT NOT NULL,
+                        `exercisesEncoded` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `isDirtyForSync` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `workout_sessions` (
+                        `id` TEXT NOT NULL,
+                        `templateId` TEXT,
+                        `routineName` TEXT NOT NULL,
+                        `durationMinutes` INTEGER NOT NULL,
+                        `totalVolumeKg` REAL NOT NULL,
+                        `totalSets` INTEGER NOT NULL,
+                        `prCount` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `performedAtEpochMs` INTEGER NOT NULL,
+                        `isDirtyForSync` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workout_sessions_performedAtEpochMs` ON `workout_sessions` (`performedAtEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `workout_sets` (
+                        `id` TEXT NOT NULL,
+                        `sessionId` TEXT NOT NULL,
+                        `exerciseName` TEXT NOT NULL,
+                        `setNumber` INTEGER NOT NULL,
+                        `weightKg` REAL NOT NULL,
+                        `reps` INTEGER NOT NULL,
+                        `estimatedOneRmKg` REAL NOT NULL,
+                        `isPersonalRecord` INTEGER NOT NULL,
+                        `performedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`sessionId`) REFERENCES `workout_sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workout_sets_sessionId` ON `workout_sets` (`sessionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workout_sets_exerciseName` ON `workout_sets` (`exerciseName`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_workout_sets_performedAtEpochMs` ON `workout_sets` (`performedAtEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `body_metrics` (
+                        `id` TEXT NOT NULL,
+                        `weightKg` REAL NOT NULL,
+                        `bodyFatPercent` REAL,
+                        `notes` TEXT NOT NULL,
+                        `recordedAtEpochMs` INTEGER NOT NULL,
+                        `isDirtyForSync` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_body_metrics_recordedAtEpochMs` ON `body_metrics` (`recordedAtEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `gym_goals` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `exerciseKey` TEXT NOT NULL,
+                        `startValue` REAL NOT NULL,
+                        `targetValue` REAL NOT NULL,
+                        `currentValue` REAL NOT NULL,
+                        `unit` TEXT NOT NULL,
+                        `isAchieved` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `isDirtyForSync` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): LifeOsDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -108,11 +207,57 @@ abstract class LifeOsDatabase : RoomDatabase() {
                     LifeOsDatabase::class.java,
                     "life_os_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }
         }
+
+        val DEFAULT_WORKOUT_TEMPLATES = listOf(
+            WorkoutTemplateEntity(
+                id = "tpl_push",
+                name = "Push Day (Dada, Bahu, Tricep)",
+                scheduledDaysCsv = "1,4",
+                exercisesEncoded = TemplateExerciseCodec.encode(
+                    listOf(
+                        TemplateExerciseItem("Bench Press", 3, "8-10"),
+                        TemplateExerciseItem("Incline Dumbbell Press", 3, "10-12"),
+                        TemplateExerciseItem("Overhead Shoulder Press", 3, "8-10"),
+                        TemplateExerciseItem("Lateral Raise", 3, "12-15"),
+                        TemplateExerciseItem("Tricep Rope Pushdown", 3, "12-15")
+                    )
+                ),
+                sortOrder = 1
+            ),
+            WorkoutTemplateEntity(
+                id = "tpl_pull",
+                name = "Pull Day (Punggung, Bicep)",
+                scheduledDaysCsv = "2,5",
+                exercisesEncoded = TemplateExerciseCodec.encode(
+                    listOf(
+                        TemplateExerciseItem("Lat Pulldown", 3, "8-12"),
+                        TemplateExerciseItem("Seated Cable Row", 3, "10-12"),
+                        TemplateExerciseItem("Face Pull", 3, "12-15"),
+                        TemplateExerciseItem("Dumbbell Bicep Curl", 3, "10-12")
+                    )
+                ),
+                sortOrder = 2
+            ),
+            WorkoutTemplateEntity(
+                id = "tpl_legs",
+                name = "Leg Day (Kaki, Core)",
+                scheduledDaysCsv = "3,6",
+                exercisesEncoded = TemplateExerciseCodec.encode(
+                    listOf(
+                        TemplateExerciseItem("Barbell Squat", 3, "6-10"),
+                        TemplateExerciseItem("Romanian Deadlift", 3, "8-10"),
+                        TemplateExerciseItem("Leg Press", 3, "10-12"),
+                        TemplateExerciseItem("Standing Calf Raise", 3, "15")
+                    )
+                ),
+                sortOrder = 3
+            )
+        )
 
         val DEFAULT_WALLETS = listOf(
             WalletEntity("brimo", "BRImo", "BANK", 14_985_425L, "id.co.bri.brimo", 1),

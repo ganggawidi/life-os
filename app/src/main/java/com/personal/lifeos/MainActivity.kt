@@ -32,7 +32,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -78,10 +78,12 @@ import com.personal.lifeos.notification.AutoFinanceNotifier
 import com.personal.lifeos.notification.BankNotificationListenerService
 import com.personal.lifeos.reminder.ReminderScheduler
 import com.personal.lifeos.ui.FinanceViewModel
+import com.personal.lifeos.ui.GymViewModel
 import com.personal.lifeos.ui.ProductivityViewModel
 import com.personal.lifeos.ui.components.TransactionEditorSheet
 import com.personal.lifeos.ui.screens.CalendarEventCreatorSheet
 import com.personal.lifeos.ui.screens.CalendarScreen
+import com.personal.lifeos.ui.screens.GymScreen
 import com.personal.lifeos.ui.screens.LedgerScreen
 import com.personal.lifeos.ui.screens.NumberEditDialog
 import com.personal.lifeos.ui.screens.OverviewScreen
@@ -105,6 +107,10 @@ class MainActivity : ComponentActivity() {
         ProductivityViewModel.Factory(application as LifeOsApp)
     }
 
+    private val gymViewModel: GymViewModel by viewModels {
+        GymViewModel.Factory(application as LifeOsApp)
+    }
+
     private val pendingEditTxId = MutableStateFlow<String?>(null)
 
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -118,11 +124,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val finState by financeViewModel.uiState.collectAsStateWithLifecycle()
             val prodState by productivityViewModel.uiState.collectAsStateWithLifecycle()
+            val gymState by gymViewModel.uiState.collectAsStateWithLifecycle()
             val deepLinkTxId by pendingEditTxId.collectAsStateWithLifecycle()
 
             LifeOsTheme(themePref = finState.themeMode) {
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
                 var financeSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Mutasi, 1 = Dompet & Budget
+                var scheduleSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Kalender, 1 = Reminder & Bill Radar
                 var showSettingsPage by rememberSaveable { mutableStateOf(false) }
 
                 var showAddTxSheet by remember { mutableStateOf(false) }
@@ -188,6 +196,12 @@ class MainActivity : ComponentActivity() {
                     productivityViewModel.clearFeedback()
                 }
 
+                LaunchedEffect(gymState.feedbackMessage) {
+                    val msg = gymState.feedbackMessage ?: return@LaunchedEffect
+                    snackbarHostState.showSnackbar(msg)
+                    gymViewModel.clearFeedback()
+                }
+
                 val csvOpenLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
                 ) { uri ->
@@ -212,7 +226,7 @@ class MainActivity : ComponentActivity() {
                     productivityViewModel.onCalendarPermissionChanged()
                 }
 
-                val tabTitles = listOf("Ringkasan", "Keuangan", "To-Do", "Kalender", "Reminder")
+                val tabTitles = listOf("Ringkasan", "Keuangan", "To-Do", "Jadwal", "Gym Goals")
 
                 Scaffold(
                     topBar = {
@@ -244,25 +258,31 @@ class MainActivity : ComponentActivity() {
                     },
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     floatingActionButton = {
-                        if (!showSettingsPage && !(selectedTab == 1 && financeSubTab == 1)) {
+                        val showFab = !showSettingsPage &&
+                            !(selectedTab == 1 && financeSubTab == 1) &&
+                            selectedTab != 4
+                        if (showFab) {
                             FloatingActionButton(
                                 onClick = {
                                     when (selectedTab) {
                                         0, 1 -> showAddTxSheet = true
                                         2 -> showAddTodoSheet = true
                                         3 -> {
-                                            if (GoogleCalendarBridge.hasWritePermission(this@MainActivity)) {
-                                                showAddCalendarSheet = true
-                                            } else {
-                                                calendarPermLauncher.launch(
-                                                    arrayOf(
-                                                        Manifest.permission.READ_CALENDAR,
-                                                        Manifest.permission.WRITE_CALENDAR
+                                            if (scheduleSubTab == 0) {
+                                                if (GoogleCalendarBridge.hasWritePermission(this@MainActivity)) {
+                                                    showAddCalendarSheet = true
+                                                } else {
+                                                    calendarPermLauncher.launch(
+                                                        arrayOf(
+                                                            Manifest.permission.READ_CALENDAR,
+                                                            Manifest.permission.WRITE_CALENDAR
+                                                        )
                                                     )
-                                                )
+                                                }
+                                            } else {
+                                                showAddReminderSheet = true
                                             }
                                         }
-                                        4 -> showAddReminderSheet = true
                                     }
                                 },
                                 containerColor = MaterialTheme.colorScheme.primary,
@@ -297,13 +317,13 @@ class MainActivity : ComponentActivity() {
                                     selected = selectedTab == 3,
                                     onClick = { selectedTab = 3 },
                                     icon = { Icon(Icons.Outlined.CalendarMonth, contentDescription = null) },
-                                    label = { Text("Kalender") }
+                                    label = { Text("Jadwal") }
                                 )
                                 NavigationBarItem(
                                     selected = selectedTab == 4,
                                     onClick = { selectedTab = 4 },
-                                    icon = { Icon(Icons.Outlined.Notifications, contentDescription = null) },
-                                    label = { Text("Reminder") }
+                                    icon = { Icon(Icons.Outlined.FitnessCenter, contentDescription = null) },
+                                    label = { Text("Gym") }
                                 )
                             }
                         }
@@ -335,6 +355,7 @@ class MainActivity : ComponentActivity() {
                                 0 -> OverviewScreen(
                                     state = finState,
                                     prodState = prodState,
+                                    workoutTemplates = gymState.templates,
                                     isNotificationListenerActive = isNotifListenerActive,
                                     onTogglePrivacy = financeViewModel::togglePrivacy,
                                     onOpenNotificationAccessSettings = ::openNotificationAccessSettings,
@@ -346,6 +367,7 @@ class MainActivity : ComponentActivity() {
                                     onOpenTomorrowCalendar = { tomorrowDate ->
                                         productivityViewModel.selectCalendarDate(tomorrowDate)
                                         selectedTab = 3
+                                        scheduleSubTab = 0
                                     },
                                     onOpenWallets = {
                                         selectedTab = 1
@@ -399,37 +421,65 @@ class MainActivity : ComponentActivity() {
                                     onToggleSubtask = productivityViewModel::toggleSubtask,
                                     onEditTodo = { editingTodo = it }
                                 )
-                                3 -> CalendarScreen(
-                                    state = prodState,
-                                    hideBalances = finState.hideBalances,
-                                    onRequestCalendarPermissions = {
-                                        calendarPermLauncher.launch(
-                                            arrayOf(
-                                                Manifest.permission.READ_CALENDAR,
-                                                Manifest.permission.WRITE_CALENDAR
-                                            )
+                                3 -> Column(modifier = Modifier.fillMaxSize()) {
+                                    SingleChoiceSegmentedButtonRow(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    ) {
+                                        SegmentedButton(
+                                            selected = scheduleSubTab == 0,
+                                            onClick = { scheduleSubTab = 0 },
+                                            shape = SegmentedButtonDefaults.itemShape(0, 2)
+                                        ) { Text("Kalender") }
+                                        SegmentedButton(
+                                            selected = scheduleSubTab == 1,
+                                            onClick = { scheduleSubTab = 1 },
+                                            shape = SegmentedButtonDefaults.itemShape(1, 2)
+                                        ) { Text("Reminder & Tagihan") }
+                                    }
+                                    if (scheduleSubTab == 0) {
+                                        CalendarScreen(
+                                            state = prodState,
+                                            workoutTemplates = gymState.templates,
+                                            workoutSessions = gymState.sessions,
+                                            hideBalances = finState.hideBalances,
+                                            onRequestCalendarPermissions = {
+                                                calendarPermLauncher.launch(
+                                                    arrayOf(
+                                                        Manifest.permission.READ_CALENDAR,
+                                                        Manifest.permission.WRITE_CALENDAR
+                                                    )
+                                                )
+                                            },
+                                            onPrevMonth = { productivityViewModel.changeCalendarMonth(-1) },
+                                            onNextMonth = { productivityViewModel.changeCalendarMonth(1) },
+                                            onSelectDate = productivityViewModel::selectCalendarDate,
+                                            onToggleTodo = productivityViewModel::toggleTodo,
+                                            onCompleteReminder = { productivityViewModel.completeReminder(it.id) },
+                                            onOpenGymTab = { selectedTab = 4 },
+                                            onDeleteCalendarEvent = productivityViewModel::deleteGoogleCalendarEvent
                                         )
-                                    },
-                                    onPrevMonth = { productivityViewModel.changeCalendarMonth(-1) },
-                                    onNextMonth = { productivityViewModel.changeCalendarMonth(1) },
-                                    onSelectDate = productivityViewModel::selectCalendarDate,
-                                    onToggleTodo = productivityViewModel::toggleTodo,
-                                    onCompleteReminder = { productivityViewModel.completeReminder(it.id) },
-                                    onDeleteCalendarEvent = productivityViewModel::deleteGoogleCalendarEvent
-                                )
-                                4 -> ReminderScreen(
-                                    state = prodState,
-                                    wallets = finState.wallets,
-                                    hideBalances = finState.hideBalances,
-                                    canScheduleExactAlarms = canScheduleExactAlarms,
-                                    onOpenExactAlarmSettings = ::openExactAlarmSettings,
-                                    onCompleteReminder = { productivityViewModel.completeReminder(it.id) },
-                                    onSnooze30m = { productivityViewModel.snoozeReminder(it.id, 30) },
-                                    onPayBill = { rem ->
-                                        val fallback = finState.wallets.firstOrNull()?.id ?: "brimo"
-                                        productivityViewModel.payBillAndAdvance(rem, fallback)
-                                    },
-                                    onEditReminder = { editingReminder = it }
+                                    } else {
+                                        ReminderScreen(
+                                            state = prodState,
+                                            wallets = finState.wallets,
+                                            hideBalances = finState.hideBalances,
+                                            canScheduleExactAlarms = canScheduleExactAlarms,
+                                            onOpenExactAlarmSettings = ::openExactAlarmSettings,
+                                            onCompleteReminder = { productivityViewModel.completeReminder(it.id) },
+                                            onSnooze30m = { productivityViewModel.snoozeReminder(it.id, 30) },
+                                            onPayBill = { rem ->
+                                                val fallback = finState.wallets.firstOrNull()?.id ?: "brimo"
+                                                productivityViewModel.payBillAndAdvance(rem, fallback)
+                                            },
+                                            onEditReminder = { editingReminder = it }
+                                        )
+                                    }
+                                }
+                                4 -> GymScreen(
+                                    state = gymState,
+                                    viewModel = gymViewModel
                                 )
                             }
                         }

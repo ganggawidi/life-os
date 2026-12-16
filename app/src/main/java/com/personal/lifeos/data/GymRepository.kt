@@ -1,0 +1,209 @@
+package com.personal.lifeos.data
+
+import com.personal.lifeos.data.local.BodyMetricEntity
+import com.personal.lifeos.data.local.GymCalculator
+import com.personal.lifeos.data.local.GymDao
+import com.personal.lifeos.data.local.GymGoalEntity
+import com.personal.lifeos.data.local.LifeOsDatabase
+import com.personal.lifeos.data.local.TemplateExerciseCodec
+import com.personal.lifeos.data.local.TemplateExerciseItem
+import com.personal.lifeos.data.local.WorkoutSessionEntity
+import com.personal.lifeos.data.local.WorkoutSetEntity
+import com.personal.lifeos.data.local.WorkoutTemplateEntity
+import kotlinx.coroutines.flow.Flow
+import java.util.UUID
+
+data class CompletedSetInput(
+    val exerciseName: String,
+    val setNumber: Int,
+    val weightKg: Double,
+    val reps: Int
+)
+
+class GymRepository(private val dao: GymDao) {
+
+    val templates: Flow<List<WorkoutTemplateEntity>> = dao.observeTemplates()
+    val sessions: Flow<List<WorkoutSessionEntity>> = dao.observeSessions()
+    val allSets: Flow<List<WorkoutSetEntity>> = dao.observeAllSets()
+    val bodyMetrics: Flow<List<BodyMetricEntity>> = dao.observeBodyMetrics()
+    val goals: Flow<List<GymGoalEntity>> = dao.observeGoals()
+
+    suspend fun ensureSeeded() {
+        dao.insertTemplatesIgnore(LifeOsDatabase.DEFAULT_WORKOUT_TEMPLATES)
+    }
+
+    suspend fun saveTemplate(
+        existingId: String?,
+        name: String,
+        scheduledDays: Set<Int>,
+        exercises: List<TemplateExerciseItem>
+    ) {
+        val entity = WorkoutTemplateEntity(
+            id = existingId ?: ("tpl_" + UUID.randomUUID().toString().take(8)),
+            name = name.trim(),
+            scheduledDaysCsv = TemplateExerciseCodec.encodeScheduledDays(scheduledDays),
+            exercisesEncoded = TemplateExerciseCodec.encode(exercises),
+            sortOrder = 50,
+            isDirtyForSync = true
+        )
+        dao.upsertTemplate(entity)
+    }
+
+    suspend fun deleteTemplate(id: String) {
+        dao.deleteTemplateById(id)
+    }
+
+    suspend fun recordCompletedWorkout(
+        templateId: String?,
+        routineName: String,
+        durationMinutes: Int,
+        completedSets: List<CompletedSetInput>,
+        notes: String = ""
+    ): WorkoutSessionEntity {
+        val now = System.currentTimeMillis()
+        val sessionId = UUID.randomUUID().toString()
+
+        // Cache historical bests per exercise before this session to detect true new PRs
+        val distinctExercises = completedSets.map { it.exerciseName.trim() }.distinct()
+        val prevBestWeight = mutableMapOf<String, Double>()
+        val prevBestOneRm = mutableMapOf<String, Double>()
+        for (ex in distinctExercises) {
+            val key = ex.lowercase()
+            prevBestWeight[key] = dao.getBestWeightForExercise(ex) ?: 0.0
+            prevBestOneRm[key] = dao.getBestOneRmForExercise(ex) ?: 0.0
+        }
+
+        var prCount = 0
+        var totalVolume = 0.0
+        val setEntities = mutableListOf<WorkoutSetEntity>()
+
+        for (s in completedSets) {
+            val key = s.exerciseName.trim().lowercase()
+            val oneRm = GymCalculator.estimateOneRm(s.weightKg, s.reps)
+            totalVolume += s.weightKg * s.reps
+
+            val bestW = prevBestWeight[key] ?: 0.0
+            val bestRm = prevBestOneRm[key] ?: 0.0
+            val isNewPr = s.weightKg > 0.0 && (s.weightKg > bestW || oneRm > bestRm)
+            if (isNewPr) {
+                prCount++
+                if (s.weightKg > bestW) prevBestWeight[key] = s.weightKg
+                if (oneRm > bestRm) prevBestOneRm[key] = oneRm
+            }
+
+            setEntities.add(
+                WorkoutSetEntity(
+                    id = UUID.randomUUID().toString(),
+                    sessionId = sessionId,
+                    exerciseName = s.exerciseName.trim(),
+                    setNumber = s.setNumber,
+                    weightKg = s.weightKg,
+                    reps = s.reps,
+                    estimatedOneRmKg = oneRm,
+                    isPersonalRecord = isNewPr,
+                    performedAtEpochMs = now
+                )
+            )
+        }
+
+        val session = WorkoutSessionEntity(
+            id = sessionId,
+            templateId = templateId,
+            routineName = routineName.trim().ifBlank { "Sesi Latihan" },
+            durationMinutes = durationMinutes.coerceAtLeast(1),
+            totalVolumeKg = totalVolume,
+            totalSets = setEntities.size,
+            prCount = prCount,
+            notes = notes.trim(),
+            performedAtEpochMs = now,
+            isDirtyForSync = true
+        )
+
+        dao.saveCompletedSessionWithSets(session, setEntities)
+
+        // Sinkronkan otomatis Gym Goals bertipe STRENGTH yang cocok dengan nama gerakan
+        val goalsSnapshot = dao.getGoalsSnapshot()
+        for (goal in goalsSnapshot) {
+            if (goal.category == "STRENGTH" && goal.exerciseKey.isNotBlank()) {
+                val matchedBest = prevBestWeight[goal.exerciseKey.trim().lowercase()]
+                if (matchedBest != null && matchedBest > 0.0) {
+                    val reached = GymCalculator.isGoalReached(goal.startValue, matchedBest, goal.targetValue)
+                    dao.upsertGoal(
+                        goal.copy(
+                            currentValue = matchedBest,
+                            isAchieved = reached,
+                            isDirtyForSync = true
+                        )
+                    )
+                }
+            }
+        }
+
+        return session
+    }
+
+    suspend fun deleteSession(sessionId: String) {
+        dao.deleteSessionById(sessionId)
+    }
+
+    suspend fun logBodyMetric(weightKg: Double, bodyFatPercent: Double?, notes: String) {
+        val metric = BodyMetricEntity(
+            id = UUID.randomUUID().toString(),
+            weightKg = weightKg,
+            bodyFatPercent = bodyFatPercent,
+            notes = notes.trim(),
+            recordedAtEpochMs = System.currentTimeMillis(),
+            isDirtyForSync = true
+        )
+        dao.upsertBodyMetric(metric)
+
+        // Sinkronkan otomatis Gym Goals bertipe BODY (berat badan)
+        val goalsSnapshot = dao.getGoalsSnapshot()
+        for (goal in goalsSnapshot) {
+            if (goal.category == "BODY") {
+                val reached = GymCalculator.isGoalReached(goal.startValue, weightKg, goal.targetValue)
+                dao.upsertGoal(
+                    goal.copy(
+                        currentValue = weightKg,
+                        isAchieved = reached,
+                        isDirtyForSync = true
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun deleteBodyMetric(id: String) {
+        dao.deleteBodyMetricById(id)
+    }
+
+    suspend fun saveGoal(
+        title: String,
+        category: String, // STRENGTH atau BODY
+        exerciseKey: String,
+        startValue: Double,
+        currentValue: Double,
+        targetValue: Double,
+        unit: String = "kg"
+    ) {
+        val reached = GymCalculator.isGoalReached(startValue, currentValue, targetValue)
+        dao.upsertGoal(
+            GymGoalEntity(
+                id = UUID.randomUUID().toString(),
+                title = title.trim(),
+                category = category,
+                exerciseKey = exerciseKey.trim(),
+                startValue = startValue,
+                targetValue = targetValue,
+                currentValue = currentValue,
+                unit = unit,
+                isAchieved = reached,
+                isDirtyForSync = true
+            )
+        )
+    }
+
+    suspend fun deleteGoal(id: String) {
+        dao.deleteGoalById(id)
+    }
+}

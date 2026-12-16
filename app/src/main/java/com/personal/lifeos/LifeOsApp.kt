@@ -2,6 +2,7 @@ package com.personal.lifeos
 
 import android.app.Application
 import com.personal.lifeos.data.FinanceRepository
+import com.personal.lifeos.data.GymRepository
 import com.personal.lifeos.data.ProductivityRepository
 import com.personal.lifeos.data.local.AppPreferences
 import com.personal.lifeos.data.local.LifeOsDatabase
@@ -21,6 +22,7 @@ class LifeOsApp : Application() {
     val productivityRepository: ProductivityRepository by lazy {
         ProductivityRepository(database.productivityDao(), this)
     }
+    val gymRepository: GymRepository by lazy { GymRepository(database.gymDao()) }
     val preferences: AppPreferences by lazy { AppPreferences(this) }
 
     override fun onCreate() {
@@ -30,6 +32,7 @@ class LifeOsApp : Application() {
         com.personal.lifeos.notification.BankNotificationListenerService.requestRebindIfEnabled(this)
         appScope.launch {
             repository.ensureSeeded()
+            gymRepository.ensureSeeded()
             val syncKey = "real_balances_sync_2026_12_16_v1"
             if (!preferences.isInitialBalanceSyncDone(syncKey)) {
                 val initialBalances = mapOf(

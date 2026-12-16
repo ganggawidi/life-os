@@ -47,9 +47,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.personal.lifeos.data.local.TemplateExerciseCodec
 import com.personal.lifeos.data.local.TodoEntity
 import com.personal.lifeos.data.local.TransactionEntity
 import com.personal.lifeos.data.local.TxType
+import com.personal.lifeos.data.local.WorkoutTemplateEntity
 import com.personal.lifeos.ui.FinanceUiState
 import com.personal.lifeos.ui.ProductivityUiState
 import com.personal.lifeos.ui.components.CleanCard
@@ -83,6 +85,7 @@ private enum class DrilldownPeriod {
 fun OverviewScreen(
     state: FinanceUiState,
     prodState: ProductivityUiState,
+    workoutTemplates: List<WorkoutTemplateEntity>,
     isNotificationListenerActive: Boolean,
     onTogglePrivacy: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
@@ -157,10 +160,11 @@ fun OverviewScreen(
             )
     }
 
-    // Ringkasan Agenda Besok (Google Calendar + Time-Block To-Do + Reminder besok)
-    val tomorrowAgendaLines = remember(prodState.monthCalendarEvents, prodState.allTodos, prodState.activeReminders, tomorrow) {
+    // Ringkasan Agenda Besok (Google Calendar + Time-Block To-Do + Reminder + Jadwal Gym besok)
+    val tomorrowAgendaLines = remember(prodState.monthCalendarEvents, prodState.allTodos, prodState.activeReminders, workoutTemplates, tomorrow) {
         val tStart = tomorrow.atStartOfDay(zone).toInstant().toEpochMilli()
         val tEnd = tomorrow.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val tomorrowDow = tomorrow.dayOfWeek.value
         buildList {
             prodState.monthCalendarEvents
                 .filter { it.startMs < tEnd && it.endMs > tStart }
@@ -178,6 +182,11 @@ fun OverviewScreen(
                 .filter { Instant.ofEpochMilli(it.triggerAtEpochMs).atZone(zone).toLocalDate() == tomorrow }
                 .forEach { rem ->
                     add("${Formatters.timeOnly(rem.triggerAtEpochMs)} · ${rem.title}")
+                }
+            workoutTemplates
+                .filter { TemplateExerciseCodec.parseScheduledDays(it.scheduledDaysCsv).contains(tomorrowDow) }
+                .forEach { tpl ->
+                    add("Gym · ${tpl.name}")
                 }
         }
     }

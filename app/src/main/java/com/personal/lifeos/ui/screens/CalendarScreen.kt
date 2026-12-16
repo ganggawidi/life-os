@@ -57,7 +57,10 @@ import androidx.compose.ui.unit.dp
 import com.personal.lifeos.calendar.DeviceCalendarEvent
 import com.personal.lifeos.calendar.WritableCalendarAccount
 import com.personal.lifeos.data.local.ReminderEntity
+import com.personal.lifeos.data.local.TemplateExerciseCodec
 import com.personal.lifeos.data.local.TodoEntity
+import com.personal.lifeos.data.local.WorkoutSessionEntity
+import com.personal.lifeos.data.local.WorkoutTemplateEntity
 import com.personal.lifeos.ui.ProductivityUiState
 import com.personal.lifeos.ui.components.CleanCard
 import com.personal.lifeos.ui.components.CleanDatePickerModal
@@ -74,6 +77,8 @@ import java.util.Locale
 @Composable
 fun CalendarScreen(
     state: ProductivityUiState,
+    workoutTemplates: List<WorkoutTemplateEntity>,
+    workoutSessions: List<WorkoutSessionEntity>,
     hideBalances: Boolean,
     onRequestCalendarPermissions: () -> Unit,
     onPrevMonth: () -> Unit,
@@ -81,6 +86,7 @@ fun CalendarScreen(
     onSelectDate: (LocalDate) -> Unit,
     onToggleTodo: (TodoEntity) -> Unit,
     onCompleteReminder: (ReminderEntity) -> Unit,
+    onOpenGymTab: () -> Unit,
     onDeleteCalendarEvent: (Long) -> Unit
 ) {
     val zone = ZoneId.systemDefault()
@@ -120,6 +126,17 @@ fun CalendarScreen(
     val dayReminders = remember(state.activeReminders, state.selectedDate) {
         state.activeReminders.filter { r ->
             Instant.ofEpochMilli(r.triggerAtEpochMs).atZone(zone).toLocalDate() == state.selectedDate
+        }
+    }
+
+    val dayScheduledWorkouts = remember(workoutTemplates, state.selectedDate) {
+        val dow = state.selectedDate.dayOfWeek.value
+        workoutTemplates.filter { TemplateExerciseCodec.parseScheduledDays(it.scheduledDaysCsv).contains(dow) }
+    }
+
+    val dayCompletedWorkouts = remember(workoutSessions, state.selectedDate) {
+        workoutSessions.filter { s ->
+            Instant.ofEpochMilli(s.performedAtEpochMs).atZone(zone).toLocalDate() == state.selectedDate
         }
     }
 
@@ -270,13 +287,54 @@ fun CalendarScreen(
                 )
                 Spacer(Modifier.height(8.dp))
 
-                if (dayEvents.isEmpty() && dayTodos.isEmpty() && dayReminders.isEmpty()) {
+                if (dayEvents.isEmpty() && dayTodos.isEmpty() && dayReminders.isEmpty() && dayScheduledWorkouts.isEmpty() && dayCompletedWorkouts.isEmpty()) {
                     Text(
-                        text = "Tidak ada agenda, time-block To-Do, atau pengingat pada tanggal ini.",
+                        text = "Tidak ada agenda, time-block To-Do, pengingat, atau jadwal Gym pada tanggal ini.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
+                    // 0. Jadwal / Sesi Gym
+                    dayCompletedWorkouts.forEach { ws ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Selesai Gym: ${ws.routineName}", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "${ws.durationMinutes}m · ${ws.totalSets} set · Vol ${ws.totalVolumeKg.toInt()} kg",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+
+                    if (dayCompletedWorkouts.isEmpty()) {
+                        dayScheduledWorkouts.forEach { tpl ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(tpl.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        text = "Jadwal Program Latihan",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(onClick = onOpenGymTab) {
+                                    Text("Buka Gym")
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
                     // 1. Google Calendar Events
                     dayEvents.forEach { ev ->
                         Row(
