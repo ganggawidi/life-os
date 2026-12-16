@@ -1,9 +1,12 @@
-name: Build Life OS Native (Kotlin Jetpack Compose)
+name: Build & Release Life OS Native (OTA Ready)
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -30,30 +33,61 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Run JUnit Tests & Build R8-Minified Release APK
-        run: gradle testDebugUnitTest assembleRelease --no-daemon --stacktrace
+      - name: Compute Auto-Increment Version
+        run: |
+          VCODE=$((100 + ${{ github.run_number }}))
+          VNAME="1.0.${{ github.run_number }}"
+          echo "CI_VCODE=$VCODE" >> $GITHUB_ENV
+          echo "CI_VNAME=$VNAME" >> $GITHUB_ENV
+          echo "Building version $VNAME (code $VCODE)"
 
-      - name: Align & Sign Release APK
+      - name: Run JUnit Tests & Build R8-Minified Release APK
+        run: |
+          gradle testDebugUnitTest assembleRelease \
+            -PciVersionCode=$CI_VCODE \
+            -PciVersionName=$CI_VNAME \
+            --no-daemon --stacktrace
+
+      - name: Align & Sign Release APK (Consistent Key for Seamless OTA Updates)
+        env:
+          SIGN_KEY_PK8_B64: ${{ secrets.SIGN_KEY_PK8_B64 }}
+          SIGN_CERT_PEM_B64: ${{ secrets.SIGN_CERT_PEM_B64 }}
         run: |
           mkdir -p release-output
           RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          echo "Raw APK: $RAW_APK"
           ZIPALIGN=$(find /usr/local/lib/android/sdk/build-tools -name zipalign | sort -V | tail -n 1)
           "$ZIPALIGN" -f -p 4 "$RAW_APK" /tmp/aligned.apk
-
-          keytool -genkeypair -v -keystore /tmp/lifeos.keystore -alias lifeos \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass lifeos123 -keypass lifeos123 \
-            -dname "CN=LifeOS, OU=Personal, O=LifeOS, L=ID, S=ID, C=ID"
-
           APKSIGNER=$(find /usr/local/lib/android/sdk/build-tools -name apksigner | sort -V | tail -n 1)
-          "$APKSIGNER" sign --ks /tmp/lifeos.keystore --ks-pass pass:lifeos123 \
-            --out release-output/life-os-native-m1-signed.apk /tmp/aligned.apk
-          ls -lh release-output/life-os-native-m1-signed.apk
 
-      - name: Upload Signed Android Native APK
+          if [ -n "$SIGN_KEY_PK8_B64" ] && [ -n "$SIGN_CERT_PEM_B64" ]; then
+            echo "Signing with permanent repository secret keypair (OTA update compatible)..."
+            echo "$SIGN_KEY_PK8_B64" | tr -d ' \r\n' | base64 -d > /tmp/release.pk8
+            echo "$SIGN_CERT_PEM_B64" | tr -d ' \r\n' | base64 -d > /tmp/release.x509.pem
+            "$APKSIGNER" sign --key /tmp/release.pk8 --cert /tmp/release.x509.pem \
+              --out release-output/life-os-native-signed.apk /tmp/aligned.apk
+            rm -f /tmp/release.pk8 /tmp/release.x509.pem
+          else
+            echo "WARNING: SIGN_KEY_PK8_B64 / SIGN_CERT_PEM_B64 secrets not set yet; using temporary keystore."
+            keytool -genkeypair -v -keystore /tmp/lifeos.keystore -alias lifeos \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass lifeos123 -keypass lifeos123 \
+              -dname "CN=LifeOS, OU=Personal, O=LifeOS, L=ID, S=ID, C=ID"
+            "$APKSIGNER" sign --ks /tmp/lifeos.keystore --ks-pass pass:lifeos123 \
+              --out release-output/life-os-native-signed.apk /tmp/aligned.apk
+          fi
+          ls -lh release-output/life-os-native-signed.apk
+
+      - name: Publish to GitHub Releases (For 1-Tap In-App OTA Update)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.CI_VNAME }}
+          name: Life OS v${{ env.CI_VNAME }}
+          body: "Automated build v${{ env.CI_VNAME }} (versionCode ${{ env.CI_VCODE }}). Buka tab Sistem -> Cek Update di aplikasi Life OS untuk update otomatis tanpa ADB."
+          files: release-output/life-os-native-signed.apk
+
+      - name: Upload Signed Android Native APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: life-os-native-apk
-          path: release-output/life-os-native-m1-signed.apk
+          path: release-output/life-os-native-signed.apk
           retention-days: 30

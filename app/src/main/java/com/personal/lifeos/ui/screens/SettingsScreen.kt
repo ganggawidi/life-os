@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
@@ -18,11 +19,23 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.personal.lifeos.BuildConfig
 import com.personal.lifeos.data.local.ThemeModePref
 import com.personal.lifeos.ui.FinanceUiState
 import com.personal.lifeos.ui.components.CleanCard
+import com.personal.lifeos.update.AppUpdater
+import com.personal.lifeos.update.ReleaseInfo
+import kotlinx.coroutines.launch
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -37,11 +50,123 @@ fun SettingsScreen(
     onExportBackupCsvClick: () -> Unit,
     onThemeChange: (ThemeModePref) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableIntStateOf(0) }
+    var releaseInfo by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var updateStatusText by remember {
+        mutableStateOf("Versi terpasang: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 0. In-App OTA Self-Update (Tanpa Kabel ADB)
+        item {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Pembaruan Aplikasi (OTA Update)", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = updateStatusText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (downloadingUpdate) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { downloadProgress / 100f },
+                        modifier = Modifier.fillMaxWidth().height(6.dp)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Mengunduh pembaruan... $downloadProgress%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        enabled = !checkingUpdate && !downloadingUpdate,
+                        onClick = {
+                            checkingUpdate = true
+                            updateStatusText = "Memeriksa rilis terbaru di GitHub..."
+                            scope.launch {
+                                val res = AppUpdater.checkLatestRelease()
+                                checkingUpdate = false
+                                res.onSuccess { info ->
+                                    releaseInfo = info
+                                    updateStatusText = if (info.isNewer) {
+                                        "Update tersedia: ${info.tagName} (terpasang v${BuildConfig.VERSION_NAME})"
+                                    } else {
+                                        "Sudah versi terbaru (v${BuildConfig.VERSION_NAME})."
+                                    }
+                                }.onFailure { err ->
+                                    updateStatusText = "Gagal cek update: ${err.message}"
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (checkingUpdate) "Memeriksa..." else "Cek Update")
+                    }
+
+                    val targetRelease = releaseInfo
+                    if (downloadedApkFile != null) {
+                        Button(
+                            onClick = {
+                                val file = downloadedApkFile ?: return@Button
+                                val launched = AppUpdater.triggerInstallApk(context, file)
+                                if (!launched) {
+                                    updateStatusText = "Aktifkan 'Izinkan dari sumber ini' lalu ketuk Pasang lagi."
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Pasang Update")
+                        }
+                    } else if (targetRelease != null && targetRelease.isNewer) {
+                        Button(
+                            enabled = !downloadingUpdate,
+                            onClick = {
+                                downloadingUpdate = true
+                                downloadProgress = 0
+                                scope.launch {
+                                    val dl = AppUpdater.downloadApk(context, targetRelease.apkDownloadUrl) { pct ->
+                                        downloadProgress = pct
+                                    }
+                                    downloadingUpdate = false
+                                    dl.onSuccess { apkFile ->
+                                        downloadedApkFile = apkFile
+                                        val launched = AppUpdater.triggerInstallApk(context, apkFile)
+                                        updateStatusText = if (launched) {
+                                            "Konfirmasi pemasangan di pop-up Android."
+                                        } else {
+                                            "Aktifkan 'Izinkan dari sumber ini' lalu ketuk tombol Pasang Update."
+                                        }
+                                    }.onFailure { err ->
+                                        updateStatusText = "Gagal unduh APK: ${err.message}"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Unduh & Update")
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. Auto-Notification Engine Setup
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {

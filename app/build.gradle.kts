@@ -13,8 +13,10 @@ android {
         applicationId = "com.personal.lifeos"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.0-m1"
+        val ciVersionCode = (project.findProperty("ciVersionCode") as? String)?.toIntOrNull() ?: 101
+        val ciVersionName = (project.findProperty("ciVersionName") as? String) ?: "1.0.1"
+        versionCode = ciVersionCode
+        versionName = ciVersionName
 
         vectorDrawables {
             useSupportLibrary = true
@@ -46,6 +48,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
