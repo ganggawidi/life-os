@@ -47,6 +47,19 @@ class BankNotificationParserTest {
         assertEquals(75_000L, myBcaOut.amount)
         assertEquals(TxType.EXPENSE, myBcaOut.type)
         assertEquals("cat_food", myBcaOut.categoryId)
+
+        // Exact real-world myBCA Catatan Finansial notification from user's Samsung phone
+        val myBcaCatatanFinansial = BankNotificationParser.parse(
+            "com.bca.mybca.omni.android",
+            "Catatan Finansial",
+            "Pengeluaran sebesar IDR 11,000.00 di kategori Belanja."
+        )
+        assertNotNull(myBcaCatatanFinansial)
+        assertEquals("mybca", myBcaCatatanFinansial!!.walletId)
+        assertEquals(11_000L, myBcaCatatanFinansial.amount)
+        assertEquals(TxType.EXPENSE, myBcaCatatanFinansial.type)
+        assertEquals("cat_shopping", myBcaCatatanFinansial.categoryId)
+        assertEquals("Belanja (myBCA)", myBcaCatatanFinansial.merchant)
     }
 
     @Test

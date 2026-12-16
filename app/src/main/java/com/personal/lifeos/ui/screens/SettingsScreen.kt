@@ -19,6 +19,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.personal.lifeos.BuildConfig
 import com.personal.lifeos.data.local.ThemeModePref
+import com.personal.lifeos.notification.BankNotificationListenerService
 import com.personal.lifeos.ui.FinanceUiState
 import com.personal.lifeos.ui.components.CleanCard
 import com.personal.lifeos.update.AppUpdater
@@ -169,17 +171,25 @@ fun SettingsScreen(
 
         // 1. Auto-Notification Engine Setup
         item {
+            val listenerConnected by BankNotificationListenerService.isConnectedInMemory.collectAsState()
+            val logs by BankNotificationListenerService.diagnosticLogs.collectAsState()
+
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Text("Auto-Notifikasi 8 Bank & E-Wallet", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
+                val statusLabel = when {
+                    isNotificationListenerActive && listenerConnected -> "Aktif & Terhubung"
+                    isNotificationListenerActive -> "Izin Aktif (menunggu koneksi servis)"
+                    else -> "Belum Aktif"
+                }
                 Text(
-                    text = "Status Akses Notifikasi: ${if (isNotificationListenerActive) "Aktif" else "Belum Aktif"}",
+                    text = "Status Servis: $statusLabel",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Panduan Samsung (Android 13+): Jika tombol izin berwarna abu-abu, buka Pengaturan HP -> Aplikasi -> Life OS -> ketuk titik tiga di pojok kanan atas -> pilih 'Izinkan pengaturan yang dibatasi', lalu aktifkan Akses Notifikasi.",
+                    text = "Tips Samsung One UI: Agar sistem tidak menidurkan pendeteksi notifikasi di latar belakang, buka Pengaturan HP -> Aplikasi -> Life OS -> Baterai -> pilih 'Tidak dibatasi (Unrestricted)'.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -192,7 +202,10 @@ fun SettingsScreen(
                         Text(if (isNotificationListenerActive) "Pengaturan Izin" else "Aktifkan Izin")
                     }
                     OutlinedButton(
-                        onClick = onSimulateAutoNotification,
+                        onClick = {
+                            BankNotificationListenerService.requestRebindIfEnabled(context)
+                            onSimulateAutoNotification()
+                        },
                         modifier = Modifier.weight(1f)
                     ) {
                         Text("Uji Simulasi")
@@ -205,6 +218,21 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Izinkan Notifikasi Konfirmasi Life OS")
+                    }
+                }
+                if (logs.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Log Deteksi Terakhir:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    logs.take(5).forEach { line ->
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

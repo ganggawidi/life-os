@@ -8,6 +8,10 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.data.local.TxSource
+import com.personal.lifeos.ui.util.Formatters
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
@@ -15,40 +19,81 @@ class BankNotificationListenerService : NotificationListenerService() {
 
     private val recentFingerprints = ConcurrentHashMap<String, Long>()
 
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        _isConnectedInMemory.value = true
+        appendLog("Servis terhubung ke sistem Android.")
+        scanCurrentActiveNotifications()
+    }
+
+    override fun onListenerDisconnected() {
+        _isConnectedInMemory.value = false
+        appendLog("Servis terputus dari sistem Android.")
+        super.onListenerDisconnected()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val statusNotif = sbn ?: return
-        // Abaikan notifikasi sendiri & group summary duplikat
+        processStatusBarNotification(statusNotif)
+    }
+
+    private fun scanCurrentActiveNotifications() {
+        val activeList = runCatching { activeNotifications }.getOrNull() ?: return
+        for (sbn in activeList) {
+            processStatusBarNotification(sbn)
+        }
+    }
+
+    private fun processStatusBarNotification(statusNotif: StatusBarNotification) {
         if (statusNotif.packageName == packageName) return
         val notif = statusNotif.notification ?: return
         if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
         val pkg = statusNotif.packageName
-        if (!BankNotificationParser.WHITELISTED_PACKAGES.containsKey(pkg)) return
+        val walletMapping = BankNotificationParser.resolveWallet(pkg) ?: return
 
         val extras = notif.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-        val body = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
-            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
+        val normalText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+        val linesText = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.joinToString(" ") { it.toString().trim() }
+            ?.takeIf { it.isNotBlank() }
 
-        val now = statusNotif.postTime.takeIf { it > 0 } ?: System.currentTimeMillis()
+        val body = bigText ?: linesText ?: normalText.orEmpty()
+        val postTime = statusNotif.postTime.takeIf { it > 0 } ?: System.currentTimeMillis()
+
         val parsed = BankNotificationParser.parse(
             packageName = pkg,
             title = title,
             body = body,
-            receivedAtMs = now
-        ) ?: return
+            receivedAtMs = postTime
+        )
 
-        // Cegah pencatatan ganda jika aplikasi bank memperbarui notifikasi yang sama dalam 15 detik
+        if (parsed == null) {
+            appendLog("${walletMapping.displayName}: dilewati (bukan mutasi nominal / diblokir filter OTP)")
+            return
+        }
+
         val fingerprint = "${parsed.packageName}|${parsed.amount}|${parsed.type}|${parsed.merchant}"
         val lastSeen = recentFingerprints[fingerprint]
-        if (lastSeen != null && kotlin.math.abs(now - lastSeen) < 15_000L) return
-        recentFingerprints[fingerprint] = now
+        if (lastSeen != null && kotlin.math.abs(postTime - lastSeen) < 20_000L) return
+        recentFingerprints[fingerprint] = postTime
 
         val app = applicationContext as? LifeOsApp ?: return
         app.appScope.launch {
             app.repository.ensureSeeded()
 
-            // 1. Cek apakah merupakan pasangan Transfer Internal (misal BRImo -> GoPay dalam <= 3 menit)
+            // Cegah duplikasi dari pemindaian ulang notifikasi aktif jika sudah tercatat di SQLite
+            val existingNearSameTime = app.database.financeDao()
+                .getTransactionsSince(postTime - 5_000L)
+                .any { tx ->
+                    tx.walletId == parsed.walletId &&
+                        tx.amount == parsed.amount &&
+                        kotlin.math.abs(tx.occurredAt - postTime) <= 5_000L
+                }
+            if (existingNearSameTime) return@launch
+
             val merged = app.repository.tryMergeInternalTransfer(
                 incomingWalletId = parsed.walletId,
                 incomingAmount = parsed.amount,
@@ -59,6 +104,7 @@ class BankNotificationListenerService : NotificationListenerService() {
                 val wallets = app.repository.getWalletsSnapshot().associateBy { it.id }
                 val srcName = wallets[merged.walletId]?.name ?: merged.walletId
                 val dstName = wallets[merged.targetWalletId]?.name ?: merged.targetWalletId ?: ""
+                appendLog("Digabung otomatis: Transfer $srcName -> $dstName (${Formatters.rupiah(merged.amount)})")
                 AutoFinanceNotifier.showRecordedNotification(
                     context = applicationContext,
                     tx = merged,
@@ -68,7 +114,6 @@ class BankNotificationListenerService : NotificationListenerService() {
                 return@launch
             }
 
-            // 2. Langsung catat otomatis ke Room DB & perbarui saldo dompet
             val saved = app.repository.addTransaction(
                 walletId = parsed.walletId,
                 categoryId = parsed.categoryId,
@@ -80,6 +125,8 @@ class BankNotificationListenerService : NotificationListenerService() {
                 occurredAt = parsed.receivedAtMs
             )
 
+            appendLog("Tercatat: ${parsed.walletDisplayName} ${Formatters.rupiah(parsed.amount)} (${parsed.merchant})")
+
             AutoFinanceNotifier.showRecordedNotification(
                 context = applicationContext,
                 tx = saved,
@@ -89,10 +136,32 @@ class BankNotificationListenerService : NotificationListenerService() {
     }
 
     companion object {
+        private val _isConnectedInMemory = MutableStateFlow(false)
+        val isConnectedInMemory: StateFlow<Boolean> = _isConnectedInMemory.asStateFlow()
+
+        private val _diagnosticLogs = MutableStateFlow<List<String>>(emptyList())
+        val diagnosticLogs: StateFlow<List<String>> = _diagnosticLogs.asStateFlow()
+
+        private fun appendLog(entry: String) {
+            val stamped = "${Formatters.timeOnly(System.currentTimeMillis())} · $entry"
+            _diagnosticLogs.value = (listOf(stamped) + _diagnosticLogs.value).take(10)
+        }
+
         fun isEnabled(context: Context): Boolean {
             val cn = ComponentName(context, BankNotificationListenerService::class.java)
             val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
             return flat?.contains(cn.flattenToString()) == true
+        }
+
+        /**
+         * Meminta sistem Android menyambungkan ulang NotificationListenerService jika sempat tertidur di One UI.
+         */
+        fun requestRebindIfEnabled(context: Context) {
+            if (isEnabled(context)) {
+                runCatching {
+                    requestRebind(ComponentName(context, BankNotificationListenerService::class.java))
+                }
+            }
         }
     }
 }

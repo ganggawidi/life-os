@@ -27,6 +27,7 @@ class LifeOsApp : Application() {
         super.onCreate()
         AutoFinanceNotifier.ensureChannel(this)
         ReminderScheduler.ensureChannels(this)
+        com.personal.lifeos.notification.BankNotificationListenerService.requestRebindIfEnabled(this)
         appScope.launch {
             repository.ensureSeeded()
             val syncKey = "real_balances_sync_2026_12_16_v1"
