@@ -122,4 +122,17 @@ class BankNotificationParserTest {
         )
         assertTrue(otp is BankNotifResult.Ignored)
     }
+
+    @Test
+    fun brimoIncomingTransferIntoOwnAccountClassifiesAsIncome() {
+        val brimoIn = BankNotificationParser.parse(
+            "id.co.bri.brimo",
+            "BRImo",
+            "Transfer masuk ke rekening 037801060797501 sebesar Rp 3.000.000 berhasil."
+        )
+        assertNotNull(brimoIn)
+        assertEquals("brimo", brimoIn!!.walletId)
+        assertEquals(3_000_000L, brimoIn.amount)
+        assertEquals(TxType.INCOME, brimoIn.type)
+    }
 }

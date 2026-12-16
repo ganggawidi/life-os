@@ -77,7 +77,7 @@ object BankNotificationParser {
     )
 
     private val INCOME_REGEX = Regex(
-        pattern = "\\b(pemasukan|diterima|uang\\s+masuk|dana\\s+masuk|transfer\\s+masuk|saldo\\s+masuk|mutasi\\s+kredit|top\\s*up\\s+berhasil|isi\\s+saldo\\s+berhasil|terima\\s+uang|terima\\s+dana|setoran|pencairan|kredit|cr\\b|cashback\\s+diterima|refund|pengembalian\\s+dana|bunga\\s+tabungan)\\b",
+        pattern = "\\b(pemasukan|diterima|uang\\s+masuk|dana\\s+masuk|transfer\\s+masuk|saldo\\s+masuk|berhasil\\s+masuk|telah\\s+masuk|masuk\\s+ke\\s+rekening|dikreditkan|saldo\\s+bertambah|mutasi\\s+kredit|top\\s*up\\s+berhasil|isi\\s+saldo\\s+berhasil|terima\\s+uang|terima\\s+dana|setoran|pencairan|kredit|cr\\b|cashback\\s+diterima|refund|pengembalian\\s+dana|bunga\\s+tabungan)\\b",
         option = RegexOption.IGNORE_CASE
     )
 
@@ -128,7 +128,6 @@ object BankNotificationParser {
         // 4. Tangkap Fleksibel: semua notifikasi dari 8 bank yang punya nominal & bukan promo/OTP langsung dicatat!
         val lower = combined.lowercase()
         val hasExplicitExpense = lower.contains("pengeluaran") ||
-            lower.contains("transfer ke") ||
             lower.contains("pembayaran") ||
             lower.contains("pembelian") ||
             lower.contains("terpotong") ||

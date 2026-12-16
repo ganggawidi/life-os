@@ -126,28 +126,45 @@ class FinanceRepository(private val dao: FinanceDao) {
 
     /**
      * Deteksi transfer internal otomatis dalam jendela 3 menit (180.000 ms):
-     * Jika baru saja ada EXPENSE Rp X di dompet A lalu muncul INCOME Rp X di dompet B (atau sebaliknya),
-     * gabungkan ke transaksi pertama sebagai TRANSFER A -> B tanpa double-counting.
+     * 1) Pasangan lawan arah (EXPENSE di dompet A + INCOME di dompet B dengan nominal identik), ATAU
+     * 2) Dua notifikasi bernominal identik di 2 dompet berbeda dalam <= 3 menit di mana salah satunya
+     *    mengindikasikan Transfer Rekening / Top Up (mencegah double-counting seperti myBCA -> BRImo).
      */
     suspend fun tryMergeInternalTransfer(
         incomingWalletId: String,
         incomingAmount: Long,
         incomingType: String,
         incomingTimeMs: Long,
+        incomingHintText: String = "",
         windowMs: Long = 180_000L
     ): TransactionEntity? {
         if (incomingType != TxType.EXPENSE && incomingType != TxType.INCOME) return null
         val recent = dao.getTransactionsSince(incomingTimeMs - windowMs)
         val match = recent.firstOrNull { tx ->
-            tx.walletId != incomingWalletId &&
-                tx.amount == incomingAmount &&
-                ((tx.type == TxType.EXPENSE && incomingType == TxType.INCOME) ||
-                    (tx.type == TxType.INCOME && incomingType == TxType.EXPENSE)) &&
-                kotlin.math.abs(incomingTimeMs - tx.occurredAt) <= windowMs
+            if (tx.walletId == incomingWalletId || tx.amount != incomingAmount) return@firstOrNull false
+            if (kotlin.math.abs(incomingTimeMs - tx.occurredAt) > windowMs) return@firstOrNull false
+
+            val oppositeDir = (tx.type == TxType.EXPENSE && incomingType == TxType.INCOME) ||
+                (tx.type == TxType.INCOME && incomingType == TxType.EXPENSE)
+
+            val txHint = "${tx.merchant} ${tx.rawNotification.orEmpty()}".lowercase()
+            val incHint = incomingHintText.lowercase()
+            val looksLikeTransferPair = (tx.type == TxType.EXPENSE && incomingType == TxType.EXPENSE) &&
+                (txHint.contains("transfer") || txHint.contains("top up") || incHint.contains("transfer") || incHint.contains("rekening"))
+
+            oppositeDir || looksLikeTransferPair
         } ?: return null
 
-        val sourceWallet = if (match.type == TxType.EXPENSE) match.walletId else incomingWalletId
-        val targetWallet = if (match.type == TxType.EXPENSE) incomingWalletId else match.walletId
+        val matchHint = "${match.merchant} ${match.rawNotification.orEmpty()}".lowercase()
+        val matchIsSender = when {
+            match.type == TxType.EXPENSE && incomingType == TxType.INCOME -> true
+            match.type == TxType.INCOME && incomingType == TxType.EXPENSE -> false
+            matchHint.contains("transfer rekening") || matchHint.contains("transfer ke") || matchHint.contains("pengeluaran") -> true
+            else -> false
+        }
+
+        val sourceWallet = if (matchIsSender) match.walletId else incomingWalletId
+        val targetWallet = if (matchIsSender) incomingWalletId else match.walletId
 
         val merged = match.copy(
             walletId = sourceWallet,

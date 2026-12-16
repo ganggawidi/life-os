@@ -123,7 +123,8 @@ class BankNotificationListenerService : NotificationListenerService() {
                 incomingWalletId = parsed.walletId,
                 incomingAmount = parsed.amount,
                 incomingType = parsed.type,
-                incomingTimeMs = parsed.receivedAtMs
+                incomingTimeMs = parsed.receivedAtMs,
+                incomingHintText = parsed.rawText
             )
             if (merged != null) {
                 val wallets = app.repository.getWalletsSnapshot().associateBy { it.id }
