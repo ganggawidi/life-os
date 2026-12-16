@@ -49,7 +49,14 @@ data class AiChatResult(
 
 object GeminiClient {
 
-    private const val MODEL = "gemini-2.5-flash"
+    private val MODEL_CANDIDATES = listOf(
+        "gemini-flash-latest",
+        "gemini-3-flash-preview",
+        "gemini-2.5-flash-lite"
+    )
+
+    @Volatile
+    private var resolvedModel: String? = null
 
     fun compressUriToBase64Jpeg(context: Context, uri: Uri, maxDim: Int = 1280): Result<String> = runCatching {
         val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
@@ -302,8 +309,40 @@ object GeminiClient {
     }
 
     private fun postGenerateContent(apiKey: String, body: JSONObject): JSONObject {
-        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$apiKey"
         val bytes = body.toString().toByteArray(Charsets.UTF_8)
+        val candidates = buildList {
+            resolvedModel?.let { add(it) }
+            MODEL_CANDIDATES.forEach { if (!contains(it)) add(it) }
+        }
+
+        var lastError = "Gagal menghubungi Gemini API."
+        for (model in candidates) {
+            val (code, text) = postRawToModel(apiKey, model, bytes)
+            if (code in 200..299) {
+                resolvedModel = model
+                return JSONObject(text)
+            }
+            lastError = "Gemini API error ($code): ${text.take(220)}"
+            if (code != 404) {
+                throw IllegalStateException(lastError)
+            }
+        }
+
+        // Auto-discovery jika semua alias di atas tidak tersedia pada API Key pengguna
+        val discovered = discoverAvailableFlashModel(apiKey)
+        if (discovered != null) {
+            val (code, text) = postRawToModel(apiKey, discovered, bytes)
+            if (code in 200..299) {
+                resolvedModel = discovered
+                return JSONObject(text)
+            }
+            lastError = "Gemini API error ($code): ${text.take(220)}"
+        }
+        throw IllegalStateException(lastError)
+    }
+
+    private fun postRawToModel(apiKey: String, model: String, bytes: ByteArray): Pair<Int, String> {
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -312,13 +351,36 @@ object GeminiClient {
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
         conn.outputStream.use { it.write(bytes) }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = runCatching { stream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+        return code to text
+    }
 
-        if (conn.responseCode !in 200..299) {
-            val err = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
-            throw IllegalStateException("Gemini API error (${conn.responseCode}): ${err.take(160)}")
-        }
-        val raw = conn.inputStream.bufferedReader().use { it.readText() }
-        return JSONObject(raw)
+    private fun discoverAvailableFlashModel(apiKey: String): String? {
+        return runCatching {
+            val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 10_000
+            }
+            if (conn.responseCode !in 200..299) return@runCatching null
+            val raw = conn.inputStream.bufferedReader().use { it.readText() }
+            val models = JSONObject(raw).optJSONArray("models") ?: return@runCatching null
+            val supportedFlash = mutableListOf<String>()
+            for (i in 0 until models.length()) {
+                val m = models.optJSONObject(i) ?: continue
+                val name = m.optString("name", "").removePrefix("models/")
+                val methods = m.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
+                if (name.contains("flash", ignoreCase = true) &&
+                    !name.contains("embedding", ignoreCase = true) &&
+                    methods.contains("generateContent")
+                ) {
+                    supportedFlash.add(name)
+                }
+            }
+            supportedFlash.lastOrNull()
+        }.getOrNull()
     }
 
     private fun extractFirstText(respJson: JSONObject): String {
