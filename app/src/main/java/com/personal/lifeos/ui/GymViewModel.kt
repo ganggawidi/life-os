@@ -11,13 +11,17 @@ import androidx.lifecycle.viewModelScope
 import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.data.CompletedSetInput
 import com.personal.lifeos.data.GymRepository
+import com.personal.lifeos.data.local.AppPreferences
 import com.personal.lifeos.data.local.BodyMetricEntity
+import com.personal.lifeos.data.local.DailyHealthSummaryEntity
 import com.personal.lifeos.data.local.GymGoalEntity
 import com.personal.lifeos.data.local.TemplateExerciseCodec
 import com.personal.lifeos.data.local.TemplateExerciseItem
+import com.personal.lifeos.data.local.WearableActivityEntity
 import com.personal.lifeos.data.local.WorkoutSessionEntity
 import com.personal.lifeos.data.local.WorkoutSetEntity
 import com.personal.lifeos.data.local.WorkoutTemplateEntity
+import com.personal.lifeos.health.StravaSyncManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,6 +74,13 @@ data class GymUiState(
     val allSets: List<WorkoutSetEntity> = emptyList(),
     val bodyMetrics: List<BodyMetricEntity> = emptyList(),
     val goals: List<GymGoalEntity> = emptyList(),
+    val todayHealth: DailyHealthSummaryEntity? = null,
+    val dailyHealthHistory: List<DailyHealthSummaryEntity> = emptyList(),
+    val wearableActivities: List<WearableActivityEntity> = emptyList(),
+    val isStravaConnected: Boolean = false,
+    val isSyncingStrava: Boolean = false,
+    val savedStravaClientId: String = "",
+    val savedStravaClientSecret: String = "",
     val sessionsThisWeek: Int = 0,
     val weeklyTargetSessions: Int = 4,
     val consecutiveWeekStreak: Int = 0,
@@ -83,27 +94,42 @@ data class GymUiState(
 private data class GymLocalState(
     val selectedExercise: String = "",
     val activeWorkout: ActiveWorkoutState? = null,
+    val syncingStrava: Boolean = false,
     val feedback: String? = null
+)
+
+private data class WearableBundle(
+    val dailyHealth: List<DailyHealthSummaryEntity>,
+    val activities: List<WearableActivityEntity>,
+    val stravaConnected: Boolean
 )
 
 class GymViewModel(
     private val repository: GymRepository,
+    private val prefs: AppPreferences,
     private val appContext: Context
 ) : ViewModel() {
 
     private val local = MutableStateFlow(GymLocalState())
     private var workoutTickerJob: Job? = null
 
+    private val wearableFlow = combine(
+        repository.dailyHealthSummaries,
+        repository.wearableActivities,
+        prefs.stravaConnected
+    ) { d, w, c -> WearableBundle(d, w, c) }
+
     val uiState: StateFlow<GymUiState> = combine(
-        repository.templates,
-        repository.sessions,
-        repository.allSets,
+        combine(repository.templates, repository.sessions, repository.allSets) { t, s, st -> Triple(t, s, st) },
         combine(repository.bodyMetrics, repository.goals) { b, g -> b to g },
+        wearableFlow,
         local
-    ) { templates, sessions, sets, bodyAndGoals, loc ->
+    ) { coreTriple, bodyAndGoals, wearable, loc ->
+        val (templates, sessions, sets) = coreTriple
         val (bodyList, goalList) = bodyAndGoals
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
+        val todayIso = today.toString()
         val todayDow = today.dayOfWeek.value // 1=Mon .. 7=Sun
 
         val todayScheduled = templates.filter { tpl ->
@@ -113,14 +139,24 @@ class GymViewModel(
         val weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val weekEnd = weekStart.plusDays(6)
 
-        val sessionsInWeek = sessions.count { s ->
+        // Gabungkan tanggal aktif dari sesi log manual + sesi olahraga Watch Fit 4 (Strava)
+        val allWorkoutTimestamps = sessions.map { it.performedAtEpochMs } +
+            wearable.activities.map { it.startedAtEpochMs }
+
+        val distinctWorkoutDaysThisWeek = allWorkoutTimestamps
+            .map { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+            .filter { !it.isBefore(weekStart) && !it.isAfter(weekEnd) }
+            .distinct()
+            .size
+
+        val manualSessionsThisWeek = sessions.count { s ->
             val d = Instant.ofEpochMilli(s.performedAtEpochMs).atZone(zone).toLocalDate()
             !d.isBefore(weekStart) && !d.isAfter(weekEnd)
         }
+        val sessionsInWeek = maxOf(manualSessionsThisWeek, distinctWorkoutDaysThisWeek)
 
-        // Hitung streak minggu berturut-turut yang memiliki minimal 1 sesi latihan
-        val sessionWeekStarts = sessions.map { s ->
-            Instant.ofEpochMilli(s.performedAtEpochMs).atZone(zone).toLocalDate()
+        val sessionWeekStarts = allWorkoutTimestamps.map { ms ->
+            Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
                 .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         }.toSet()
 
@@ -164,6 +200,13 @@ class GymViewModel(
             allSets = sets,
             bodyMetrics = bodyList,
             goals = goalList,
+            todayHealth = wearable.dailyHealth.firstOrNull { it.dateIso == todayIso },
+            dailyHealthHistory = wearable.dailyHealth,
+            wearableActivities = wearable.activities,
+            isStravaConnected = wearable.stravaConnected,
+            isSyncingStrava = loc.syncingStrava,
+            savedStravaClientId = prefs.getStravaClientId(),
+            savedStravaClientSecret = prefs.getStravaClientSecret(),
             sessionsThisWeek = sessionsInWeek,
             weeklyTargetSessions = scheduledDaysCount,
             consecutiveWeekStreak = streak,
@@ -388,6 +431,66 @@ class GymViewModel(
         viewModelScope.launch { repository.deleteGoal(id) }
     }
 
+    // Huawei Watch Fit 4 / Strava Sync Actions
+    fun saveStravaConfig(clientId: String, clientSecret: String, optionalRefreshToken: String) {
+        prefs.saveStravaClientConfig(clientId, clientSecret, optionalRefreshToken)
+        if (optionalRefreshToken.isNotBlank()) {
+            syncStravaActivitiesNow()
+        }
+    }
+
+    fun handleStravaOAuthCode(code: String) {
+        local.value = local.value.copy(syncingStrava = true)
+        viewModelScope.launch {
+            val exchanged = StravaSyncManager.exchangeAuthCode(code, prefs)
+            exchanged.onSuccess {
+                val pulled = StravaSyncManager.fetchRecentWatchActivities(prefs)
+                pulled.onSuccess { list ->
+                    repository.saveWearableActivities(list)
+                    local.value = local.value.copy(
+                        syncingStrava = false,
+                        feedback = "Strava terhubung! ${list.size} aktivitas Watch Fit 4 berhasil ditarik."
+                    )
+                }.onFailure { err ->
+                    local.value = local.value.copy(
+                        syncingStrava = false,
+                        feedback = "Strava terhubung, namun gagal tarik aktivitas: ${err.message}"
+                    )
+                }
+            }.onFailure { err ->
+                local.value = local.value.copy(
+                    syncingStrava = false,
+                    feedback = "Gagal menghubungkan Strava: ${err.message}"
+                )
+            }
+        }
+    }
+
+    fun syncStravaActivitiesNow() {
+        if (local.value.syncingStrava) return
+        local.value = local.value.copy(syncingStrava = true)
+        viewModelScope.launch {
+            val res = StravaSyncManager.fetchRecentWatchActivities(prefs)
+            res.onSuccess { list ->
+                repository.saveWearableActivities(list)
+                local.value = local.value.copy(
+                    syncingStrava = false,
+                    feedback = "Berhasil menyinkronkan ${list.size} aktivitas dari Watch Fit 4 (Strava)."
+                )
+            }.onFailure { err ->
+                local.value = local.value.copy(
+                    syncingStrava = false,
+                    feedback = err.message ?: "Gagal sinkronisasi Strava."
+                )
+            }
+        }
+    }
+
+    fun disconnectStrava() {
+        prefs.disconnectStrava()
+        local.value = local.value.copy(feedback = "Koneksi Strava diputuskan.")
+    }
+
     private fun buildExerciseDraft(
         name: String,
         targetSets: Int,
@@ -471,7 +574,7 @@ class GymViewModel(
     class Factory(private val app: LifeOsApp) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return GymViewModel(app.gymRepository, app.applicationContext) as T
+            return GymViewModel(app.gymRepository, app.preferences, app.applicationContext) as T
         }
     }
 }

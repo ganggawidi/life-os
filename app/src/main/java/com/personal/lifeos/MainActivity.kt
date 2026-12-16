@@ -74,6 +74,7 @@ import com.personal.lifeos.data.local.ReminderEntity
 import com.personal.lifeos.data.local.TodoEntity
 import com.personal.lifeos.data.local.TransactionEntity
 import com.personal.lifeos.data.local.WalletEntity
+import com.personal.lifeos.health.StravaSyncManager
 import com.personal.lifeos.notification.AutoFinanceNotifier
 import com.personal.lifeos.notification.BankNotificationListenerService
 import com.personal.lifeos.reminder.ReminderScheduler
@@ -112,6 +113,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val pendingEditTxId = MutableStateFlow<String?>(null)
+    private val pendingStravaCode = MutableStateFlow<String?>(null)
 
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,12 +122,16 @@ class MainActivity : ComponentActivity() {
         intent?.getStringExtra(AutoFinanceNotifier.EXTRA_EDIT_TX_ID)?.let {
             pendingEditTxId.value = it
         }
+        StravaSyncManager.extractCodeFromCallbackUri(intent?.data)?.let {
+            pendingStravaCode.value = it
+        }
 
         setContent {
             val finState by financeViewModel.uiState.collectAsStateWithLifecycle()
             val prodState by productivityViewModel.uiState.collectAsStateWithLifecycle()
             val gymState by gymViewModel.uiState.collectAsStateWithLifecycle()
             val deepLinkTxId by pendingEditTxId.collectAsStateWithLifecycle()
+            val stravaCode by pendingStravaCode.collectAsStateWithLifecycle()
 
             LifeOsTheme(themePref = finState.themeMode) {
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -182,6 +188,14 @@ class MainActivity : ComponentActivity() {
                         editingTx = match
                         pendingEditTxId.value = null
                     }
+                }
+
+                LaunchedEffect(stravaCode) {
+                    val code = stravaCode ?: return@LaunchedEffect
+                    selectedTab = 4
+                    showSettingsPage = false
+                    gymViewModel.handleStravaOAuthCode(code)
+                    pendingStravaCode.value = null
                 }
 
                 LaunchedEffect(finState.statusBannerMessage) {
@@ -443,6 +457,7 @@ class MainActivity : ComponentActivity() {
                                             state = prodState,
                                             workoutTemplates = gymState.templates,
                                             workoutSessions = gymState.sessions,
+                                            wearableActivities = gymState.wearableActivities,
                                             hideBalances = finState.hideBalances,
                                             onRequestCalendarPermissions = {
                                                 calendarPermLauncher.launch(
@@ -637,6 +652,9 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         intent.getStringExtra(AutoFinanceNotifier.EXTRA_EDIT_TX_ID)?.let {
             pendingEditTxId.value = it
+        }
+        StravaSyncManager.extractCodeFromCallbackUri(intent.data)?.let {
+            pendingStravaCode.value = it
         }
     }
 

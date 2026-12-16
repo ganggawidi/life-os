@@ -28,6 +28,17 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!-- OAuth2 Callback resmi Strava -> Huawei Watch Fit 4 Sync -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="http"
+                    android:host="lifeos.local"
+                    android:pathPrefix="/strava" />
+            </intent-filter>
         </activity>
 
         <!-- Auto-Notification Listener untuk 8 Bank & E-Wallet Indonesia -->

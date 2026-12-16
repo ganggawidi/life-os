@@ -9,6 +9,8 @@ import android.service.notification.StatusBarNotification
 import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.TxSource
+import com.personal.lifeos.health.HuaweiHealthNotificationParser
+import com.personal.lifeos.health.StravaSyncManager
 import com.personal.lifeos.ui.util.Formatters
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,8 +54,6 @@ class BankNotificationListenerService : NotificationListenerService() {
         if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
         val pkg = statusNotif.packageName
-        val walletMapping = BankNotificationParser.resolveWallet(pkg) ?: return
-
         val extras = notif.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
@@ -63,6 +63,40 @@ class BankNotificationListenerService : NotificationListenerService() {
             ?.takeIf { it.isNotBlank() }
 
         val body = bigText ?: linesText ?: normalText.orEmpty()
+
+        // A. Huawei Health (Watch Fit 4) Real-Time Langkah & Kalori Harian
+        if (HuaweiHealthNotificationParser.isHuaweiHealthPackage(pkg)) {
+            val stepSummary = HuaweiHealthNotificationParser.parseStepSummary(pkg, title, body)
+            if (stepSummary != null) {
+                val app = applicationContext as? LifeOsApp ?: return
+                app.appScope.launch {
+                    app.gymRepository.updateTodayHuaweiHealthSteps(
+                        steps = stepSummary.steps,
+                        caloriesKcal = stepSummary.caloriesKcal,
+                        goalPercent = stepSummary.goalPercent
+                    )
+                }
+            }
+            return
+        }
+
+        // B. Strava Auto-Trigger: ketika Watch Fit 4 selesai upload sesi olahraga ke Strava
+        if (HuaweiHealthNotificationParser.isStravaPackage(pkg)) {
+            val app = applicationContext as? LifeOsApp ?: return
+            if (app.preferences.stravaConnected.value) {
+                app.appScope.launch {
+                    StravaSyncManager.fetchRecentWatchActivities(app.preferences)
+                        .onSuccess { list ->
+                            app.gymRepository.saveWearableActivities(list)
+                            appendLog("Watch Fit 4 (Strava): ${list.size} aktivitas tersinkron otomatis.")
+                        }
+                }
+            }
+            return
+        }
+
+        // C. 8 Aplikasi Bank & E-Wallet
+        val walletMapping = BankNotificationParser.resolveWallet(pkg) ?: return
         val postTime = statusNotif.postTime.takeIf { it > 0 } ?: System.currentTimeMillis()
 
         val eval = BankNotificationParser.evaluate(

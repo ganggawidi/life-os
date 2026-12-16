@@ -156,3 +156,30 @@ object GymCalculator {
         return if (target >= start) current >= target else current <= target
     }
 }
+
+@Entity(tableName = "daily_health_summaries")
+data class DailyHealthSummaryEntity(
+    @PrimaryKey val dateIso: String, // yyyy-MM-dd
+    val steps: Int,
+    val caloriesKcal: Int,
+    val goalPercent: Int = 0,
+    val source: String = "Huawei Health",
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "wearable_activities",
+    indices = [Index("startedAtEpochMs")]
+)
+data class WearableActivityEntity(
+    @PrimaryKey val id: String, // e.g. "strava_123456789"
+    val title: String,
+    val sportType: String,
+    val durationSeconds: Int,
+    val distanceMeters: Double = 0.0,
+    val caloriesKcal: Int = 0,
+    val avgHeartRateBpm: Int? = null,
+    val maxHeartRateBpm: Int? = null,
+    val startedAtEpochMs: Long,
+    val source: String = "Watch Fit 4 · Strava"
+)

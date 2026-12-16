@@ -1,16 +1,20 @@
 package com.personal.lifeos.data
 
 import com.personal.lifeos.data.local.BodyMetricEntity
+import com.personal.lifeos.data.local.DailyHealthSummaryEntity
 import com.personal.lifeos.data.local.GymCalculator
 import com.personal.lifeos.data.local.GymDao
 import com.personal.lifeos.data.local.GymGoalEntity
 import com.personal.lifeos.data.local.LifeOsDatabase
 import com.personal.lifeos.data.local.TemplateExerciseCodec
 import com.personal.lifeos.data.local.TemplateExerciseItem
+import com.personal.lifeos.data.local.WearableActivityEntity
 import com.personal.lifeos.data.local.WorkoutSessionEntity
 import com.personal.lifeos.data.local.WorkoutSetEntity
 import com.personal.lifeos.data.local.WorkoutTemplateEntity
 import kotlinx.coroutines.flow.Flow
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 
 data class CompletedSetInput(
@@ -27,6 +31,8 @@ class GymRepository(private val dao: GymDao) {
     val allSets: Flow<List<WorkoutSetEntity>> = dao.observeAllSets()
     val bodyMetrics: Flow<List<BodyMetricEntity>> = dao.observeBodyMetrics()
     val goals: Flow<List<GymGoalEntity>> = dao.observeGoals()
+    val dailyHealthSummaries: Flow<List<DailyHealthSummaryEntity>> = dao.observeDailyHealthSummaries()
+    val wearableActivities: Flow<List<WearableActivityEntity>> = dao.observeWearableActivities()
 
     suspend fun ensureSeeded() {
         dao.insertTemplatesIgnore(LifeOsDatabase.DEFAULT_WORKOUT_TEMPLATES)
@@ -205,5 +211,34 @@ class GymRepository(private val dao: GymDao) {
 
     suspend fun deleteGoal(id: String) {
         dao.deleteGoalById(id)
+    }
+
+    suspend fun updateTodayHuaweiHealthSteps(
+        steps: Int,
+        caloriesKcal: Int,
+        goalPercent: Int
+    ) {
+        val todayIso = LocalDate.now(ZoneId.systemDefault()).toString()
+        val prev = dao.getDailyHealthByDate(todayIso)
+        val mergedSteps = maxOf(prev?.steps ?: 0, steps)
+        val mergedCal = maxOf(prev?.caloriesKcal ?: 0, caloriesKcal)
+        val mergedPct = maxOf(prev?.goalPercent ?: 0, goalPercent)
+
+        dao.upsertDailyHealthSummary(
+            DailyHealthSummaryEntity(
+                dateIso = todayIso,
+                steps = mergedSteps,
+                caloriesKcal = mergedCal,
+                goalPercent = mergedPct,
+                source = "Huawei Health",
+                updatedAtEpochMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun saveWearableActivities(items: List<WearableActivityEntity>) {
+        if (items.isNotEmpty()) {
+            dao.upsertWearableActivities(items)
+        }
     }
 }

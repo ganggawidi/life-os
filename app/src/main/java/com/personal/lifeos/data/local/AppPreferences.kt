@@ -62,4 +62,45 @@ class AppPreferences(context: Context) {
     fun markInitialBalanceSyncDone(key: String) {
         prefs.edit().putBoolean(key, true).apply()
     }
+
+    // Strava / Huawei Watch Fit 4 OAuth2 Credentials
+    private val _stravaConnected = MutableStateFlow(prefs.getString("strava_refresh_token", "").orEmpty().isNotBlank())
+    val stravaConnected: StateFlow<Boolean> = _stravaConnected.asStateFlow()
+
+    fun getStravaClientId(): String = prefs.getString("strava_client_id", "").orEmpty()
+    fun getStravaClientSecret(): String = prefs.getString("strava_client_secret", "").orEmpty()
+    fun getStravaRefreshToken(): String = prefs.getString("strava_refresh_token", "").orEmpty()
+    fun getStravaAccessToken(): String = prefs.getString("strava_access_token", "").orEmpty()
+    fun getStravaExpiresAtSec(): Long = prefs.getLong("strava_expires_at", 0L)
+
+    fun saveStravaClientConfig(clientId: String, clientSecret: String, optionalRefreshToken: String = "") {
+        val editor = prefs.edit()
+            .putString("strava_client_id", clientId.trim())
+            .putString("strava_client_secret", clientSecret.trim())
+        if (optionalRefreshToken.isNotBlank()) {
+            editor.putString("strava_refresh_token", optionalRefreshToken.trim())
+                .putString("strava_access_token", "")
+                .putLong("strava_expires_at", 0L)
+            _stravaConnected.value = true
+        }
+        editor.apply()
+    }
+
+    fun saveStravaTokens(accessToken: String, refreshToken: String, expiresAtSec: Long) {
+        prefs.edit()
+            .putString("strava_access_token", accessToken)
+            .putString("strava_refresh_token", refreshToken)
+            .putLong("strava_expires_at", expiresAtSec)
+            .apply()
+        _stravaConnected.value = refreshToken.isNotBlank()
+    }
+
+    fun disconnectStrava() {
+        prefs.edit()
+            .remove("strava_access_token")
+            .remove("strava_refresh_token")
+            .remove("strava_expires_at")
+            .apply()
+        _stravaConnected.value = false
+    }
 }

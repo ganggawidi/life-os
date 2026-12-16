@@ -19,9 +19,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WorkoutSessionEntity::class,
         WorkoutSetEntity::class,
         BodyMetricEntity::class,
-        GymGoalEntity::class
+        GymGoalEntity::class,
+        DailyHealthSummaryEntity::class,
+        WearableActivityEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class LifeOsDatabase : RoomDatabase() {
@@ -200,6 +202,42 @@ abstract class LifeOsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `daily_health_summaries` (
+                        `dateIso` TEXT NOT NULL,
+                        `steps` INTEGER NOT NULL,
+                        `caloriesKcal` INTEGER NOT NULL,
+                        `goalPercent` INTEGER NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`dateIso`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `wearable_activities` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `sportType` TEXT NOT NULL,
+                        `durationSeconds` INTEGER NOT NULL,
+                        `distanceMeters` REAL NOT NULL,
+                        `caloriesKcal` INTEGER NOT NULL,
+                        `avgHeartRateBpm` INTEGER,
+                        `maxHeartRateBpm` INTEGER,
+                        `startedAtEpochMs` INTEGER NOT NULL,
+                        `source` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_wearable_activities_startedAtEpochMs` ON `wearable_activities` (`startedAtEpochMs`)")
+            }
+        }
+
         fun getInstance(context: Context): LifeOsDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -207,7 +245,7 @@ abstract class LifeOsDatabase : RoomDatabase() {
                     LifeOsDatabase::class.java,
                     "life_os_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

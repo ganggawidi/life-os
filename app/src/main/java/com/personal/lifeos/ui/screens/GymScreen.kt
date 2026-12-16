@@ -1,5 +1,7 @@
 package com.personal.lifeos.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -62,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -70,6 +73,7 @@ import com.personal.lifeos.data.local.GymCalculator
 import com.personal.lifeos.data.local.TemplateExerciseCodec
 import com.personal.lifeos.data.local.TemplateExerciseItem
 import com.personal.lifeos.data.local.WorkoutTemplateEntity
+import com.personal.lifeos.health.StravaSyncManager
 import com.personal.lifeos.ui.ActiveWorkoutState
 import com.personal.lifeos.ui.GymUiState
 import com.personal.lifeos.ui.GymViewModel
@@ -88,6 +92,7 @@ fun GymScreen(
     var showLogWeightDialog by remember { mutableStateOf(false) }
     var showNewGoalDialog by remember { mutableStateOf(false) }
     var showAddExerciseDialog by remember { mutableStateOf(false) }
+    var showStravaConnectSheet by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         val tabs = listOf("Latihan", "Progres & PR", "Tubuh & Target")
@@ -113,7 +118,8 @@ fun GymScreen(
                 viewModel = viewModel,
                 onNewTemplate = { showNewTemplateSheet = true },
                 onEditTemplate = { editingTemplate = it },
-                onAddActiveExercise = { showAddExerciseDialog = true }
+                onAddActiveExercise = { showAddExerciseDialog = true },
+                onOpenStravaSetup = { showStravaConnectSheet = true }
             )
             1 -> OverloadProgressSubScreen(
                 state = state,
@@ -230,6 +236,23 @@ fun GymScreen(
             }
         )
     }
+
+    if (showStravaConnectSheet) {
+        StravaConnectSheet(
+            initialClientId = state.savedStravaClientId,
+            initialClientSecret = state.savedStravaClientSecret,
+            isConnected = state.isStravaConnected,
+            onDismiss = { showStravaConnectSheet = false },
+            onSaveAndAuthorize = { cid, csec, rtok ->
+                viewModel.saveStravaConfig(cid, csec, rtok)
+                showStravaConnectSheet = false
+            },
+            onDisconnect = {
+                viewModel.disconnectStrava()
+                showStravaConnectSheet = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -238,7 +261,8 @@ private fun WorkoutSubScreen(
     viewModel: GymViewModel,
     onNewTemplate: () -> Unit,
     onEditTemplate: (WorkoutTemplateEntity) -> Unit,
-    onAddActiveExercise: () -> Unit
+    onAddActiveExercise: () -> Unit,
+    onOpenStravaSetup: () -> Unit
 ) {
     val active = state.activeWorkout
     if (active != null) {
@@ -257,6 +281,52 @@ private fun WorkoutSubScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // 0. Kartu Huawei Watch Fit 4 & Huawei Health (Langkah, Kalori, Sinkron Strava)
+        item {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Huawei Watch Fit 4",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        val stepVal = state.todayHealth?.steps ?: 0
+                        val calVal = state.todayHealth?.caloriesKcal ?: 0
+                        val pctVal = state.todayHealth?.goalPercent ?: 0
+                        Text(
+                            text = if (state.todayHealth != null) {
+                                "Hari ini: ${"%,d".format(java.util.Locale("id", "ID"), stepVal)} langkah · $calVal kkal" +
+                                    if (pctVal > 0) " ($pctVal%)" else ""
+                            } else {
+                                "Langkah harian otomatis terbaca saat notifikasi Huawei Health muncul"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (state.isStravaConnected) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(onClick = onOpenStravaSetup) { Text("Akun") }
+                            OutlinedButton(
+                                enabled = !state.isSyncingStrava,
+                                onClick = viewModel::syncStravaActivitiesNow
+                            ) {
+                                Text(if (state.isSyncingStrava) "Sinkron..." else "Sinkron")
+                            }
+                        }
+                    } else {
+                        OutlinedButton(onClick = onOpenStravaSetup) {
+                            Text("Tautkan Strava")
+                        }
+                    }
+                }
+            }
+        }
+
         // Bento Streak & Target Mingguan
         item {
             Row(
@@ -382,6 +452,38 @@ private fun WorkoutSubScreen(
                     }
                     if (idx < state.templates.lastIndex) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                }
+            }
+        }
+
+        // Aktivitas Terkini dari Huawei Watch Fit 4 (via Strava)
+        if (state.wearableActivities.isNotEmpty()) {
+            item {
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Text("Rekaman Huawei Watch Fit 4", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    state.wearableActivities.take(8).forEachIndexed { idx, act ->
+                        val mins = (act.durationSeconds / 60).coerceAtLeast(1)
+                        val distPart = if (act.distanceMeters >= 100.0) {
+                            " · ${String.format(java.util.Locale.US, "%.2f", act.distanceMeters / 1000.0)} km"
+                        } else ""
+                        val hrPart = act.avgHeartRateBpm?.let { avg ->
+                            val maxStr = act.maxHeartRateBpm?.let { "/$it" }.orEmpty()
+                            " · HR $avg$maxStr bpm"
+                        }.orEmpty()
+
+                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                            Text(act.title, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "${Formatters.dateTime(act.startedAtEpochMs)} · ${mins}m$distPart · ${act.caloriesKcal} kkal$hrPart",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (idx < state.wearableActivities.take(8).lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
                     }
                 }
             }
@@ -785,6 +887,20 @@ private fun BodyAndGoalsSubScreen(
         }
 
         // 2. Body Weight Tracker Card
+        if (state.dailyHealthHistory.size >= 2) {
+            item {
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Text("Tren Langkah Harian (Huawei Health)", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(10.dp))
+                    CleanTrendLineChart(
+                        values = state.dailyHealthHistory.take(14).reversed().map { it.steps.toDouble() },
+                        unit = "langkah",
+                        lineColor = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -1192,4 +1308,111 @@ private fun NewGymGoalDialog(
             TextButton(onClick = onDismiss) { Text("Batal") }
         }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StravaConnectSheet(
+    initialClientId: String,
+    initialClientSecret: String,
+    isConnected: Boolean,
+    onDismiss: () -> Unit,
+    onSaveAndAuthorize: (clientId: String, clientSecret: String, optionalRefreshToken: String) -> Unit,
+    onDisconnect: () -> Unit
+) {
+    val context = LocalContext.current
+    var clientId by remember { mutableStateOf(initialClientId) }
+    var clientSecret by remember { mutableStateOf(initialClientSecret) }
+    var manualRefreshToken by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .imePadding(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Hubungkan Watch Fit 4 via Strava", style = MaterialTheme.typography.titleLarge)
+            Text(
+                text = "Karena Huawei Health Anda sudah tertaut ke Strava, Life OS menarik otomatis seluruh latihan, detak jantung (BPM), kalori, dan jarak dari akun Strava Anda:\n" +
+                    "1. Buka strava.com/settings/api di browser.\n" +
+                    "2. Isi Authorization Callback Domain dengan: lifeos.local\n" +
+                    "3. Salin Client ID & Client Secret ke bawah ini, lalu ketuk Otorisasi Strava.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            OutlinedButton(
+                onClick = {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.strava.com/settings/api"))
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Buka strava.com/settings/api")
+            }
+
+            OutlinedTextField(
+                value = clientId,
+                onValueChange = { clientId = it.trim() },
+                label = { Text("Strava Client ID") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = clientSecret,
+                onValueChange = { clientSecret = it.trim() },
+                label = { Text("Strava Client Secret") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = manualRefreshToken,
+                onValueChange = { manualRefreshToken = it.trim() },
+                label = { Text("Refresh Token (Opsional jika tanpa OAuth browser)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                if (isConnected) {
+                    OutlinedButton(onClick = onDisconnect, modifier = Modifier.weight(1f)) {
+                        Text("Putuskan", color = MaterialTheme.colorScheme.error)
+                    }
+                } else {
+                    TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                        Text("Batal")
+                    }
+                }
+
+                Button(
+                    enabled = clientId.isNotBlank() && clientSecret.isNotBlank(),
+                    onClick = {
+                        onSaveAndAuthorize(clientId, clientSecret, manualRefreshToken)
+                        if (manualRefreshToken.isBlank()) {
+                            val authUrl = StravaSyncManager.buildAuthorizeUrl(clientId)
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)))
+                        }
+                    },
+                    modifier = Modifier.weight(1.5f)
+                ) {
+                    Text(if (manualRefreshToken.isNotBlank()) "Simpan & Sinkron" else "Otorisasi Strava")
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
 }

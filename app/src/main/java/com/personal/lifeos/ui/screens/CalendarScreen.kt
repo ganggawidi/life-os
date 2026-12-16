@@ -59,6 +59,7 @@ import com.personal.lifeos.calendar.WritableCalendarAccount
 import com.personal.lifeos.data.local.ReminderEntity
 import com.personal.lifeos.data.local.TemplateExerciseCodec
 import com.personal.lifeos.data.local.TodoEntity
+import com.personal.lifeos.data.local.WearableActivityEntity
 import com.personal.lifeos.data.local.WorkoutSessionEntity
 import com.personal.lifeos.data.local.WorkoutTemplateEntity
 import com.personal.lifeos.ui.ProductivityUiState
@@ -79,6 +80,7 @@ fun CalendarScreen(
     state: ProductivityUiState,
     workoutTemplates: List<WorkoutTemplateEntity>,
     workoutSessions: List<WorkoutSessionEntity>,
+    wearableActivities: List<WearableActivityEntity>,
     hideBalances: Boolean,
     onRequestCalendarPermissions: () -> Unit,
     onPrevMonth: () -> Unit,
@@ -93,7 +95,7 @@ fun CalendarScreen(
     val monthFormatter = remember { DateTimeFormatter.ofPattern("MMMM yyyy", Locale("id", "ID")) }
     val selectedDayFormatter = remember { DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale("id", "ID")) }
 
-    val daysWithItems = remember(state.monthCalendarEvents, state.allTodos, state.activeReminders) {
+    val daysWithItems = remember(state.monthCalendarEvents, state.allTodos, state.activeReminders, workoutSessions, wearableActivities) {
         buildSet {
             state.monthCalendarEvents.forEach { ev ->
                 add(Instant.ofEpochMilli(ev.startMs).atZone(zone).toLocalDate())
@@ -104,6 +106,12 @@ fun CalendarScreen(
             }
             state.activeReminders.forEach { r ->
                 add(Instant.ofEpochMilli(r.triggerAtEpochMs).atZone(zone).toLocalDate())
+            }
+            workoutSessions.forEach { ws ->
+                add(Instant.ofEpochMilli(ws.performedAtEpochMs).atZone(zone).toLocalDate())
+            }
+            wearableActivities.forEach { wa ->
+                add(Instant.ofEpochMilli(wa.startedAtEpochMs).atZone(zone).toLocalDate())
             }
         }
     }
@@ -137,6 +145,12 @@ fun CalendarScreen(
     val dayCompletedWorkouts = remember(workoutSessions, state.selectedDate) {
         workoutSessions.filter { s ->
             Instant.ofEpochMilli(s.performedAtEpochMs).atZone(zone).toLocalDate() == state.selectedDate
+        }
+    }
+
+    val dayWatchWorkouts = remember(wearableActivities, state.selectedDate) {
+        wearableActivities.filter { w ->
+            Instant.ofEpochMilli(w.startedAtEpochMs).atZone(zone).toLocalDate() == state.selectedDate
         }
     }
 
@@ -287,14 +301,33 @@ fun CalendarScreen(
                 )
                 Spacer(Modifier.height(8.dp))
 
-                if (dayEvents.isEmpty() && dayTodos.isEmpty() && dayReminders.isEmpty() && dayScheduledWorkouts.isEmpty() && dayCompletedWorkouts.isEmpty()) {
+                if (dayEvents.isEmpty() && dayTodos.isEmpty() && dayReminders.isEmpty() && dayScheduledWorkouts.isEmpty() && dayCompletedWorkouts.isEmpty() && dayWatchWorkouts.isEmpty()) {
                     Text(
                         text = "Tidak ada agenda, time-block To-Do, pengingat, atau jadwal Gym pada tanggal ini.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    // 0. Jadwal / Sesi Gym
+                    // 0. Rekaman Watch Fit 4 & Sesi Gym
+                    dayWatchWorkouts.forEach { wa ->
+                        val mins = (wa.durationSeconds / 60).coerceAtLeast(1)
+                        val hrText = wa.avgHeartRateBpm?.let { " · HR $it bpm" }.orEmpty()
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Watch Fit 4: ${wa.title}", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "${mins}m · ${wa.caloriesKcal} kkal$hrText",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
                     dayCompletedWorkouts.forEach { ws ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),

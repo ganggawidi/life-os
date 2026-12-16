@@ -3,8 +3,10 @@ package com.personal.lifeos
 import com.personal.lifeos.data.local.GymCalculator
 import com.personal.lifeos.data.local.TemplateExerciseCodec
 import com.personal.lifeos.data.local.TemplateExerciseItem
+import com.personal.lifeos.health.HuaweiHealthNotificationParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,5 +49,18 @@ class GymLogicTest {
         val daysCsv = TemplateExerciseCodec.encodeScheduledDays(setOf(5, 1, 3))
         assertEquals("1,3,5", daysCsv)
         assertEquals(setOf(1, 3, 5), TemplateExerciseCodec.parseScheduledDays(daysCsv))
+    }
+
+    @Test
+    fun parsesActualHuaweiHealthStepAndCalorieNotification() {
+        val parsed = HuaweiHealthNotificationParser.parseStepSummary(
+            packageName = "com.huawei.health",
+            title = "2.278 langkah   96 kkal",
+            body = "23% diselesaikan hari ini"
+        )
+        assertNotNull(parsed)
+        assertEquals(2278, parsed!!.steps)
+        assertEquals(96, parsed.caloriesKcal)
+        assertEquals(23, parsed.goalPercent)
     }
 }

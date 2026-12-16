@@ -79,4 +79,21 @@ interface GymDao {
 
     @Query("DELETE FROM gym_goals WHERE id = :id")
     suspend fun deleteGoalById(id: String)
+
+    // Huawei Health Daily Steps & Calories
+    @Query("SELECT * FROM daily_health_summaries ORDER BY dateIso DESC LIMIT 30")
+    fun observeDailyHealthSummaries(): Flow<List<DailyHealthSummaryEntity>>
+
+    @Query("SELECT * FROM daily_health_summaries WHERE dateIso = :dateIso LIMIT 1")
+    suspend fun getDailyHealthByDate(dateIso: String): DailyHealthSummaryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDailyHealthSummary(summary: DailyHealthSummaryEntity)
+
+    // Watch Fit 4 / Strava Synced Workouts
+    @Query("SELECT * FROM wearable_activities ORDER BY startedAtEpochMs DESC")
+    fun observeWearableActivities(): Flow<List<WearableActivityEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWearableActivities(items: List<WearableActivityEntity>)
 }
