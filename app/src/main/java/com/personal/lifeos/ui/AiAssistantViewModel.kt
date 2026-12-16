@@ -104,9 +104,11 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                 .map { it.isUser to it.content }
 
             val apiKey = app.preferences.geminiApiKey.value
+            val liveSnapshot = toolExecutor.buildLiveContextSnapshot()
             val result = GeminiClient.chatWithTools(
                 apiKey = apiKey,
                 userMessage = clean,
+                liveContextSnapshot = liveSnapshot,
                 recentHistory = history,
                 toolExecutor = toolExecutor::execute
             )

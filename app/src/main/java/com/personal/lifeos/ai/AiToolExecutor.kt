@@ -18,6 +18,51 @@ import java.time.temporal.TemporalAdjusters
 
 class AiToolExecutor(private val app: LifeOsApp) {
 
+    /**
+     * Membuat ringkasan konteks lokal (< 5 ms) agar pertanyaan baca data (agenda besok, sisa budget, gym)
+     * bisa langsung dijawab Gemini dalam 1 kali kirim (~1-2 detik) tanpa bolak-balik tool-calling!
+     */
+    suspend fun buildLiveContextSnapshot(): String {
+        val fin = handleGetFinanceSummary()
+        val calTodo = handleGetTodosAndCalendar()
+        val gym = handleGetGymSummary()
+
+        val sb = StringBuilder()
+        sb.appendLine("RINGKASAN DATA PENGGUNA SAAT INI:")
+        sb.appendLine("- Total Saldo: Rp ${fin.optLong("total_balance")} | Keluar Hari Ini: Rp ${fin.optLong("today_expense")}")
+        sb.appendLine("- Keluar Minggu Ini: Rp ${fin.optLong("week_expense")} (Target Rp ${fin.optLong("weekly_limit")}, Sisa Rp ${fin.optLong("weekly_remaining")})")
+        sb.appendLine("- Keluar Bulan Ini: Rp ${fin.optLong("month_expense")} (Target Rp ${fin.optLong("monthly_limit")}, Sisa Rp ${fin.optLong("monthly_remaining")})")
+        sb.appendLine("- Pemasukan Bulan Ini: Rp ${fin.optLong("month_income")}")
+
+        val events = calTodo.optJSONArray("calendar_today_tomorrow")
+        if (events != null && events.length() > 0) {
+            sb.appendLine("- Google Calendar (Hari Ini & Besok):")
+            for (i in 0 until events.length()) {
+                val e = events.getJSONObject(i)
+                sb.appendLine("  * ${e.optString("day")} ${e.optString("time")}: ${e.optString("title")}")
+            }
+        } else {
+            sb.appendLine("- Google Calendar (Hari Ini & Besok): Kosong / izin kalender belum aktif.")
+        }
+
+        val todos = calTodo.optJSONArray("active_todos")
+        if (todos != null && todos.length() > 0) {
+            sb.appendLine("- To-Do Aktif:")
+            for (i in 0 until minOf(todos.length(), 6)) {
+                val t = todos.getJSONObject(i)
+                sb.appendLine("  * ${t.optString("title")} (${t.optString("project")}, ${t.optString("due")})")
+            }
+        } else {
+            sb.appendLine("- To-Do Aktif: Kosong.")
+        }
+
+        sb.appendLine(
+            "- Gym & Watch Fit 4: ${gym.optInt("workouts_this_week")} sesi minggu ini, " +
+                "Langkah hari ini ${gym.optInt("today_steps_watch")}, Kalori ${gym.optInt("today_calories_watch")} kkal."
+        )
+        return sb.toString().trim()
+    }
+
     suspend fun execute(name: String, args: JSONObject): Pair<JSONObject, String?> {
         return when (name) {
             "add_transaction" -> handleAddTransaction(args)

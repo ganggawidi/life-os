@@ -199,6 +199,7 @@ object GeminiClient {
     suspend fun chatWithTools(
         apiKey: String,
         userMessage: String,
+        liveContextSnapshot: String,
         recentHistory: List<Pair<Boolean, String>>,
         toolExecutor: suspend (toolName: String, args: JSONObject) -> Pair<JSONObject, String?>
     ): Result<AiChatResult> = withContext(Dispatchers.IO) {
@@ -210,12 +211,13 @@ object GeminiClient {
             val systemPrompt = """
                 Kamu adalah Personal AI untuk aplikasi pribadi "Life OS" di HP Android milik pengguna di Indonesia.
                 Gaya komunikasi: ringkas, jelas, langsung ke poin, natural Bahasa Indonesia, tanpa basa-basi berlebihan.
-                Kamu terhubung langsung ke 6 modul: Keuangan (9 dompet), To-Do List, Kalender Google, Reminder/Bill Radar, dan Gym Goals + Huawei Watch Fit 4.
+                Waktu lokal saat ini: ${ZonedDateTime.now()}.
+
+                $liveContextSnapshot
+
                 Aturan:
-                - Jika pengguna mencatat transaksi, membuat to-do, atau membuat reminder/tagihan, SELALU panggil tool yang sesuai.
-                - Jika pengguna bertanya soal saldo, pengeluaran, budget, agenda, tugas, atau progres gym, SELALU panggil tool pembacaan data dulu sebelum menjawab.
-                - Satu pesan boleh memanggil beberapa tool sekaligus.
-                - Waktu lokal saat ini: ${ZonedDateTime.now()}.
+                - Untuk pertanyaan tentang saldo, pengeluaran, agenda Google Calendar hari ini/besok, To-Do, atau Gym, langsung jawab cepat berdasarkan RINGKASAN DATA di atas tanpa perlu memanggil tool baca.
+                - Hanya panggil tool (add_transaction, add_todo, add_reminder) jika pengguna benar-benar meminta MENCATAT atau MEMBUAT data baru.
             """.trimIndent()
 
             val contents = JSONArray()
@@ -239,12 +241,12 @@ object GeminiClient {
             val actionLabels = mutableListOf<String>()
             var finalReply = "Maaf, saya belum bisa memproses permintaan tersebut."
 
-            for (step in 0 until 4) {
+            for (step in 0 until 3) {
                 val reqBody = JSONObject()
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
                     .put("contents", contents)
                     .put("tools", tools)
-                    .put("generationConfig", JSONObject().put("maxOutputTokens", 1024))
+                    .put("generationConfig", JSONObject().put("maxOutputTokens", 768))
 
                 val respJson = postGenerateContent(apiKey, reqBody)
                 val parts = respJson.optJSONArray("candidates")
@@ -313,7 +315,6 @@ object GeminiClient {
     }
 
     private fun postGenerateContent(apiKey: String, body: JSONObject): JSONObject {
-        val bytes = body.toString().toByteArray(Charsets.UTF_8)
         val candidates = buildList {
             resolvedModel?.let { add(it) }
             MODEL_CANDIDATES.forEach { if (!contains(it)) add(it) }
@@ -321,28 +322,48 @@ object GeminiClient {
 
         var lastError = "Gagal menghubungi Gemini API."
         for (model in candidates) {
-            val (code, text) = postRawToModel(apiKey, model, bytes)
+            val payloadBytes = buildModelPayloadBytes(body, model)
+            val attempt = runCatching { postRawToModel(apiKey, model, payloadBytes) }
+            if (attempt.isFailure) {
+                lastError = "Koneksi lambat/timeout pada $model (${attempt.exceptionOrNull()?.message})."
+                continue
+            }
+            val (code, text) = attempt.getOrThrow()
             if (code in 200..299) {
                 resolvedModel = model
                 return JSONObject(text)
             }
-            lastError = "Gemini API error ($code): ${text.take(220)}"
-            if (code != 404 && code != 503 && code != 429) {
+            lastError = "Gemini API error ($code pada $model): ${text.take(200)}"
+            if (code != 404 && code != 503 && code != 429 && code != 400) {
                 throw IllegalStateException(lastError)
             }
         }
 
-        // Auto-discovery jika semua alias di atas tidak tersedia pada API Key pengguna
+        // Auto-discovery jika semua alias di atas tidak tersedia / sibuk
         val discovered = discoverAvailableFlashModel(apiKey)
-        if (discovered != null) {
-            val (code, text) = postRawToModel(apiKey, discovered, bytes)
-            if (code in 200..299) {
-                resolvedModel = discovered
-                return JSONObject(text)
+        if (discovered != null && !candidates.contains(discovered)) {
+            val payloadBytes = buildModelPayloadBytes(body, discovered)
+            val attempt = runCatching { postRawToModel(apiKey, discovered, payloadBytes) }
+            if (attempt.isSuccess) {
+                val (code, text) = attempt.getOrThrow()
+                if (code in 200..299) {
+                    resolvedModel = discovered
+                    return JSONObject(text)
+                }
+                lastError = "Gemini API error ($code pada $discovered): ${text.take(200)}"
             }
-            lastError = "Gemini API error ($code): ${text.take(220)}"
         }
         throw IllegalStateException(lastError)
+    }
+
+    private fun buildModelPayloadBytes(baseBody: JSONObject, model: String): ByteArray {
+        val copy = JSONObject(baseBody.toString())
+        if (model.startsWith("gemini-2.5", ignoreCase = true)) {
+            val genCfg = copy.optJSONObject("generationConfig") ?: JSONObject()
+            genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            copy.put("generationConfig", genCfg)
+        }
+        return copy.toString().toByteArray(Charsets.UTF_8)
     }
 
     private fun postRawToModel(apiKey: String, model: String, bytes: ByteArray): Pair<Int, String> {
@@ -350,8 +371,8 @@ object GeminiClient {
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 20_000
-            readTimeout = 60_000
+            connectTimeout = 12_000
+            readTimeout = 25_000
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
         conn.outputStream.use { it.write(bytes) }
