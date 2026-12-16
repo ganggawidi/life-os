@@ -55,7 +55,7 @@ object GoogleCalendarBridge {
             CalendarContract.Instances.END,
             CalendarContract.Instances.ALL_DAY,
             CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
-            CalendarContract.Instances.ACCOUNT_NAME
+            CalendarContract.Calendars.ACCOUNT_NAME
         )
 
         val selection = "${CalendarContract.Instances.VISIBLE} = 1"
