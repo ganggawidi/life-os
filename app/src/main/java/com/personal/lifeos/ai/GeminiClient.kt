@@ -50,9 +50,9 @@ data class AiChatResult(
 object GeminiClient {
 
     private val MODEL_CANDIDATES = listOf(
+        "gemini-2.5-flash-lite",
         "gemini-flash-latest",
-        "gemini-3-flash-preview",
-        "gemini-2.5-flash-lite"
+        "gemini-3-flash-preview"
     )
 
     @Volatile
@@ -219,7 +219,10 @@ object GeminiClient {
             """.trimIndent()
 
             val contents = JSONArray()
-            for ((isUser, text) in recentHistory.takeLast(8)) {
+            for ((isUser, text) in recentHistory.takeLast(6)) {
+                if (!isUser && (text.startsWith("Gemini API error") || text.equals("timeout", ignoreCase = true))) {
+                    continue
+                }
                 contents.put(
                     JSONObject()
                         .put("role", if (isUser) "user" else "model")
@@ -241,6 +244,7 @@ object GeminiClient {
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
                     .put("contents", contents)
                     .put("tools", tools)
+                    .put("generationConfig", JSONObject().put("maxOutputTokens", 1024))
 
                 val respJson = postGenerateContent(apiKey, reqBody)
                 val parts = respJson.optJSONArray("candidates")
@@ -347,7 +351,7 @@ object GeminiClient {
             requestMethod = "POST"
             doOutput = true
             connectTimeout = 20_000
-            readTimeout = 45_000
+            readTimeout = 60_000
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
         conn.outputStream.use { it.write(bytes) }
