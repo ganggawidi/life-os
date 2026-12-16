@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clean geometric L + ring monogram, no AI slop -->
+    <path
+        android:strokeColor="#FAFAFA"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M38,34 L38,72 L56,72" />
+    <path
+        android:strokeColor="#FAFAFA"
+        android:strokeWidth="5.5"
+        android:fillColor="#00000000"
+        android:pathData="M67,54 m-12,0 a12,12 0 1,1 24,0 a12,12 0 1,1 -24,0" />
+</vector>

@@ -1,0 +1,125 @@
+package com.personal.lifeos.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface FinanceDao {
+
+    @Query("SELECT * FROM wallets ORDER BY sortOrder ASC, name ASC")
+    fun observeWallets(): Flow<List<WalletEntity>>
+
+    @Query("SELECT * FROM wallets ORDER BY sortOrder ASC, name ASC")
+    suspend fun getWalletsSnapshot(): List<WalletEntity>
+
+    @Query("SELECT * FROM wallets WHERE id = :id LIMIT 1")
+    suspend fun getWalletById(id: String): WalletEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertWalletsIgnore(wallets: List<WalletEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWallet(wallet: WalletEntity)
+
+    @Query("UPDATE wallets SET balance = balance + :delta, updatedAt = :now, isDirtyForSync = 1 WHERE id = :walletId")
+    suspend fun addWalletBalanceDelta(walletId: String, delta: Long, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE wallets SET balance = :newBalance, updatedAt = :now, isDirtyForSync = 1 WHERE id = :walletId")
+    suspend fun setExactWalletBalance(walletId: String, newBalance: Long, now: Long = System.currentTimeMillis())
+
+    // Categories
+    @Query("SELECT * FROM categories ORDER BY sortOrder ASC, name ASC")
+    fun observeCategories(): Flow<List<CategoryEntity>>
+
+    @Query("SELECT * FROM categories ORDER BY sortOrder ASC, name ASC")
+    suspend fun getCategoriesSnapshot(): List<CategoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCategoriesIgnore(categories: List<CategoryEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCategory(category: CategoryEntity)
+
+    // Transactions
+    @Query("SELECT * FROM transactions ORDER BY occurredAt DESC, createdAt DESC")
+    fun observeTransactions(): Flow<List<TransactionEntity>>
+
+    @Query("SELECT * FROM transactions ORDER BY occurredAt DESC, createdAt DESC")
+    suspend fun getAllTransactionsSnapshot(): List<TransactionEntity>
+
+    @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
+    suspend fun getTransactionById(id: String): TransactionEntity?
+
+    @Query("SELECT * FROM transactions WHERE occurredAt >= :sinceEpochMs ORDER BY occurredAt DESC")
+    suspend fun getTransactionsSince(sinceEpochMs: Long): List<TransactionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRawTransaction(tx: TransactionEntity)
+
+    @Update
+    suspend fun updateRawTransaction(tx: TransactionEntity)
+
+    @Query("DELETE FROM transactions WHERE id = :id")
+    suspend fun deleteRawTransactionById(id: String)
+
+    // Atomic Balance + Ledger Mutations
+    @Transaction
+    suspend fun applyBalanceEffect(tx: TransactionEntity) {
+        when (tx.type) {
+            TxType.EXPENSE -> addWalletBalanceDelta(tx.walletId, -tx.amount)
+            TxType.INCOME -> addWalletBalanceDelta(tx.walletId, tx.amount)
+            TxType.TRANSFER -> {
+                addWalletBalanceDelta(tx.walletId, -tx.amount)
+                tx.targetWalletId?.let { target -> addWalletBalanceDelta(target, tx.amount) }
+            }
+        }
+    }
+
+    @Transaction
+    suspend fun reverseBalanceEffect(tx: TransactionEntity) {
+        when (tx.type) {
+            TxType.EXPENSE -> addWalletBalanceDelta(tx.walletId, tx.amount)
+            TxType.INCOME -> addWalletBalanceDelta(tx.walletId, -tx.amount)
+            TxType.TRANSFER -> {
+                addWalletBalanceDelta(tx.walletId, tx.amount)
+                tx.targetWalletId?.let { target -> addWalletBalanceDelta(target, -tx.amount) }
+            }
+        }
+    }
+
+    @Transaction
+    suspend fun recordTransactionAtomic(tx: TransactionEntity) {
+        insertRawTransaction(tx)
+        applyBalanceEffect(tx)
+    }
+
+    @Transaction
+    suspend fun recordBatchTransactionsAtomic(txList: List<TransactionEntity>) {
+        for (tx in txList) {
+            insertRawTransaction(tx)
+            applyBalanceEffect(tx)
+        }
+    }
+
+    @Transaction
+    suspend fun editTransactionAtomic(updated: TransactionEntity) {
+        val existing = getTransactionById(updated.id)
+        if (existing != null) {
+            reverseBalanceEffect(existing)
+        }
+        insertRawTransaction(updated.copy(isDirtyForSync = true))
+        applyBalanceEffect(updated)
+    }
+
+    @Transaction
+    suspend fun deleteTransactionAtomic(txId: String) {
+        val existing = getTransactionById(txId) ?: return
+        reverseBalanceEffect(existing)
+        deleteRawTransactionById(txId)
+    }
+}

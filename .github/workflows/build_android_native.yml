@@ -1,0 +1,59 @@
+name: Build Life OS Native (Kotlin Jetpack Compose)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configure Pre-installed Android SDK
+        run: |
+          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          SDKMANAGER=$(find /usr/local/lib/android/sdk/cmdline-tools -name sdkmanager | head -n 1)
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run JUnit Tests & Build R8-Minified Release APK
+        run: gradle testDebugUnitTest assembleRelease --no-daemon --stacktrace
+
+      - name: Align & Sign Release APK
+        run: |
+          mkdir -p release-output
+          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          echo "Raw APK: $RAW_APK"
+          ZIPALIGN=$(find /usr/local/lib/android/sdk/build-tools -name zipalign | sort -V | tail -n 1)
+          "$ZIPALIGN" -f -p 4 "$RAW_APK" /tmp/aligned.apk
+
+          keytool -genkeypair -v -keystore /tmp/lifeos.keystore -alias lifeos \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass lifeos123 -keypass lifeos123 \
+            -dname "CN=LifeOS, OU=Personal, O=LifeOS, L=ID, S=ID, C=ID"
+
+          APKSIGNER=$(find /usr/local/lib/android/sdk/build-tools -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" sign --ks /tmp/lifeos.keystore --ks-pass pass:lifeos123 \
+            --out release-output/life-os-native-m1-signed.apk /tmp/aligned.apk
+          ls -lh release-output/life-os-native-m1-signed.apk
+
+      - name: Upload Signed Android Native APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: life-os-native-apk
+          path: release-output/life-os-native-m1-signed.apk
+          retention-days: 30

@@ -1,0 +1,73 @@
+package com.personal.lifeos
+
+import com.personal.lifeos.data.local.TxType
+import com.personal.lifeos.notification.BankNotificationParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class BankNotificationParserTest {
+
+    @Test
+    fun parsesAllEightWhitelistedBanksAndEwallets() {
+        val cases = listOf(
+            Triple("ovo.id", "ovo", "Pembayaran Rp 25.000 di Kopi Kenangan berhasil"),
+            Triple("com.gojek.gopay", "gopay", "Pembayaran QRIS Rp32.500 ke GoRide berhasil"),
+            Triple("com.jago.digitalBanking", "jago", "Transaksi keluar sebesar Rp 150.000 ke Indomaret berhasil"),
+            Triple("id.co.bankbkemobile.digitalbank", "seabank", "Transfer masuk Rp 2.500.000 diterima ke rekening Anda"),
+            Triple("id.dana", "dana", "Pembayaran Rp 18.000 di Alfamart berhasil"),
+            Triple("com.bca.mybca.omni.android", "mybca", "Transaksi QRIS IDR 75,000.00 di HokBen berhasil"),
+            Triple("id.co.bri.brimo", "brimo", "Pembayaran tagihan PLN sebesar Rp 450.000,00 berhasil"),
+            Triple("id.bni.wondr", "wondr", "Top up berhasil Rp 500.000 diterima")
+        )
+
+        for ((pkg, expectedWalletId, body) in cases) {
+            val res = BankNotificationParser.parse(pkg, "Notifikasi", body)
+            assertNotNull("Expected $pkg to parse", res)
+            assertEquals(expectedWalletId, res!!.walletId)
+        }
+    }
+
+    @Test
+    fun accuratelyClassifiesIncomeAndExpenseAmounts() {
+        val seabankIn = BankNotificationParser.parse(
+            "id.co.bankbkemobile.digitalbank",
+            "SeaBank",
+            "Transfer masuk Rp 2.500.000,00 diterima"
+        )!!
+        assertEquals(2_500_000L, seabankIn.amount)
+        assertEquals(TxType.INCOME, seabankIn.type)
+
+        val myBcaOut = BankNotificationParser.parse(
+            "com.bca.mybca.omni.android",
+            "myBCA",
+            "Pembayaran QRIS IDR 75,000.00 di HokBen berhasil"
+        )!!
+        assertEquals(75_000L, myBcaOut.amount)
+        assertEquals(TxType.EXPENSE, myBcaOut.type)
+        assertEquals("cat_food", myBcaOut.categoryId)
+    }
+
+    @Test
+    fun blocksOtpPinAndSensitiveMessagesStrictly() {
+        val otpSamples = listOf(
+            "Kode OTP Anda 883920 untuk transaksi Rp 1.000.000. Jangan berikan ke siapapun.",
+            "Verifikasi login myBCA dengan PIN rahasia Rp 500.000",
+            "Kode verifikasi DANA 1293 untuk pembayaran Rp 50.000"
+        )
+        for (sample in otpSamples) {
+            assertNull(BankNotificationParser.parse("id.co.bri.brimo", "BRImo", sample))
+        }
+    }
+
+    @Test
+    fun rejectsNonWhitelistedPackages() {
+        val wa = BankNotificationParser.parse(
+            "com.whatsapp",
+            "Teman",
+            "Sudah transfer Rp 100.000 berhasil ya"
+        )
+        assertNull(wa)
+    }
+}
