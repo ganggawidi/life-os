@@ -334,12 +334,19 @@ class MainActivity : ComponentActivity() {
                             when (selectedTab) {
                                 0 -> OverviewScreen(
                                     state = finState,
+                                    prodState = prodState,
                                     isNotificationListenerActive = isNotifListenerActive,
                                     onTogglePrivacy = financeViewModel::togglePrivacy,
                                     onOpenNotificationAccessSettings = ::openNotificationAccessSettings,
                                     onEditWeeklyLimit = { showEditWeeklyLimit = true },
                                     onEditMonthlyLimit = { showEditMonthlyLimit = true },
                                     onEditTransaction = { editingTx = it },
+                                    onToggleTodo = productivityViewModel::toggleTodo,
+                                    onOpenTodos = { selectedTab = 2 },
+                                    onOpenTomorrowCalendar = { tomorrowDate ->
+                                        productivityViewModel.selectCalendarDate(tomorrowDate)
+                                        selectedTab = 3
+                                    },
                                     onOpenWallets = {
                                         selectedTab = 1
                                         financeSubTab = 1

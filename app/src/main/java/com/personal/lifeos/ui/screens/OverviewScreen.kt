@@ -1,11 +1,14 @@
 package com.personal.lifeos.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,10 +19,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,6 +33,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,11 +44,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.personal.lifeos.data.local.TodoEntity
 import com.personal.lifeos.data.local.TransactionEntity
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.ui.FinanceUiState
+import com.personal.lifeos.ui.ProductivityUiState
 import com.personal.lifeos.ui.components.CleanCard
 import com.personal.lifeos.ui.components.TransactionRowItem
 import com.personal.lifeos.ui.theme.AmberNoticeDark
@@ -75,12 +82,16 @@ private enum class DrilldownPeriod {
 @Composable
 fun OverviewScreen(
     state: FinanceUiState,
+    prodState: ProductivityUiState,
     isNotificationListenerActive: Boolean,
     onTogglePrivacy: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
     onEditWeeklyLimit: () -> Unit,
     onEditMonthlyLimit: () -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
+    onToggleTodo: (TodoEntity) -> Unit,
+    onOpenTodos: () -> Unit,
+    onOpenTomorrowCalendar: (LocalDate) -> Unit,
     onOpenWallets: () -> Unit,
     onViewAllTransactions: () -> Unit
 ) {
@@ -94,11 +105,12 @@ fun OverviewScreen(
 
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
+    val tomorrow = today.plusDays(1)
     val nowYm = YearMonth.now(zone)
     val weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     val weekEnd = weekStart.plusDays(6)
     val shortDateFmt = remember { DateTimeFormatter.ofPattern("d MMM", Locale("id", "ID")) }
-    val monthNameFmt = remember { DateTimeFormatter.ofPattern("MMMM yyyy", Locale("id", "ID")) }
+    val tomorrowHeaderFmt = remember { DateTimeFormatter.ofPattern("EEE, d MMM", Locale("id", "ID")) }
 
     val todayExpenses = remember(state.allTransactions, today) {
         state.allTransactions.filter { tx ->
@@ -133,6 +145,43 @@ fun OverviewScreen(
         state.allTransactions.filter { it.type == TxType.EXPENSE }.take(3)
     }
 
+    // Ringkasan To-Do aktif (Hari Ini & Inbox prioritas tertinggi)
+    val activeTodosSummary = remember(prodState.allTodos, today) {
+        prodState.allTodos
+            .filter { !it.isCompleted }
+            .sortedWith(
+                compareByDescending<TodoEntity> {
+                    it.dueDateEpochMs != null &&
+                        !Instant.ofEpochMilli(it.dueDateEpochMs).atZone(zone).toLocalDate().isAfter(today)
+                }.thenByDescending { it.priority }
+            )
+    }
+
+    // Ringkasan Agenda Besok (Google Calendar + Time-Block To-Do + Reminder besok)
+    val tomorrowAgendaLines = remember(prodState.monthCalendarEvents, prodState.allTodos, prodState.activeReminders, tomorrow) {
+        val tStart = tomorrow.atStartOfDay(zone).toInstant().toEpochMilli()
+        val tEnd = tomorrow.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        buildList {
+            prodState.monthCalendarEvents
+                .filter { it.startMs < tEnd && it.endMs > tStart }
+                .forEach { ev ->
+                    val prefix = if (ev.allDay) "Seharian" else Formatters.timeOnly(ev.startMs)
+                    add("$prefix · ${ev.title}")
+                }
+            prodState.allTodos
+                .filter { !it.isCompleted && it.timeBlockStartEpochMs != null }
+                .filter { Instant.ofEpochMilli(it.timeBlockStartEpochMs!!).atZone(zone).toLocalDate() == tomorrow }
+                .forEach { td ->
+                    add("${Formatters.timeOnly(td.timeBlockStartEpochMs!!)} · ${td.title}")
+                }
+            prodState.activeReminders
+                .filter { Instant.ofEpochMilli(it.triggerAtEpochMs).atZone(zone).toLocalDate() == tomorrow }
+                .forEach { rem ->
+                    add("${Formatters.timeOnly(rem.triggerAtEpochMs)} · ${rem.title}")
+                }
+        }
+    }
+
     val weekRemaining = state.weeklyExpenseLimit - state.weekExpense
     val monthRemaining = state.monthlyExpenseLimit - state.monthExpense
     val weekProgress = if (state.weeklyExpenseLimit > 0L) {
@@ -146,10 +195,9 @@ fun OverviewScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Peringatan tipis HANYA jika izin Auto-Notifikasi belum menyala
         if (!isNotificationListenerActive) {
             item {
                 CleanCard(
@@ -158,33 +206,26 @@ fun OverviewScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.NotificationsOff,
                             contentDescription = null,
                             tint = noticeColor,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto-Notifikasi Belum Aktif", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = "Ketuk untuk mengaktifkan pendeteksi transaksi bank otomatis",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = "Auto-Notifikasi belum aktif · Ketuk untuk mengaktifkan",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                     }
                 }
             }
         }
 
-        // 1. SALDO TERKINI (Paling Besar & Utama)
+        // BARIS 1: HERO CARD RINGKAS (Saldo Terkini + Keluar Hari Ini + Pemasukan)
         item {
-            CleanCard(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onOpenWallets
-            ) {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -197,236 +238,282 @@ fun OverviewScreen(
                     )
                     IconButton(
                         onClick = onTogglePrivacy,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
                             imageVector = if (state.hideBalances) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            contentDescription = "Sembunyikan Nominal",
+                            contentDescription = "Privacy Mode",
                             modifier = Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                Spacer(Modifier.height(2.dp))
                 Text(
                     text = Formatters.rupiah(state.totalBalance, hide = state.hideBalances),
                     style = MaterialTheme.typography.headlineLarge.copy(
-                        fontSize = 34.sp,
-                        lineHeight = 40.sp,
+                        fontSize = 31.sp,
                         fontWeight = FontWeight.Bold
-                    )
+                    ),
+                    modifier = Modifier.clickable(onClick = onOpenWallets)
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Gabungan ${state.wallets.size} dompet · Ketuk untuk rincian saldo",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
 
-        // 2. PEMASUKAN
-        item {
-            CleanCard(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { activeDrilldown = DrilldownPeriod.INCOME_MONTH }
-            ) {
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(10.dp))
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { activeDrilldown = DrilldownPeriod.EXPENSE_TODAY }
+                    ) {
                         Text(
-                            text = "Pemasukan",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = Formatters.rupiah(state.monthIncome, hide = state.hideBalances),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = positiveColor
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "${monthIncomes.size} transaksi",
+                            text = "Keluar Hari Ini (${todayExpenses.size})",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Icon(
-                            imageVector = Icons.Outlined.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. PENGELUARAN HARI INI (Klik -> Daftar Pengeluaran Hari Ini)
-        item {
-            CleanCard(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { activeDrilldown = DrilldownPeriod.EXPENSE_TODAY }
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Pengeluaran Hari Ini",
-                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = Formatters.rupiah(state.todayExpense, hide = state.hideBalances),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+
+                    VerticalDivider(
+                        modifier = Modifier.fillMaxHeight().padding(horizontal = 12.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { activeDrilldown = DrilldownPeriod.INCOME_MONTH }
+                    ) {
                         Text(
-                            text = "${todayExpenses.size} item",
+                            text = "Pemasukan Bulan Ini",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Icon(
-                            imageVector = Icons.Outlined.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = Formatters.rupiah(state.monthIncome, hide = state.hideBalances),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = positiveColor,
+                            maxLines = 1
                         )
                     }
                 }
             }
         }
 
-        // 4. PENGELUARAN MINGGU INI + Target 500rb & Sisa (Klik -> Daftar Pengeluaran Minggu Ini)
+        // BARIS 2: BENTO 2 KOTAK SEJAJAR — MINGGU INI (500rb) & BULAN INI (2jt)
         item {
-            CleanCard(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { activeDrilldown = DrilldownPeriod.EXPENSE_WEEK }
+            Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Pengeluaran Minggu Ini (${weekStart.format(shortDateFmt)} – ${weekEnd.format(shortDateFmt)})",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = Formatters.rupiah(state.weekExpense, hide = state.hideBalances),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Outlined.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    progress = { weekProgress },
-                    modifier = Modifier.fillMaxWidth().height(6.dp),
-                    color = if (weekRemaining >= 0L) MaterialTheme.colorScheme.primary else negativeColor,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    strokeCap = StrokeCap.Round
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                // Kotak Kiri: Minggu Ini
+                CleanCard(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onClick = { activeDrilldown = DrilldownPeriod.EXPENSE_WEEK }
                 ) {
                     Text(
-                        text = "Target: ${Formatters.rupiah(state.weeklyExpenseLimit, hide = state.hideBalances)}",
+                        text = "Minggu Ini",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = Formatters.rupiah(state.weekExpense, hide = state.hideBalances),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { weekProgress },
+                        modifier = Modifier.fillMaxWidth().height(5.dp),
+                        color = if (weekRemaining >= 0L) MaterialTheme.colorScheme.primary else negativeColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        strokeCap = StrokeCap.Round
+                    )
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = if (weekRemaining >= 0L) {
-                            "Sisa: ${Formatters.rupiah(weekRemaining, hide = state.hideBalances)}"
+                            "Sisa ${Formatters.rupiah(weekRemaining, hide = state.hideBalances)}"
                         } else {
-                            "Lewat: ${Formatters.rupiah(abs(weekRemaining), hide = state.hideBalances)}"
+                            "Lewat ${Formatters.rupiah(abs(weekRemaining), hide = state.hideBalances)}"
                         },
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (weekRemaining >= 0L) positiveColor else negativeColor
+                        color = if (weekRemaining >= 0L) positiveColor else negativeColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Target ${Formatters.rupiah(state.weeklyExpenseLimit, hide = state.hideBalances)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                 }
-            }
-        }
 
-        // 5. PENGELUARAN BULAN INI + Target 2jt & Sisa (Klik -> Daftar Pengeluaran Bulan Ini)
-        item {
-            val monthLabel = nowYm.atDay(1).format(monthNameFmt)
-                .replaceFirstChar { it.titlecase(Locale("id", "ID")) }
-            CleanCard(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { activeDrilldown = DrilldownPeriod.EXPENSE_MONTH }
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Pengeluaran Bulan Ini ($monthLabel)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = Formatters.rupiah(state.monthExpense, hide = state.hideBalances),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Outlined.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    progress = { monthProgress },
-                    modifier = Modifier.fillMaxWidth().height(6.dp),
-                    color = if (monthRemaining >= 0L) MaterialTheme.colorScheme.primary else negativeColor,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    strokeCap = StrokeCap.Round
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                // Kotak Kanan: Bulan Ini
+                CleanCard(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onClick = { activeDrilldown = DrilldownPeriod.EXPENSE_MONTH }
                 ) {
                     Text(
-                        text = "Target: ${Formatters.rupiah(state.monthlyExpenseLimit, hide = state.hideBalances)}",
+                        text = "Bulan Ini",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = Formatters.rupiah(state.monthExpense, hide = state.hideBalances),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { monthProgress },
+                        modifier = Modifier.fillMaxWidth().height(5.dp),
+                        color = if (monthRemaining >= 0L) MaterialTheme.colorScheme.primary else negativeColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        strokeCap = StrokeCap.Round
+                    )
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = if (monthRemaining >= 0L) {
-                            "Sisa: ${Formatters.rupiah(monthRemaining, hide = state.hideBalances)}"
+                            "Sisa ${Formatters.rupiah(monthRemaining, hide = state.hideBalances)}"
                         } else {
-                            "Lewat: ${Formatters.rupiah(abs(monthRemaining), hide = state.hideBalances)}"
+                            "Lewat ${Formatters.rupiah(abs(monthRemaining), hide = state.hideBalances)}"
                         },
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (monthRemaining >= 0L) positiveColor else negativeColor
+                        color = if (monthRemaining >= 0L) positiveColor else negativeColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Target ${Formatters.rupiah(state.monthlyExpenseLimit, hide = state.hideBalances)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                 }
             }
         }
 
-        // 6. DAFTAR PENGELUARAN TERAKHIR (Tampilkan 3 Saja)
+        // BARIS 3: BENTO 2 KOTAK SEJAJAR — TO-DO LIST & AGENDA BESOK
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Kotak Kiri: Ringkasan To-Do List
+                CleanCard(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onClick = onOpenTodos
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "To-Do List",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = "${activeTodosSummary.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (activeTodosSummary.isEmpty()) {
+                        Text(
+                            text = "Semua tugas beres.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        activeTodosSummary.take(3).forEach { td ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                            ) {
+                                Checkbox(
+                                    checked = td.isCompleted,
+                                    onCheckedChange = { onToggleTodo(td) },
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Text(
+                                    text = td.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Kotak Kanan: Ringkasan Agenda Besok
+                CleanCard(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    onClick = { onOpenTomorrowCalendar(tomorrow) }
+                ) {
+                    Text(
+                        text = "Agenda Besok",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = tomorrow.format(tomorrowHeaderFmt),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    if (tomorrowAgendaLines.isEmpty()) {
+                        Text(
+                            text = "Jadwal besok kosong.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        tomorrowAgendaLines.take(3).forEach { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                        }
+                        if (tomorrowAgendaLines.size > 3) {
+                            Text(
+                                text = "+${tomorrowAgendaLines.size - 3} agenda lain",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // BARIS 4: 3 PENGELUARAN TERAKHIR
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -437,12 +524,11 @@ fun OverviewScreen(
                     Text("Pengeluaran Terakhir", style = MaterialTheme.typography.titleMedium)
                     if (state.allTransactions.isNotEmpty()) {
                         TextButton(onClick = onViewAllTransactions) {
-                            Text("Lihat Semua")
+                            Text("Semua")
                         }
                     }
                 }
                 if (lastThreeExpenses.isEmpty()) {
-                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = "Belum ada pengeluaran tercatat.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -466,11 +552,11 @@ fun OverviewScreen(
         }
     }
 
-    // Bottom Sheet Rincian Transaksi Saat Kartu Harian / Mingguan / Bulanan / Pemasukan Diklik
+    // Bottom Sheet Rincian Saat Kartu Harian / Mingguan / Bulanan / Pemasukan Diklik
     activeDrilldown?.let { period ->
         val (sheetTitle, sheetTxs, onEditLimitAction) = when (period) {
-            DrilldownPeriod.INCOME_MONTH -> Triple("Rincian Pemasukan Bulan Ini", monthIncomes, null)
-            DrilldownPeriod.EXPENSE_TODAY -> Triple("Rincian Pengeluaran Hari Ini", todayExpenses, null)
+            DrilldownPeriod.INCOME_MONTH -> Triple("Pemasukan Bulan Ini", monthIncomes, null)
+            DrilldownPeriod.EXPENSE_TODAY -> Triple("Pengeluaran Hari Ini", todayExpenses, null)
             DrilldownPeriod.EXPENSE_WEEK -> Triple(
                 "Pengeluaran Minggu Ini (${weekStart.format(shortDateFmt)} – ${weekEnd.format(shortDateFmt)})",
                 weekExpenses,
