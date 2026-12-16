@@ -178,7 +178,7 @@ object GoogleCalendarBridge {
         ContentUris.parseId(uri)
     }
 
-    fun deleteEvent(context: Context, eventId: Long): Result<Unit> = runCatching {
+    fun deleteEvent(context: Context, eventId: Long): Result<Int> = runCatching {
         if (!hasWritePermission(context)) {
             throw IllegalStateException("Izin tulis kalender belum diberikan.")
         }

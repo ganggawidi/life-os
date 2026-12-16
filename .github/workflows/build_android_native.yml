@@ -46,7 +46,7 @@ jobs:
           gradle testDebugUnitTest assembleRelease \
             -PciVersionCode=$CI_VCODE \
             -PciVersionName=$CI_VNAME \
-            --no-daemon --stacktrace
+            --no-daemon
 
       - name: Align & Sign Release APK (Consistent Key for Seamless OTA Updates)
         env:

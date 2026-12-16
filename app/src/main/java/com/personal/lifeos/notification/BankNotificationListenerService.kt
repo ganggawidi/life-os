@@ -159,7 +159,9 @@ class BankNotificationListenerService : NotificationListenerService() {
         fun requestRebindIfEnabled(context: Context) {
             if (isEnabled(context)) {
                 runCatching {
-                    requestRebind(ComponentName(context, BankNotificationListenerService::class.java))
+                    NotificationListenerService.requestRebind(
+                        ComponentName(context, BankNotificationListenerService::class.java)
+                    )
                 }
             }
         }
