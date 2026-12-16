@@ -99,10 +99,12 @@ interface FinanceDao {
     }
 
     @Transaction
-    suspend fun recordBatchTransactionsAtomic(txList: List<TransactionEntity>) {
+    suspend fun recordBatchTransactionsAtomic(txList: List<TransactionEntity>, affectWalletBalance: Boolean = true) {
         for (tx in txList) {
             insertRawTransaction(tx)
-            applyBalanceEffect(tx)
+            if (affectWalletBalance) {
+                applyBalanceEffect(tx)
+            }
         }
     }
 

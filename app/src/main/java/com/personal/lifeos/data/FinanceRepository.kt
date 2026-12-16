@@ -84,8 +84,8 @@ class FinanceRepository(private val dao: FinanceDao) {
         dao.upsertCategory(category.copy(monthlyBudget = newBudget.coerceAtLeast(0L), updatedAt = System.currentTimeMillis()))
     }
 
-    suspend fun importBatch(txList: List<TransactionEntity>) {
-        dao.recordBatchTransactionsAtomic(txList)
+    suspend fun importBatch(txList: List<TransactionEntity>, affectWalletBalance: Boolean = false) {
+        dao.recordBatchTransactionsAtomic(txList, affectWalletBalance)
     }
 
     /**

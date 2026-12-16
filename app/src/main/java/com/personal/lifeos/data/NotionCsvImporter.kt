@@ -19,7 +19,11 @@ data class CsvImportSummary(
 
 object NotionCsvImporter {
 
-    fun parseCsv(rawContent: String, availableWallets: List<WalletEntity>): CsvImportSummary {
+    fun parseCsv(
+        rawContent: String,
+        availableWallets: List<WalletEntity>,
+        fallbackWalletId: String = "cash"
+    ): CsvImportSummary {
         val cleaned = rawContent.removePrefix("\uFEFF").replace("\r\n", "\n").replace("\r", "\n")
         val rows = parseRfc4180Rows(cleaned)
         if (rows.size < 2) return CsvImportSummary(emptyList(), 0)
@@ -38,7 +42,7 @@ object NotionCsvImporter {
         val typeIdx = colIdx(listOf("tipe", "type", "jenis", "arus"))
         val catIdx = colIdx(listOf("kategori", "category", "tag"))
         val walletIdx = colIdx(listOf("dompet", "wallet", "rekening", "bank", "sumber", "metode", "akun"))
-        val merchantIdx = colIdx(listOf("nama", "name", "merchant", "deskripsi", "judul", "item"))
+        val merchantIdx = colIdx(listOf("transaksi", "nama", "name", "merchant", "deskripsi", "judul", "item", "keperluan"))
         val noteIdx = colIdx(listOf("catatan", "note", "keterangan"))
 
         if (amountIdx == -1) return CsvImportSummary(emptyList(), rows.size - 1)
@@ -58,7 +62,7 @@ object NotionCsvImporter {
                 continue
             }
 
-            val wallet = matchWallet(cell(walletIdx), availableWallets)
+            val wallet = matchWallet(cell(walletIdx), availableWallets, fallbackWalletId)
             val type = inferType(cell(typeIdx), rawAmount)
             val categoryId = mapCategoryId(cell(catIdx), cell(merchantIdx), type)
             val occurredAt = parseFlexibleDate(cell(dateIdx)) ?: System.currentTimeMillis()
@@ -107,8 +111,10 @@ object NotionCsvImporter {
         return sb.toString()
     }
 
-    private fun matchWallet(raw: String, wallets: List<WalletEntity>): WalletEntity {
-        val lower = raw.lowercase()
+    private fun matchWallet(raw: String, wallets: List<WalletEntity>, fallbackWalletId: String): WalletEntity {
+        val fallback = wallets.firstOrNull { it.id == fallbackWalletId } ?: wallets.first()
+        if (raw.isBlank()) return fallback
+        val lower = raw.trim().lowercase()
         val matched = wallets.firstOrNull { w ->
             val wn = w.name.lowercase()
             lower.contains(wn) ||
@@ -116,13 +122,13 @@ object NotionCsvImporter {
                 (lower.contains("bca") && w.id == "mybca") ||
                 (lower.contains("jago") && w.id == "jago") ||
                 (lower.contains("sea") && w.id == "seabank") ||
-                (lower.contains("wondr") || lower.contains("bni")) && w.id == "wondr" ||
+                ((lower.contains("wondr") || lower.contains("bni")) && w.id == "wondr") ||
                 (lower.contains("gopay") && w.id == "gopay") ||
                 (lower.contains("ovo") && w.id == "ovo") ||
                 (lower.contains("dana") && w.id == "dana") ||
                 ((lower.contains("cash") || lower.contains("tunai")) && w.id == "cash")
         }
-        return matched ?: wallets.first()
+        return matched ?: fallback
     }
 
     private fun inferType(rawType: String, rawAmount: String): String {
@@ -140,12 +146,15 @@ object NotionCsvImporter {
         if (type == TxType.TRANSFER) return "cat_transfer"
         val combined = "$rawCat $merchant".lowercase()
         return when {
-            listOf("makan", "minum", "food", "drink", "kopi").any { combined.contains(it) } -> "cat_food"
-            listOf("transport", "bensin", "ojol", "parkir").any { combined.contains(it) } -> "cat_transport"
+            listOf("laundry", "kebersihan", "cuci pakaian").any { combined.contains(it) } -> "cat_laundry"
+            listOf("perawatan diri", "cukur", "barber", "salon", "skincare").any { combined.contains(it) } -> "cat_personal_care"
+            listOf("makan", "minum", "food", "drink", "kopi", "jajan", "sarapan").any { combined.contains(it) } -> "cat_food"
+            listOf("transport", "bensin", "ojol", "parkir", "gosend", "cuci mobil").any { combined.contains(it) } -> "cat_transport"
             listOf("tagihan", "bill", "listrik", "utilitas", "kuota", "internet").any { combined.contains(it) } -> "cat_bills"
             listOf("belanja", "shop").any { combined.contains(it) } -> "cat_shopping"
             listOf("sehat", "gym", "olahraga", "health", "obat").any { combined.contains(it) } -> "cat_health"
             listOf("hibur", "entertain", "nonton", "game").any { combined.contains(it) } -> "cat_entertainment"
+            listOf("lainnya", "other").any { combined.contains(it) } -> "cat_other"
             else -> BankNotificationParser.guessCategoryId(combined, type)
         }
     }

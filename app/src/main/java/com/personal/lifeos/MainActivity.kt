@@ -12,8 +12,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
@@ -39,8 +48,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -58,6 +70,7 @@ import com.personal.lifeos.ui.screens.OverviewScreen
 import com.personal.lifeos.ui.screens.SettingsScreen
 import com.personal.lifeos.ui.screens.WalletsBudgetScreen
 import com.personal.lifeos.ui.theme.LifeOsTheme
+import com.personal.lifeos.ui.util.Formatters
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
@@ -68,7 +81,7 @@ class MainActivity : ComponentActivity() {
 
     private val pendingEditTxId = MutableStateFlow<String?>(null)
 
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -127,7 +140,7 @@ class MainActivity : ComponentActivity() {
                 val csvOpenLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
                 ) { uri ->
-                    if (uri != null) viewModel.importNotionCsvUri(this, uri)
+                    if (uri != null) viewModel.prepareNotionCsvUri(this, uri)
                 }
 
                 val csvSaveLauncher = rememberLauncherForActivityResult(
@@ -269,6 +282,62 @@ class MainActivity : ComponentActivity() {
                         onConfirm = { newBal ->
                             viewModel.setExactWalletBalance(w.id, newBal)
                             editingWallet = null
+                        }
+                    )
+                }
+
+                state.pendingCsvPreview?.let { preview ->
+                    var defaultWalletId by remember {
+                        mutableStateOf(state.wallets.firstOrNull { it.id == "cash" }?.id ?: state.wallets.first().id)
+                    }
+                    var affectBalances by remember { mutableStateOf(false) }
+
+                    AlertDialog(
+                        onDismissRequest = viewModel::dismissCsvPreview,
+                        title = { Text("Konfirmasi Import CSV") },
+                        text = {
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Ditemukan ${preview.validRowCount} transaksi (Total: ${Formatters.rupiah(preview.totalAmount)}).",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "Dompet untuk baris yang kolom Metode-nya kosong:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    state.wallets.forEach { w ->
+                                        FilterChip(
+                                            selected = defaultWalletId == w.id,
+                                            onClick = { defaultWalletId = w.id },
+                                            label = { Text(w.name) }
+                                        )
+                                    }
+                                }
+                                Row {
+                                    Checkbox(
+                                        checked = affectBalances,
+                                        onCheckedChange = { affectBalances = it }
+                                    )
+                                    Text(
+                                        text = "Ubah/potong saldo dompet saat ini (matikan jika ini histori masa lalu)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(top = 10.dp)
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = { viewModel.confirmNotionCsvImport(defaultWalletId, affectBalances) }
+                            ) { Text("Impor Sekarang") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = viewModel::dismissCsvPreview) { Text("Batal") }
                         }
                     )
                 }

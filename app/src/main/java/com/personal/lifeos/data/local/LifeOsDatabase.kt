@@ -50,12 +50,14 @@ abstract class LifeOsDatabase : RoomDatabase() {
             CategoryEntity("cat_food", "Makan & Minum", TxType.EXPENSE, 1_500_000L, 1),
             CategoryEntity("cat_transport", "Transportasi", TxType.EXPENSE, 500_000L, 2),
             CategoryEntity("cat_bills", "Tagihan & Utilitas", TxType.EXPENSE, 1_000_000L, 3),
-            CategoryEntity("cat_shopping", "Belanja Harian", TxType.EXPENSE, 750_000L, 4),
-            CategoryEntity("cat_health", "Kesehatan & Gym", TxType.EXPENSE, 400_000L, 5),
-            CategoryEntity("cat_entertainment", "Hiburan", TxType.EXPENSE, 400_000L, 6),
-            CategoryEntity("cat_other", "Lainnya", TxType.EXPENSE, 300_000L, 7),
-            CategoryEntity("cat_income", "Gaji & Pemasukan", TxType.INCOME, 0L, 8),
-            CategoryEntity("cat_transfer", "Transfer Internal", TxType.TRANSFER, 0L, 9)
+            CategoryEntity("cat_shopping", "Belanja", TxType.EXPENSE, 750_000L, 4),
+            CategoryEntity("cat_laundry", "Laundry & Kebersihan", TxType.EXPENSE, 300_000L, 5),
+            CategoryEntity("cat_personal_care", "Perawatan Diri", TxType.EXPENSE, 250_000L, 6),
+            CategoryEntity("cat_health", "Kesehatan & Gym", TxType.EXPENSE, 400_000L, 7),
+            CategoryEntity("cat_entertainment", "Hiburan", TxType.EXPENSE, 400_000L, 8),
+            CategoryEntity("cat_other", "Lainnya", TxType.EXPENSE, 300_000L, 9),
+            CategoryEntity("cat_income", "Gaji & Pemasukan", TxType.INCOME, 0L, 10),
+            CategoryEntity("cat_transfer", "Transfer Internal", TxType.TRANSFER, 0L, 11)
         )
     }
 }

@@ -29,6 +29,13 @@ import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
 
+data class PendingCsvPreview(
+    val rawCsv: String,
+    val validRowCount: Int,
+    val skippedRowCount: Int,
+    val totalAmount: Long
+)
+
 data class FinanceUiState(
     val wallets: List<WalletEntity> = emptyList(),
     val categories: List<CategoryEntity> = emptyList(),
@@ -46,14 +53,16 @@ data class FinanceUiState(
     val totalMonthlyBudget: Long = 0L,
     val categorySpentThisMonth: Map<String, Long> = emptyMap(),
     val safeToSpendToday: Long = 0L,
-    val statusBannerMessage: String? = null
+    val statusBannerMessage: String? = null,
+    val pendingCsvPreview: PendingCsvPreview? = null
 )
 
 private data class FilterState(
     val query: String = "",
     val typeFilter: String = "ALL",
     val walletFilter: String = "ALL",
-    val message: String? = null
+    val message: String? = null,
+    val csvPreview: PendingCsvPreview? = null
 )
 
 class FinanceViewModel(
@@ -131,7 +140,8 @@ class FinanceViewModel(
             totalMonthlyBudget = totalBudget,
             categorySpentThisMonth = catSpend,
             safeToSpendToday = safeToday,
-            statusBannerMessage = f.message
+            statusBannerMessage = f.message,
+            pendingCsvPreview = f.csvPreview
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FinanceUiState())
 
@@ -207,23 +217,50 @@ class FinanceViewModel(
         }
     }
 
-    fun importNotionCsvUri(context: Context, uri: Uri) {
+    fun prepareNotionCsvUri(context: Context, uri: Uri) {
         viewModelScope.launch {
-            val msg = withContext(Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 runCatching {
                     val raw = context.contentResolver.openInputStream(uri)
                         ?.bufferedReader(Charsets.UTF_8)
                         ?.use { it.readText() }
-                        ?: return@runCatching "Gagal membaca file CSV."
+                        ?: return@runCatching
                     val wallets = repository.getWalletsSnapshot()
-                    val summary = NotionCsvImporter.parseCsv(raw, wallets)
+                    val summary = NotionCsvImporter.parseCsv(raw, wallets, fallbackWalletId = "cash")
                     if (summary.imported.isEmpty()) {
-                        "Tidak ada baris transaksi valid yang ditemukan (pastikan ada kolom Nominal/Amount)."
+                        filters.value = filters.value.copy(
+                            message = "Tidak ada baris transaksi valid ditemukan di CSV."
+                        )
                     } else {
-                        repository.importBatch(summary.imported)
-                        "Berhasil mengimpor ${summary.imported.size} transaksi (${summary.skippedRows} dilewati)."
+                        filters.value = filters.value.copy(
+                            csvPreview = PendingCsvPreview(
+                                rawCsv = raw,
+                                validRowCount = summary.imported.size,
+                                skippedRowCount = summary.skippedRows,
+                                totalAmount = summary.imported.sumOf { it.amount }
+                            )
+                        )
                     }
-                }.getOrElse { "Error import CSV: ${it.message}" }
+                }.onFailure {
+                    filters.value = filters.value.copy(message = "Gagal membaca CSV: ${it.message}")
+                }
+            }
+        }
+    }
+
+    fun dismissCsvPreview() {
+        filters.value = filters.value.copy(csvPreview = null)
+    }
+
+    fun confirmNotionCsvImport(fallbackWalletId: String, affectWalletBalance: Boolean) {
+        val preview = filters.value.csvPreview ?: return
+        filters.value = filters.value.copy(csvPreview = null)
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                val wallets = repository.getWalletsSnapshot()
+                val summary = NotionCsvImporter.parseCsv(preview.rawCsv, wallets, fallbackWalletId)
+                repository.importBatch(summary.imported, affectWalletBalance)
+                "Berhasil mengimpor ${summary.imported.size} transaksi dari CSV."
             }
             filters.value = filters.value.copy(message = msg)
         }

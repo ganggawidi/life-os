@@ -143,6 +143,8 @@ object BankNotificationParser {
             listOf("goride", "gocar", "grab", "maxim", "bluebird", "pertamina", "mypertamina", "shell", "spbu", "bensin", "parkir", "tol", "flazz", "emoney", "krl", "mrt", "kai", "whoosh").any { lower.contains(it) } -> "cat_transport"
             listOf("pln", "listrik", "token listrik", "pdam", "air", "telkomsel", "indosat", "xl", "by.u", "indihome", "biznet", "first media", "pulsa", "paket data", "bpjs", "pajak").any { lower.contains(it) } -> "cat_bills"
             listOf("indomaret", "alfamart", "alfamidi", "superindo", "hypermart", "transmart", "tokopedia", "shopee", "lazada", "tiktok", "blibli", "ikea", "uniqlo", "miniso").any { lower.contains(it) } -> "cat_shopping"
+            listOf("laundry", "wash", "dry clean", "kebersihan").any { lower.contains(it) } -> "cat_laundry"
+            listOf("barber", "cukur", "salon", "potong rambut", "skincare", "perawatan").any { lower.contains(it) } -> "cat_personal_care"
             listOf("gym", "fitness", "ftlw", "anytime", "apotek", "kimia farma", "k24", "century", "guardian", "watsons", "halodoc", "klinik", "rumah sakit").any { lower.contains(it) } -> "cat_health"
             listOf("netflix", "spotify", "youtube", "cinema", "xxi", "cgv", "steam", "playstation", "valorant", "bioskop").any { lower.contains(it) } -> "cat_entertainment"
             else -> "cat_other"
