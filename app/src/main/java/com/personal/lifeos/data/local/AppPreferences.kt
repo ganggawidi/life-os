@@ -38,4 +38,10 @@ class AppPreferences(context: Context) {
         prefs.edit().putString("theme_mode", mode.name).apply()
         _themeMode.value = mode
     }
+
+    fun isInitialBalanceSyncDone(key: String): Boolean = prefs.getBoolean(key, false)
+
+    fun markInitialBalanceSyncDone(key: String) {
+        prefs.edit().putBoolean(key, true).apply()
+    }
 }

@@ -35,14 +35,14 @@ abstract class LifeOsDatabase : RoomDatabase() {
         }
 
         val DEFAULT_WALLETS = listOf(
-            WalletEntity("brimo", "BRImo", "BANK", 0L, "id.co.bri.brimo", 1),
-            WalletEntity("mybca", "myBCA", "BANK", 0L, "com.bca.mybca.omni.android", 2),
-            WalletEntity("jago", "Bank Jago", "BANK", 0L, "com.jago.digitalBanking", 3),
-            WalletEntity("seabank", "SeaBank", "BANK", 0L, "id.co.bankbkemobile.digitalbank", 4),
+            WalletEntity("brimo", "BRImo", "BANK", 14_985_425L, "id.co.bri.brimo", 1),
+            WalletEntity("mybca", "myBCA", "BANK", 717_078L, "com.bca.mybca.omni.android", 2),
+            WalletEntity("jago", "Bank Jago", "BANK", 50_000L, "com.jago.digitalBanking", 3),
+            WalletEntity("seabank", "SeaBank", "BANK", 5L, "id.co.bankbkemobile.digitalbank", 4),
             WalletEntity("wondr", "wondr", "BANK", 0L, "id.bni.wondr", 5),
-            WalletEntity("gopay", "GoPay", "EWALLET", 0L, "com.gojek.gopay,com.gojek.app", 6),
-            WalletEntity("ovo", "OVO", "EWALLET", 0L, "ovo.id", 7),
-            WalletEntity("dana", "DANA", "EWALLET", 0L, "id.dana", 8),
+            WalletEntity("gopay", "GoPay", "EWALLET", 8_160L, "com.gojek.gopay,com.gojek.app", 6),
+            WalletEntity("ovo", "OVO", "EWALLET", 3_976L, "ovo.id", 7),
+            WalletEntity("dana", "DANA", "EWALLET", 22_306L, "id.dana", 8),
             WalletEntity("cash", "Cash", "CASH", 0L, "", 9)
         )
 

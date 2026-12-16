@@ -23,6 +23,22 @@ class LifeOsApp : Application() {
         AutoFinanceNotifier.ensureChannel(this)
         appScope.launch {
             repository.ensureSeeded()
+            val syncKey = "real_balances_sync_2026_12_16_v1"
+            if (!preferences.isInitialBalanceSyncDone(syncKey)) {
+                val initialBalances = mapOf(
+                    "brimo" to 14_985_425L,
+                    "mybca" to 717_078L,
+                    "dana" to 22_306L,
+                    "gopay" to 8_160L,
+                    "jago" to 50_000L,
+                    "seabank" to 5L,
+                    "ovo" to 3_976L
+                )
+                for ((walletId, balance) in initialBalances) {
+                    repository.setWalletBalance(walletId, balance)
+                }
+                preferences.markInitialBalanceSyncDone(syncKey)
+            }
         }
     }
 }
