@@ -16,6 +16,15 @@ interface ProductivityDao {
     @Query("SELECT * FROM todos WHERE id = :id LIMIT 1")
     suspend fun getTodoById(id: String): TodoEntity?
 
+    @Query("SELECT * FROM todos")
+    suspend fun getAllTodosSnapshot(): List<TodoEntity>
+
+    @Query("SELECT * FROM todos WHERE isDirtyForSync = 1")
+    suspend fun getDirtyTodos(): List<TodoEntity>
+
+    @Query("UPDATE todos SET isDirtyForSync = 0 WHERE id IN (:ids)")
+    suspend fun markTodosSynced(ids: List<String>)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTodo(todo: TodoEntity)
 
@@ -31,6 +40,15 @@ interface ProductivityDao {
 
     @Query("SELECT * FROM reminders WHERE id = :id LIMIT 1")
     suspend fun getReminderById(id: String): ReminderEntity?
+
+    @Query("SELECT * FROM reminders")
+    suspend fun getAllRemindersSnapshot(): List<ReminderEntity>
+
+    @Query("SELECT * FROM reminders WHERE isDirtyForSync = 1")
+    suspend fun getDirtyReminders(): List<ReminderEntity>
+
+    @Query("UPDATE reminders SET isDirtyForSync = 0 WHERE id IN (:ids)")
+    suspend fun markRemindersSynced(ids: List<String>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertReminder(reminder: ReminderEntity)

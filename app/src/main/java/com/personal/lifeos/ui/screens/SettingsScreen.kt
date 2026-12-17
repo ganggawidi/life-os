@@ -36,10 +36,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.personal.lifeos.BuildConfig
+import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.ThemeModePref
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.notification.BankNotificationListenerService
+import com.personal.lifeos.sync.SupabaseSyncManager
+import com.personal.lifeos.sync.SupabaseSyncWorker
 import com.personal.lifeos.ui.FinanceUiState
 import com.personal.lifeos.ui.components.CleanCard
 import com.personal.lifeos.ui.util.Formatters
@@ -251,6 +254,193 @@ fun SettingsScreen(
                         checked = proactiveBriefingsEnabled,
                         onCheckedChange = onToggleProactiveBriefings
                     )
+                }
+            }
+        }
+
+        // 0c. Milestone 5: Sinkronisasi Cloud Supabase & Web Dashboard (2-Arah Offline-First)
+        item {
+            val app = remember(context) { context.applicationContext as LifeOsApp }
+            val isConfigured by app.preferences.supabaseConfigured.collectAsState()
+            val autoSyncEnabled by app.preferences.autoCloudSyncEnabled.collectAsState()
+            val lastSyncStatus by app.preferences.lastCloudSyncStatus.collectAsState()
+
+            var showConfigEditor by remember(isConfigured) { mutableStateOf(!isConfigured) }
+            var urlDraft by remember { mutableStateOf(app.preferences.getSupabaseUrl()) }
+            var keyDraft by remember { mutableStateOf(app.preferences.getSupabaseAnonKey()) }
+            var emailDraft by remember { mutableStateOf(app.preferences.getSupabaseEmail()) }
+            var passwordDraft by remember { mutableStateOf("") }
+            var isSyncingNow by remember { mutableStateOf(false) }
+
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Sinkronisasi Cloud & Web (Supabase)", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (isConfigured) {
+                        lastSyncStatus
+                    } else {
+                        "Hubungkan project Supabase gratis Anda agar seluruh data HP ter-backup otomatis & tersinkron 2 arah dengan Web Dashboard di laptop."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (isSyncingNow) {
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp))
+                }
+
+                if (isConfigured && !showConfigEditor) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = !isSyncingNow,
+                            onClick = {
+                                isSyncingNow = true
+                                scope.launch {
+                                    SupabaseSyncManager.syncNow(app, forceFullPush = false)
+                                    isSyncingNow = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (isSyncingNow) "Sinkronisasi..." else "Sinkron Sekarang")
+                        }
+                        OutlinedButton(
+                            enabled = !isSyncingNow,
+                            onClick = {
+                                isSyncingNow = true
+                                scope.launch {
+                                    SupabaseSyncManager.syncNow(app, forceFullPush = true)
+                                    isSyncingNow = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Unggah Penuh")
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Sinkron Otomatis", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Sinkron saat ada transaksi baru & tiap 15 menit",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = autoSyncEnabled,
+                            onCheckedChange = { enabled ->
+                                app.preferences.setAutoCloudSyncEnabled(enabled)
+                                SupabaseSyncWorker.schedulePeriodic(context)
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                urlDraft = app.preferences.getSupabaseUrl()
+                                keyDraft = app.preferences.getSupabaseAnonKey()
+                                emailDraft = app.preferences.getSupabaseEmail()
+                                passwordDraft = ""
+                                showConfigEditor = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Ubah Koneksi")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                app.preferences.disconnectSupabase()
+                                SupabaseSyncWorker.cancelPeriodic(context)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Putuskan")
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = urlDraft,
+                        onValueChange = { urlDraft = it.trim() },
+                        label = { Text("Project URL (https://xxxx.supabase.co)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = keyDraft,
+                        onValueChange = { keyDraft = it.trim() },
+                        label = { Text("Anon / Publishable Key") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = emailDraft,
+                        onValueChange = { emailDraft = it.trim() },
+                        label = { Text("Email Akun Supabase (Auth RLS)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = passwordDraft,
+                        onValueChange = { passwordDraft = it },
+                        label = {
+                            Text(
+                                if (app.preferences.getSupabasePassword().isNotBlank()) {
+                                    "Password Supabase (kosongkan jika tidak diganti)"
+                                } else {
+                                    "Password Akun Supabase"
+                                }
+                            )
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = urlDraft.startsWith("http") && keyDraft.isNotBlank() && !isSyncingNow,
+                            onClick = {
+                                app.preferences.saveSupabaseConfig(
+                                    url = urlDraft,
+                                    anonKey = keyDraft,
+                                    email = emailDraft,
+                                    password = passwordDraft
+                                )
+                                SupabaseSyncWorker.schedulePeriodic(context)
+                                showConfigEditor = false
+                                isSyncingNow = true
+                                scope.launch {
+                                    SupabaseSyncManager.syncNow(app, forceFullPush = true)
+                                    isSyncingNow = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Simpan & Sinkronkan")
+                        }
+                        if (isConfigured) {
+                            OutlinedButton(
+                                onClick = { showConfigEditor = false },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Batal")
+                            }
+                        }
+                    }
                 }
             }
         }

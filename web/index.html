@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Life OS — Personal Web Dashboard</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-title">Life OS</span>
+        <span id="syncStatusPill" class="sync-pill">Offline</span>
+      </div>
+
+      <nav class="nav-list" id="mainNav">
+        <button class="nav-btn active" data-tab="overview">Ringkasan</button>
+        <button class="nav-btn" data-tab="finance">Keuangan</button>
+        <button class="nav-btn" data-tab="todos">To-Do List</button>
+        <button class="nav-btn" data-tab="schedule">Jadwal &amp; Tagihan</button>
+        <button class="nav-btn" data-tab="gym">Gym &amp; Health</button>
+        <button class="nav-btn" data-tab="ai">Personal AI</button>
+        <button class="nav-btn" data-tab="settings">Sistem &amp; Cloud</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="btnRefreshCloud" class="btn" style="width:100%">Sinkron Muat Ulang</button>
+        <div style="display:flex; gap:6px;">
+          <button id="btnTogglePrivacy" class="btn btn-sm" style="flex:1">Sembunyikan Rp</button>
+          <button id="btnToggleTheme" class="btn btn-sm" style="flex:1">Tema: Auto</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="page-heading">
+          <h1 id="pageTitle">Ringkasan</h1>
+          <p id="pageSubtitle">Sinkron 2 arah dengan aplikasi Android Life OS Anda</p>
+        </div>
+        <div class="topbar-actions" id="topbarActions"></div>
+      </header>
+
+      <div id="viewContainer"></div>
+    </main>
+  </div>
+
+  <!-- Reusable Clean Modal -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="section-header">
+        <h2 class="section-title" id="modalTitle">Form</h2>
+        <button id="btnCloseModal" class="btn btn-sm">Tutup</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div id="toastBanner" class="toast hidden"></div>
+
+  <script defer src="./app.js"></script>
+</body>
+</html>

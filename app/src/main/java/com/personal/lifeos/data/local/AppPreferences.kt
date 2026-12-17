@@ -121,4 +121,96 @@ class AppPreferences(context: Context) {
         prefs.edit().putBoolean("proactive_briefings", enabled).apply()
         _proactiveBriefingsEnabled.value = enabled
     }
+
+    // Milestone 5: Supabase Cloud Sync Preferences
+    private val _supabaseConfigured = MutableStateFlow(
+        prefs.getString("supabase_url", "").orEmpty().isNotBlank() &&
+            prefs.getString("supabase_anon_key", "").orEmpty().isNotBlank()
+    )
+    val supabaseConfigured: StateFlow<Boolean> = _supabaseConfigured.asStateFlow()
+
+    private val _autoCloudSyncEnabled = MutableStateFlow(prefs.getBoolean("supabase_auto_sync", true))
+    val autoCloudSyncEnabled: StateFlow<Boolean> = _autoCloudSyncEnabled.asStateFlow()
+
+    private val _lastCloudSyncEpochMs = MutableStateFlow(prefs.getLong("supabase_last_sync_ms", 0L))
+    val lastCloudSyncEpochMs: StateFlow<Long> = _lastCloudSyncEpochMs.asStateFlow()
+
+    private val _lastCloudSyncStatus = MutableStateFlow(
+        prefs.getString("supabase_last_status", "Belum pernah sinkronisasi.").orEmpty()
+    )
+    val lastCloudSyncStatus: StateFlow<String> = _lastCloudSyncStatus.asStateFlow()
+
+    fun getSupabaseUrl(): String = prefs.getString("supabase_url", "").orEmpty().trim().trimEnd('/')
+    fun getSupabaseAnonKey(): String = prefs.getString("supabase_anon_key", "").orEmpty().trim()
+    fun getSupabaseEmail(): String = prefs.getString("supabase_email", "").orEmpty().trim()
+    fun getSupabasePassword(): String = prefs.getString("supabase_password", "").orEmpty()
+    fun getSupabaseAccessToken(): String = prefs.getString("supabase_access_token", "").orEmpty()
+    fun getSupabaseTokenExpiresAtSec(): Long = prefs.getLong("supabase_token_expires_sec", 0L)
+
+    fun saveSupabaseConfig(
+        url: String,
+        anonKey: String,
+        email: String,
+        password: String
+    ) {
+        val cleanUrl = url.trim().trimEnd('/')
+        val cleanKey = anonKey.trim()
+        val cleanEmail = email.trim()
+        val prevUrl = getSupabaseUrl()
+        val editor = prefs.edit()
+            .putString("supabase_url", cleanUrl)
+            .putString("supabase_anon_key", cleanKey)
+            .putString("supabase_email", cleanEmail)
+            .remove("supabase_access_token")
+            .remove("supabase_token_expires_sec")
+
+        if (password.isNotBlank()) {
+            editor.putString("supabase_password", password)
+        }
+        // Reset watermark jika ganti project URL agar semua data disinkronkan penuh
+        if (prevUrl.isNotBlank() && prevUrl != cleanUrl) {
+            editor.putLong("supabase_last_sync_ms", 0L)
+            _lastCloudSyncEpochMs.value = 0L
+        }
+        editor.apply()
+        _supabaseConfigured.value = cleanUrl.isNotBlank() && cleanKey.isNotBlank()
+    }
+
+    fun disconnectSupabase() {
+        prefs.edit()
+            .remove("supabase_url")
+            .remove("supabase_anon_key")
+            .remove("supabase_email")
+            .remove("supabase_password")
+            .remove("supabase_access_token")
+            .remove("supabase_token_expires_sec")
+            .putLong("supabase_last_sync_ms", 0L)
+            .putString("supabase_last_status", "Terputus dari Supabase Cloud.")
+            .apply()
+        _supabaseConfigured.value = false
+        _lastCloudSyncEpochMs.value = 0L
+        _lastCloudSyncStatus.value = "Terputus dari Supabase Cloud."
+    }
+
+    fun setAutoCloudSyncEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("supabase_auto_sync", enabled).apply()
+        _autoCloudSyncEnabled.value = enabled
+    }
+
+    fun saveSupabaseSessionToken(accessToken: String, expiresAtSec: Long) {
+        prefs.edit()
+            .putString("supabase_access_token", accessToken)
+            .putLong("supabase_token_expires_sec", expiresAtSec)
+            .apply()
+    }
+
+    fun recordCloudSyncResult(newSyncWatermarkMs: Long?, statusMessage: String) {
+        val editor = prefs.edit().putString("supabase_last_status", statusMessage)
+        if (newSyncWatermarkMs != null) {
+            editor.putLong("supabase_last_sync_ms", newSyncWatermarkMs)
+            _lastCloudSyncEpochMs.value = newSyncWatermarkMs
+        }
+        editor.apply()
+        _lastCloudSyncStatus.value = statusMessage
+    }
 }

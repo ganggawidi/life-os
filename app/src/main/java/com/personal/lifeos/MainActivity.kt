@@ -103,6 +103,7 @@ import com.personal.lifeos.ui.screens.WalletsBudgetScreen
 import com.personal.lifeos.ui.theme.LifeOsTheme
 import com.personal.lifeos.ui.util.Formatters
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -194,6 +195,12 @@ class MainActivity : ComponentActivity() {
                             isPostNotifGranted = checkPostNotifGranted()
                             canScheduleExactAlarms = ReminderScheduler.canScheduleExact(this@MainActivity)
                             productivityViewModel.refreshCalendarEvents()
+                            val appRef = application as LifeOsApp
+                            if (appRef.preferences.supabaseConfigured.value && appRef.preferences.autoCloudSyncEnabled.value) {
+                                appRef.appScope.launch {
+                                    com.personal.lifeos.sync.SupabaseSyncManager.syncNow(appRef)
+                                }
+                            }
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)

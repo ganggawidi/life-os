@@ -12,6 +12,7 @@ import com.personal.lifeos.data.local.WearableActivityEntity
 import com.personal.lifeos.data.local.WorkoutSessionEntity
 import com.personal.lifeos.data.local.WorkoutSetEntity
 import com.personal.lifeos.data.local.WorkoutTemplateEntity
+import com.personal.lifeos.sync.SyncTombstoneTracker
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 import java.time.ZoneId
@@ -53,10 +54,12 @@ class GymRepository(private val dao: GymDao) {
             isDirtyForSync = true
         )
         dao.upsertTemplate(entity)
+        SyncTombstoneTracker.notifyMutation()
     }
 
     suspend fun deleteTemplate(id: String) {
         dao.deleteTemplateById(id)
+        SyncTombstoneTracker.recordDeletion("workout_templates", id)
     }
 
     suspend fun recordCompletedWorkout(
@@ -145,11 +148,13 @@ class GymRepository(private val dao: GymDao) {
             }
         }
 
+        SyncTombstoneTracker.notifyMutation()
         return session
     }
 
     suspend fun deleteSession(sessionId: String) {
         dao.deleteSessionById(sessionId)
+        SyncTombstoneTracker.recordDeletion("workout_sessions", sessionId)
     }
 
     suspend fun logBodyMetric(weightKg: Double, bodyFatPercent: Double?, notes: String) {
@@ -181,6 +186,7 @@ class GymRepository(private val dao: GymDao) {
 
     suspend fun deleteBodyMetric(id: String) {
         dao.deleteBodyMetricById(id)
+        SyncTombstoneTracker.recordDeletion("body_metrics", id)
     }
 
     suspend fun saveGoal(
@@ -207,10 +213,12 @@ class GymRepository(private val dao: GymDao) {
                 isDirtyForSync = true
             )
         )
+        SyncTombstoneTracker.notifyMutation()
     }
 
     suspend fun deleteGoal(id: String) {
         dao.deleteGoalById(id)
+        SyncTombstoneTracker.recordDeletion("gym_goals", id)
     }
 
     suspend fun updateTodayHuaweiHealthSteps(

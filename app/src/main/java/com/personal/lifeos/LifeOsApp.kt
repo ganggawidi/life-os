@@ -8,6 +8,9 @@ import com.personal.lifeos.data.local.AppPreferences
 import com.personal.lifeos.data.local.LifeOsDatabase
 import com.personal.lifeos.notification.AutoFinanceNotifier
 import com.personal.lifeos.reminder.ReminderScheduler
+import com.personal.lifeos.sync.SupabaseSyncManager
+import com.personal.lifeos.sync.SupabaseSyncWorker
+import com.personal.lifeos.sync.SyncTombstoneTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,12 +30,14 @@ class LifeOsApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        SyncTombstoneTracker.init(this)
         AutoFinanceNotifier.ensureChannel(this)
         ReminderScheduler.ensureChannels(this)
         com.personal.lifeos.ai.ProactiveBriefingWorker.ensureChannel(this)
         if (preferences.proactiveBriefingsEnabled.value) {
             com.personal.lifeos.ai.ProactiveBriefingWorker.scheduleAll(this)
         }
+        SupabaseSyncWorker.schedulePeriodic(this)
         com.personal.lifeos.notification.BankNotificationListenerService.requestRebindIfEnabled(this)
         appScope.launch {
             repository.ensureSeeded()
@@ -52,6 +57,9 @@ class LifeOsApp : Application() {
                     repository.setWalletBalance(walletId, balance)
                 }
                 preferences.markInitialBalanceSyncDone(syncKey)
+            }
+            if (preferences.supabaseConfigured.value && preferences.autoCloudSyncEnabled.value) {
+                SupabaseSyncManager.syncNow(this@LifeOsApp)
             }
         }
     }

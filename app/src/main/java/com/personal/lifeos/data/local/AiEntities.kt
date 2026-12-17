@@ -48,6 +48,9 @@ interface AiAndReceiptDao {
     @Query("SELECT * FROM receipt_line_items WHERE transactionId = :txId")
     suspend fun getLineItemsForTransaction(txId: String): List<ReceiptLineItemEntity>
 
+    @Query("SELECT * FROM receipt_line_items")
+    suspend fun getAllLineItemsSnapshot(): List<ReceiptLineItemEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLineItems(items: List<ReceiptLineItemEntity>)
 

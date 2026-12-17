@@ -20,6 +20,12 @@ interface FinanceDao {
     @Query("SELECT * FROM wallets WHERE id = :id LIMIT 1")
     suspend fun getWalletById(id: String): WalletEntity?
 
+    @Query("SELECT * FROM wallets WHERE isDirtyForSync = 1")
+    suspend fun getDirtyWallets(): List<WalletEntity>
+
+    @Query("UPDATE wallets SET isDirtyForSync = 0 WHERE id IN (:ids)")
+    suspend fun markWalletsSynced(ids: List<String>)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertWalletsIgnore(wallets: List<WalletEntity>)
 
@@ -39,6 +45,12 @@ interface FinanceDao {
     @Query("SELECT * FROM categories ORDER BY sortOrder ASC, name ASC")
     suspend fun getCategoriesSnapshot(): List<CategoryEntity>
 
+    @Query("SELECT * FROM categories WHERE isDirtyForSync = 1")
+    suspend fun getDirtyCategories(): List<CategoryEntity>
+
+    @Query("UPDATE categories SET isDirtyForSync = 0 WHERE id IN (:ids)")
+    suspend fun markCategoriesSynced(ids: List<String>)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertCategoriesIgnore(categories: List<CategoryEntity>)
 
@@ -54,6 +66,12 @@ interface FinanceDao {
 
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     suspend fun getTransactionById(id: String): TransactionEntity?
+
+    @Query("SELECT * FROM transactions WHERE isDirtyForSync = 1")
+    suspend fun getDirtyTransactions(): List<TransactionEntity>
+
+    @Query("UPDATE transactions SET isDirtyForSync = 0 WHERE id IN (:ids)")
+    suspend fun markTransactionsSynced(ids: List<String>)
 
     @Query("SELECT * FROM transactions WHERE occurredAt >= :sinceEpochMs ORDER BY occurredAt DESC")
     suspend fun getTransactionsSince(sinceEpochMs: Long): List<TransactionEntity>

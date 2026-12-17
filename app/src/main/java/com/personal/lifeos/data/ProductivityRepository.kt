@@ -8,6 +8,7 @@ import com.personal.lifeos.data.local.SubtaskCodec
 import com.personal.lifeos.data.local.SubtaskItem
 import com.personal.lifeos.data.local.TodoEntity
 import com.personal.lifeos.reminder.ReminderScheduler
+import com.personal.lifeos.sync.SyncTombstoneTracker
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
@@ -48,6 +49,7 @@ class ProductivityRepository(
             isDirtyForSync = true
         )
         dao.upsertTodo(entity)
+        SyncTombstoneTracker.notifyMutation()
         return entity
     }
 
@@ -88,10 +90,12 @@ class ProductivityRepository(
         if (subtaskIndex !in items.indices) return
         items[subtaskIndex] = items[subtaskIndex].copy(isDone = !items[subtaskIndex].isDone)
         dao.upsertTodo(todo.copy(subtasksJson = SubtaskCodec.encode(items), isDirtyForSync = true))
+        SyncTombstoneTracker.notifyMutation()
     }
 
     suspend fun deleteTodo(id: String) {
         dao.deleteTodoById(id)
+        SyncTombstoneTracker.recordDeletion("todos", id)
     }
 
     // Reminders
@@ -123,6 +127,7 @@ class ProductivityRepository(
         )
         dao.upsertReminder(entity)
         ReminderScheduler.schedule(appContext, entity)
+        SyncTombstoneTracker.notifyMutation()
         return entity
     }
 
@@ -151,6 +156,7 @@ class ProductivityRepository(
     suspend fun deleteReminder(id: String) {
         ReminderScheduler.cancel(appContext, id)
         dao.deleteReminderById(id)
+        SyncTombstoneTracker.recordDeletion("reminders", id)
     }
 
     suspend fun rescheduleAllActive() {

@@ -8,6 +8,7 @@ import com.personal.lifeos.data.local.TransactionEntity
 import com.personal.lifeos.data.local.TxSource
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.data.local.WalletEntity
+import com.personal.lifeos.sync.SyncTombstoneTracker
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
@@ -54,23 +55,28 @@ class FinanceRepository(private val dao: FinanceDao) {
             occurredAt = occurredAt
         )
         dao.recordTransactionAtomic(entity)
+        SyncTombstoneTracker.notifyMutation()
         return entity
     }
 
     suspend fun updateTransaction(entity: TransactionEntity) {
         dao.editTransactionAtomic(entity)
+        SyncTombstoneTracker.notifyMutation()
     }
 
     suspend fun deleteTransaction(id: String) {
         dao.deleteTransactionAtomic(id)
+        SyncTombstoneTracker.recordDeletion("transactions", id)
     }
 
     suspend fun deleteTransactionRawOnly(id: String) {
         dao.deleteRawTransactionById(id)
+        SyncTombstoneTracker.recordDeletion("transactions", id)
     }
 
     suspend fun setWalletBalance(walletId: String, exactBalance: Long) {
         dao.setExactWalletBalance(walletId, exactBalance)
+        SyncTombstoneTracker.notifyMutation()
     }
 
     suspend fun addCustomWallet(name: String, type: String, initialBalance: Long) {
@@ -84,14 +90,17 @@ class FinanceRepository(private val dao: FinanceDao) {
                 sortOrder = 99
             )
         )
+        SyncTombstoneTracker.notifyMutation()
     }
 
     suspend fun updateCategoryBudget(category: CategoryEntity, newBudget: Long) {
-        dao.upsertCategory(category.copy(monthlyBudget = newBudget.coerceAtLeast(0L), updatedAt = System.currentTimeMillis()))
+        dao.upsertCategory(category.copy(monthlyBudget = newBudget.coerceAtLeast(0L), updatedAt = System.currentTimeMillis(), isDirtyForSync = true))
+        SyncTombstoneTracker.notifyMutation()
     }
 
     suspend fun importBatch(txList: List<TransactionEntity>, affectWalletBalance: Boolean = false) {
         dao.recordBatchTransactionsAtomic(txList, affectWalletBalance)
+        SyncTombstoneTracker.notifyMutation()
     }
 
     /**
@@ -122,6 +131,7 @@ class FinanceRepository(private val dao: FinanceDao) {
             )
         }
         dao.editTransactionAtomic(updated)
+        SyncTombstoneTracker.notifyMutation()
     }
 
     /**
@@ -174,6 +184,7 @@ class FinanceRepository(private val dao: FinanceDao) {
             merchant = "Transfer Internal"
         )
         dao.editTransactionAtomic(merged)
+        SyncTombstoneTracker.notifyMutation()
         return merged
     }
 
