@@ -196,11 +196,23 @@ object GeminiClient {
         }
     }
 
+    private fun looksLikeWriteIntent(message: String): Boolean {
+        val lower = message.lowercase()
+        val writeKeywords = listOf(
+            "catat", "tambah", "buat", "bikin", "simpan", "masukkan", "input", "tulis",
+            "ingatkan", "ingetin", "remind", "alarm", "jadwalkan", "jadwalin",
+            "beli ", "bayar ", "jajan ", "topup", "top up", "isi saldo",
+            "add ", "create ", "log ", "record "
+        )
+        return writeKeywords.any { lower.contains(it) }
+    }
+
     suspend fun chatWithTools(
         apiKey: String,
         userMessage: String,
         liveContextSnapshot: String,
         recentHistory: List<Pair<Boolean, String>>,
+        onPartialText: ((String) -> Unit)? = null,
         toolExecutor: suspend (toolName: String, args: JSONObject) -> Pair<JSONObject, String?>
     ): Result<AiChatResult> = withContext(Dispatchers.IO) {
         runCatching {
@@ -208,6 +220,7 @@ object GeminiClient {
                 throw IllegalStateException("Gemini API Key belum diisi. Masuk ke ikon Pengaturan (Sistem) untuk menempelkan API Key gratis dari aistudio.google.com.")
             }
 
+            val needsTools = looksLikeWriteIntent(userMessage)
             val systemPrompt = """
                 Kamu adalah Personal AI untuk aplikasi pribadi "Life OS" di HP Android milik pengguna di Indonesia.
                 Gaya komunikasi: ringkas, jelas, langsung ke poin, natural Bahasa Indonesia, tanpa basa-basi berlebihan.
@@ -216,13 +229,13 @@ object GeminiClient {
                 $liveContextSnapshot
 
                 Aturan:
-                - Untuk pertanyaan tentang saldo, pengeluaran, agenda Google Calendar hari ini/besok, To-Do, atau Gym, langsung jawab cepat berdasarkan RINGKASAN DATA di atas tanpa perlu memanggil tool baca.
+                - Untuk pertanyaan tentang saldo, pengeluaran, agenda Google Calendar hari ini/besok, To-Do, atau Gym, langsung jawab cepat berdasarkan RINGKASAN DATA di atas.
                 - Hanya panggil tool (add_transaction, add_todo, add_reminder) jika pengguna benar-benar meminta MENCATAT atau MEMBUAT data baru.
             """.trimIndent()
 
             val contents = JSONArray()
-            for ((isUser, text) in recentHistory.takeLast(6)) {
-                if (!isUser && (text.startsWith("Gemini API error") || text.equals("timeout", ignoreCase = true))) {
+            for ((isUser, text) in recentHistory.takeLast(4)) {
+                if (!isUser && (text.startsWith("Gemini API error") || text.startsWith("Koneksi lambat") || text.equals("timeout", ignoreCase = true))) {
                     continue
                 }
                 contents.put(
@@ -237,16 +250,31 @@ object GeminiClient {
                     .put("parts", JSONArray().put(JSONObject().put("text", userMessage)))
             )
 
+            var finalReply = "Maaf, saya belum bisa memproses permintaan tersebut."
+
+            // Fast path: pertanyaan/analisis tanpa deklarasi tools + real-time SSE streaming
+            if (!needsTools) {
+                val reqBody = JSONObject()
+                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
+                    .put("contents", contents)
+                    .put("generationConfig", JSONObject().put("maxOutputTokens", 512))
+
+                val streamedText = streamGenerateContent(apiKey, reqBody, onPartialText).trim()
+                return@runCatching AiChatResult(
+                    replyText = streamedText.ifBlank { finalReply },
+                    actionSummaries = emptyList()
+                )
+            }
+
             val tools = buildToolDeclarations()
             val actionLabels = mutableListOf<String>()
-            var finalReply = "Maaf, saya belum bisa memproses permintaan tersebut."
 
             for (step in 0 until 3) {
                 val reqBody = JSONObject()
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
                     .put("contents", contents)
                     .put("tools", tools)
-                    .put("generationConfig", JSONObject().put("maxOutputTokens", 768))
+                    .put("generationConfig", JSONObject().put("maxOutputTokens", 512))
 
                 val respJson = postGenerateContent(apiKey, reqBody)
                 val parts = respJson.optJSONArray("candidates")
@@ -366,20 +394,123 @@ object GeminiClient {
         return copy.toString().toByteArray(Charsets.UTF_8)
     }
 
+    private fun streamGenerateContent(
+        apiKey: String,
+        body: JSONObject,
+        onPartialText: ((String) -> Unit)?
+    ): String {
+        val candidates = buildList {
+            resolvedModel?.let { add(it) }
+            MODEL_CANDIDATES.forEach { if (!contains(it)) add(it) }
+        }
+
+        var lastError = "Gagal menghubungi Gemini API."
+        for (model in candidates) {
+            val payloadBytes = buildModelPayloadBytes(body, model)
+            val attempt = runCatching { postStreamToModel(apiKey, model, payloadBytes, onPartialText) }
+            if (attempt.isFailure) {
+                lastError = "Koneksi lambat/timeout pada $model (${attempt.exceptionOrNull()?.message})."
+                continue
+            }
+            val (code, text) = attempt.getOrThrow()
+            if (code in 200..299 && text.isNotBlank()) {
+                resolvedModel = model
+                return text
+            }
+            lastError = "Gemini API error ($code pada $model): ${text.take(200)}"
+            if (code != 404 && code != 503 && code != 429 && code != 400) {
+                throw IllegalStateException(lastError)
+            }
+        }
+
+        val discovered = discoverAvailableFlashModel(apiKey)
+        if (discovered != null && !candidates.contains(discovered)) {
+            val payloadBytes = buildModelPayloadBytes(body, discovered)
+            val attempt = runCatching { postStreamToModel(apiKey, discovered, payloadBytes, onPartialText) }
+            if (attempt.isSuccess) {
+                val (code, text) = attempt.getOrThrow()
+                if (code in 200..299 && text.isNotBlank()) {
+                    resolvedModel = discovered
+                    return text
+                }
+                lastError = "Gemini API error ($code pada $discovered): ${text.take(200)}"
+            }
+        }
+        throw IllegalStateException(lastError)
+    }
+
+    private fun postStreamToModel(
+        apiKey: String,
+        model: String,
+        bytes: ByteArray,
+        onPartialText: ((String) -> Unit)?
+    ): Pair<Int, String> {
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$apiKey"
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 8_000
+            readTimeout = 15_000
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "text/event-stream")
+        }
+        return try {
+            conn.outputStream.use { it.write(bytes) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val errText = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+                return code to errText
+            }
+            val sb = StringBuilder()
+            conn.inputStream.bufferedReader().use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    val chunkObj = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                    val parts = chunkObj.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?: continue
+                    var appended = false
+                    for (i in 0 until parts.length()) {
+                        val t = parts.optJSONObject(i)?.optString("text", "").orEmpty()
+                        if (t.isNotEmpty()) {
+                            sb.append(t)
+                            appended = true
+                        }
+                    }
+                    if (appended) {
+                        onPartialText?.invoke(sb.toString())
+                    }
+                }
+            }
+            code to sb.toString()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     private fun postRawToModel(apiKey: String, model: String, bytes: ByteArray): Pair<Int, String> {
         val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 12_000
-            readTimeout = 25_000
+            connectTimeout = 8_000
+            readTimeout = 15_000
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
-        conn.outputStream.use { it.write(bytes) }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = runCatching { stream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
-        return code to text
+        return try {
+            conn.outputStream.use { it.write(bytes) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = runCatching { stream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+            code to text
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun discoverAvailableFlashModel(apiKey: String): String? {

@@ -25,6 +25,7 @@ import java.util.UUID
 
 data class AiUiState(
     val messages: List<AiMessageEntity> = emptyList(),
+    val streamingReply: String = "",
     val isSending: Boolean = false,
     val isScanningImage: Boolean = false,
     val pendingScanResult: SmartScanResult? = null,
@@ -35,6 +36,7 @@ data class AiUiState(
 
 private data class AiTransient(
     val isSending: Boolean = false,
+    val streamingReply: String = "",
     val isScanning: Boolean = false,
     val scanResult: SmartScanResult? = null,
     val scanError: String? = null
@@ -54,6 +56,7 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
     ) { msgs, key, proactive, tr ->
         AiUiState(
             messages = msgs,
+            streamingReply = tr.streamingReply,
             isSending = tr.isSending,
             isScanningImage = tr.isScanning,
             pendingScanResult = tr.scanResult,
@@ -96,7 +99,7 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                     content = clean
                 )
             )
-            transient.value = transient.value.copy(isSending = true)
+            transient.value = transient.value.copy(isSending = true, streamingReply = "")
 
             val history = dao.getRecentMessagesSnapshot()
                 .reversed()
@@ -110,6 +113,9 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                 userMessage = clean,
                 liveContextSnapshot = liveSnapshot,
                 recentHistory = history,
+                onPartialText = { partial ->
+                    transient.value = transient.value.copy(streamingReply = partial)
+                },
                 toolExecutor = toolExecutor::execute
             )
 
@@ -131,7 +137,7 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                     )
                 )
             }
-            transient.value = transient.value.copy(isSending = false)
+            transient.value = transient.value.copy(isSending = false, streamingReply = "")
         }
     }
 
