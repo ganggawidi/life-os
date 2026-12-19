@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -63,7 +64,7 @@ interface GymDao {
     @Query("SELECT MAX(weightKg) FROM workout_sets WHERE LOWER(exerciseName) = LOWER(:exerciseName)")
     suspend fun getBestWeightForExercise(exerciseName: String): Double?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertSession(session: WorkoutSessionEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

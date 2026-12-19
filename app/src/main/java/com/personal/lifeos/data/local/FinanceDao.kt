@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -29,7 +30,7 @@ interface FinanceDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertWalletsIgnore(wallets: List<WalletEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertWallet(wallet: WalletEntity)
 
     @Query("UPDATE wallets SET balance = balance + :delta, updatedAt = :now, isDirtyForSync = 1 WHERE id = :walletId")
@@ -54,7 +55,7 @@ interface FinanceDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertCategoriesIgnore(categories: List<CategoryEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertCategory(category: CategoryEntity)
 
     // Transactions
@@ -76,7 +77,7 @@ interface FinanceDao {
     @Query("SELECT * FROM transactions WHERE occurredAt >= :sinceEpochMs ORDER BY occurredAt DESC")
     suspend fun getTransactionsSince(sinceEpochMs: Long): List<TransactionEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertRawTransaction(tx: TransactionEntity)
 
     @Update
