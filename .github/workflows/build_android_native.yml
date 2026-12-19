@@ -43,10 +43,16 @@ jobs:
 
       - name: Run JUnit Tests & Build R8-Minified Release APK
         run: |
+          set -o pipefail
           gradle testDebugUnitTest assembleRelease \
             -PciVersionCode=$CI_VCODE \
             -PciVersionName=$CI_VNAME \
-            --no-daemon
+            --no-daemon 2>&1 | tee /tmp/gradle-build.log || {
+              grep -E "^e: |FAILED|Exception|AssertionError" /tmp/gradle-build.log | head -n 25 | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+              exit 1
+            }
 
       - name: Align & Sign Release APK (Consistent Key for Seamless OTA Updates)
         env:
