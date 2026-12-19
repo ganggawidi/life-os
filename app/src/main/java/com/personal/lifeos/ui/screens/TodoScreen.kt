@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,8 +81,42 @@ fun TodoScreen(
     onSelectProject: (String) -> Unit,
     onToggleTodo: (TodoEntity) -> Unit,
     onToggleSubtask: (TodoEntity, Int) -> Unit,
-    onEditTodo: (TodoEntity) -> Unit
+    onEditTodo: (TodoEntity) -> Unit,
+    onToggleHabit: (String) -> Unit = {},
+    onAddHabit: (String) -> Unit = {},
+    onStartFocus: (String) -> Unit = {},
+    onStopFocus: () -> Unit = {}
 ) {
+    var showAddHabitDialog by remember { mutableStateOf(false) }
+
+    if (showAddHabitDialog) {
+        var habitTitle by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddHabitDialog = false },
+            title = { Text("Tambah Kebiasaan Harian") },
+            text = {
+                OutlinedTextField(
+                    value = habitTitle,
+                    onValueChange = { habitTitle = it },
+                    label = { Text("Nama Kebiasaan (misal: Olahraga 20m)") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (habitTitle.isNotBlank()) {
+                            onAddHabit(habitTitle)
+                            showAddHabitDialog = false
+                        }
+                    }
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddHabitDialog = false }) { Text("Batal") }
+            }
+        )
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             val sections = listOf(
@@ -120,6 +155,57 @@ fun TodoScreen(
                     )
                 }
             }
+
+            // Active Focus / Pomodoro Timer Banner
+            if (state.focusTaskTitle != null && state.focusRemainingSeconds > 0) {
+                Spacer(Modifier.height(6.dp))
+                val mm = state.focusRemainingSeconds / 60
+                val ss = state.focusRemainingSeconds % 60
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Mode Fokus · %02d:%02d".format(mm, ss),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = state.focusTaskTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(onClick = onStopFocus) {
+                            Text("Selesai")
+                        }
+                    }
+                }
+            }
+
+            // Habit Tracker Harian Ringkas
+            if (state.habits.isNotEmpty() && state.todoSection == TodoSection.TODAY) {
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(state.habits, key = { it.id }) { hab ->
+                        val streakSuffix = if (hab.streakDays > 0) " · ${hab.streakDays}h" else ""
+                        FilterChip(
+                            selected = hab.isDoneToday,
+                            onClick = { onToggleHabit(hab.id) },
+                            label = { Text("${hab.title}$streakSuffix") }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { showAddHabitDialog = true },
+                            label = { Text("+ Habit") }
+                        )
+                    }
+                }
+            }
         }
 
         if (state.visibleTodos.isEmpty()) {
@@ -147,6 +233,7 @@ fun TodoScreen(
                         todo = todo,
                         onToggle = { onToggleTodo(todo) },
                         onToggleSubtask = { idx -> onToggleSubtask(todo, idx) },
+                        onStartFocus = { onStartFocus(todo.title) },
                         onClick = { onEditTodo(todo) }
                     )
                 }
@@ -160,6 +247,7 @@ private fun TodoCardItem(
     todo: TodoEntity,
     onToggle: () -> Unit,
     onToggleSubtask: (Int) -> Unit,
+    onStartFocus: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val subtasks = remember(todo.subtasksJson) { SubtaskCodec.decode(todo.subtasksJson) }
@@ -247,6 +335,11 @@ private fun TodoCardItem(
                             )
                         }
                     }
+                }
+            }
+            if (!todo.isCompleted) {
+                TextButton(onClick = onStartFocus) {
+                    Text("Fokus")
                 }
             }
         }

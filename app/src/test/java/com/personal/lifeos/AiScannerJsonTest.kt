@@ -63,4 +63,33 @@ class AiScannerJsonTest {
         assertEquals(152, wk.avgHeartRateBpm)
         assertEquals(176, wk.maxHeartRateBpm)
     }
+
+    @Test
+    fun parsesHuaweiHealthDashboardMultiMetricsJsonAccurately() {
+        val raw = """
+            {
+              "kind": "HUAWEI_DASHBOARD",
+              "steps": 7840,
+              "calories_kcal": 295,
+              "distance_km": 5.4,
+              "sleep_minutes": 445,
+              "sleep_score": 86,
+              "resting_hr_bpm": 59,
+              "avg_hr_bpm": 72,
+              "spo2_percent": 99,
+              "stress_score": 28,
+              "weight_kg": 71.2
+            }
+        """.trimIndent()
+
+        val res = GeminiClient.parseSmartScanJson(raw)
+        assertTrue(res is SmartScanResult.HuaweiDashboard)
+        val dash = res as SmartScanResult.HuaweiDashboard
+        assertEquals(7840, dash.steps)
+        assertEquals(445, dash.sleepMinutes)
+        assertEquals(86, dash.sleepScore)
+        assertEquals(59, dash.restingHrBpm)
+        assertEquals(99, dash.spo2Percent)
+        assertEquals(28, dash.stressScore)
+    }
 }

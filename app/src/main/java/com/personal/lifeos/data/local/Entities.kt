@@ -87,6 +87,26 @@ data class ReceivableEntity(
     val isDirtyForSync: Boolean = true
 )
 
+@Entity(tableName = "merchant_rules")
+data class MerchantRuleEntity(
+    @PrimaryKey val merchantPattern: String, // lowercased normalized merchant name
+    val preferredCategoryId: String,
+    val preferredType: String = TxType.EXPENSE,
+    val preferredTargetWalletId: String? = null,
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "saving_goals")
+data class SavingGoalEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val targetAmount: Long,
+    val allocatedAmount: Long,
+    val linkedWalletId: String = "brimo",
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val isDirtyForSync: Boolean = true
+)
+
 object TxSource {
     const val MANUAL = "MANUAL"
     const val NOTIF_AUTO = "NOTIF_AUTO"

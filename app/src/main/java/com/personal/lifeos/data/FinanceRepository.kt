@@ -3,7 +3,9 @@ package com.personal.lifeos.data
 import com.personal.lifeos.data.local.CategoryEntity
 import com.personal.lifeos.data.local.FinanceDao
 import com.personal.lifeos.data.local.LifeOsDatabase
+import com.personal.lifeos.data.local.MerchantRuleEntity
 import com.personal.lifeos.data.local.ReceivableEntity
+import com.personal.lifeos.data.local.SavingGoalEntity
 import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.TransactionEntity
 import com.personal.lifeos.data.local.TxSource
@@ -20,6 +22,7 @@ class FinanceRepository(private val dao: FinanceDao) {
     val transactions: Flow<List<TransactionEntity>> = dao.observeTransactions()
     val skippedNotifications: Flow<List<SkippedNotificationEntity>> = dao.observeSkippedNotifications()
     val receivables: Flow<List<ReceivableEntity>> = dao.observeReceivables()
+    val savingGoals: Flow<List<SavingGoalEntity>> = dao.observeSavingGoals()
 
     suspend fun ensureSeeded() {
         dao.insertWalletsIgnore(LifeOsDatabase.DEFAULT_WALLETS)
@@ -76,6 +79,7 @@ class FinanceRepository(private val dao: FinanceDao) {
     suspend fun updateTransaction(entity: TransactionEntity) {
         val prev = dao.getTransactionById(entity.id)
         dao.editTransactionAtomic(entity)
+        learnMerchantRuleFromEdit(entity)
         if (entity.type == TxType.RECEIVABLE && prev?.type != TxType.RECEIVABLE) {
             val alreadyLinked = dao.getAllReceivablesSnapshot().any { it.linkedTransactionId == entity.id }
             if (!alreadyLinked) {
@@ -266,5 +270,63 @@ class FinanceRepository(private val dao: FinanceDao) {
     suspend fun deleteReceivableOnly(receivableId: String) {
         dao.deleteReceivableById(receivableId)
         SyncTombstoneTracker.recordDeletion("receivables", receivableId)
+    }
+
+    // Auto-Belajar Merchant (Merchant Memory)
+    private fun normalizeMerchantKey(raw: String): String {
+        return raw.trim().lowercase()
+            .replace(Regex("\\s+"), " ")
+            .take(48)
+    }
+
+    private suspend fun learnMerchantRuleFromEdit(tx: TransactionEntity) {
+        val key = normalizeMerchantKey(tx.merchant)
+        val ignoredGeneric = setOf("", "transaksi", "pengeluaran", "pemasukan", "transfer internal", "transaksi struk", "transaksi ai")
+        if (key.length < 3 || key in ignoredGeneric) return
+        dao.upsertMerchantRule(
+            MerchantRuleEntity(
+                merchantPattern = key,
+                preferredCategoryId = tx.categoryId,
+                preferredType = tx.type,
+                preferredTargetWalletId = tx.targetWalletId,
+                updatedAtEpochMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun resolveLearnedMerchantRule(merchant: String, rawText: String): MerchantRuleEntity? {
+        val key = normalizeMerchantKey(merchant)
+        if (key.length >= 3) {
+            dao.getMerchantRule(key)?.let { return it }
+        }
+        val hay = "$key ${rawText.lowercase()}"
+        return dao.getAllMerchantRules()
+            .filter { it.merchantPattern.length >= 4 }
+            .maxByOrNull { it.merchantPattern.length.takeIf { _ -> hay.contains(it.merchantPattern) } ?: -1 }
+            ?.takeIf { hay.contains(it.merchantPattern) }
+    }
+
+    // Kantong Alokasi / Sinking Funds
+    suspend fun saveSavingGoal(
+        existingId: String?,
+        title: String,
+        targetAmount: Long,
+        allocatedAmount: Long,
+        linkedWalletId: String
+    ) {
+        dao.upsertSavingGoal(
+            SavingGoalEntity(
+                id = existingId ?: UUID.randomUUID().toString(),
+                title = title.trim().ifBlank { "Kantong Tabungan" },
+                targetAmount = targetAmount.coerceAtLeast(1_000L),
+                allocatedAmount = allocatedAmount.coerceAtLeast(0L),
+                linkedWalletId = linkedWalletId
+            )
+        )
+        SyncTombstoneTracker.notifyMutation()
+    }
+
+    suspend fun deleteSavingGoal(id: String) {
+        dao.deleteSavingGoalById(id)
     }
 }

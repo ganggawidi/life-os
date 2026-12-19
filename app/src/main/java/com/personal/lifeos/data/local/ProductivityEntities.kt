@@ -107,3 +107,22 @@ data class NoteEntity(
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val isDirtyForSync: Boolean = true
 )
+
+@Entity(tableName = "habits")
+data class HabitEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val sortOrder: Int = 0,
+    val createdAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "habit_completions",
+    indices = [Index("habitId"), Index("dateIso")]
+)
+data class HabitCompletionEntity(
+    @PrimaryKey val id: String, // "${habitId}_${dateIso}"
+    val habitId: String,
+    val dateIso: String, // yyyy-MM-dd
+    val completedAtEpochMs: Long = System.currentTimeMillis()
+)

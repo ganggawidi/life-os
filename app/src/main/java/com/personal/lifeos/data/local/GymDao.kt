@@ -142,4 +142,14 @@ interface GymDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertWearableActivities(items: List<WearableActivityEntity>)
+
+    // Pelacak Kalori & Protein Cepat
+    @Query("SELECT * FROM nutrition_logs ORDER BY createdAtEpochMs DESC LIMIT 200")
+    fun observeNutritionLogs(): Flow<List<NutritionLogEntity>>
+
+    @Upsert
+    suspend fun upsertNutritionLog(item: NutritionLogEntity)
+
+    @Query("DELETE FROM nutrition_logs WHERE id = :id")
+    suspend fun deleteNutritionLogById(id: String)
 }

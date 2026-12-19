@@ -43,6 +43,16 @@ data class AiMessageEntity(
     val createdAtEpochMs: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "ai_memories",
+    indices = [Index("createdAtEpochMs")]
+)
+data class AiMemoryEntity(
+    @PrimaryKey val id: String,
+    val fact: String,
+    val createdAtEpochMs: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface AiAndReceiptDao {
     @Query("SELECT * FROM receipt_line_items WHERE transactionId = :txId")
@@ -65,4 +75,16 @@ interface AiAndReceiptDao {
 
     @Query("DELETE FROM ai_messages")
     suspend fun clearConversation()
+
+    @Query("SELECT * FROM ai_memories ORDER BY createdAtEpochMs DESC")
+    fun observeMemories(): Flow<List<AiMemoryEntity>>
+
+    @Query("SELECT * FROM ai_memories ORDER BY createdAtEpochMs DESC LIMIT 25")
+    suspend fun getMemoriesSnapshot(): List<AiMemoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMemory(memory: AiMemoryEntity)
+
+    @Query("DELETE FROM ai_memories WHERE id = :id")
+    suspend fun deleteMemoryById(id: String)
 }

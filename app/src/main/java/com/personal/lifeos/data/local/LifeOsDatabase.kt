@@ -25,9 +25,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ReceiptLineItemEntity::class,
         AiMessageEntity::class,
         ReceivableEntity::class,
-        NoteEntity::class
+        NoteEntity::class,
+        MerchantRuleEntity::class,
+        SavingGoalEntity::class,
+        HabitEntity::class,
+        HabitCompletionEntity::class,
+        NutritionLogEntity::class,
+        AiMemoryEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class LifeOsDatabase : RoomDatabase() {
@@ -333,6 +339,89 @@ abstract class LifeOsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `merchant_rules` (
+                        `merchantPattern` TEXT NOT NULL,
+                        `preferredCategoryId` TEXT NOT NULL,
+                        `preferredType` TEXT NOT NULL,
+                        `preferredTargetWalletId` TEXT,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`merchantPattern`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `saving_goals` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `targetAmount` INTEGER NOT NULL,
+                        `allocatedAmount` INTEGER NOT NULL,
+                        `linkedWalletId` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `isDirtyForSync` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `habits` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `habit_completions` (
+                        `id` TEXT NOT NULL,
+                        `habitId` TEXT NOT NULL,
+                        `dateIso` TEXT NOT NULL,
+                        `completedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_habit_completions_habitId` ON `habit_completions` (`habitId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_habit_completions_dateIso` ON `habit_completions` (`dateIso`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `nutrition_logs` (
+                        `id` TEXT NOT NULL,
+                        `dateIso` TEXT NOT NULL,
+                        `foodName` TEXT NOT NULL,
+                        `caloriesKcal` INTEGER NOT NULL,
+                        `proteinGrams` INTEGER NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_nutrition_logs_dateIso` ON `nutrition_logs` (`dateIso`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_nutrition_logs_createdAtEpochMs` ON `nutrition_logs` (`createdAtEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_memories` (
+                        `id` TEXT NOT NULL,
+                        `fact` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_memories_createdAtEpochMs` ON `ai_memories` (`createdAtEpochMs`)")
+            }
+        }
+
         fun getInstance(context: Context): LifeOsDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -347,7 +436,8 @@ abstract class LifeOsDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
-                        MIGRATION_7_8
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
                     )
                     .build()
                     .also { INSTANCE = it }

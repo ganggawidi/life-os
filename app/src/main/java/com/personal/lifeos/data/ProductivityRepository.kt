@@ -1,6 +1,8 @@
 package com.personal.lifeos.data
 
 import android.content.Context
+import com.personal.lifeos.data.local.HabitCompletionEntity
+import com.personal.lifeos.data.local.HabitEntity
 import com.personal.lifeos.data.local.NoteEntity
 import com.personal.lifeos.data.local.ProductivityDao
 import com.personal.lifeos.data.local.Recurrence
@@ -20,6 +22,18 @@ class ProductivityRepository(
     val todos: Flow<List<TodoEntity>> = dao.observeTodos()
     val reminders: Flow<List<ReminderEntity>> = dao.observeReminders()
     val notes: Flow<List<NoteEntity>> = dao.observeNotes()
+    val habits: Flow<List<HabitEntity>> = dao.observeHabits()
+    val habitCompletions: Flow<List<HabitCompletionEntity>> = dao.observeHabitCompletions()
+
+    suspend fun ensureHabitsSeeded() {
+        val defaults = listOf(
+            HabitEntity(id = "hab_water", title = "Minum Air 2.5L", sortOrder = 1),
+            HabitEntity(id = "hab_supp", title = "Vitamin / Creatine", sortOrder = 2),
+            HabitEntity(id = "hab_read", title = "Baca / Belajar 15m", sortOrder = 3),
+            HabitEntity(id = "hab_sleep", title = "Tidur < 23:00", sortOrder = 4)
+        )
+        dao.insertHabitsIgnore(defaults)
+    }
 
     suspend fun saveTodo(
         existingId: String? = null,
@@ -213,5 +227,61 @@ class ProductivityRepository(
     suspend fun deleteNote(id: String) {
         dao.deleteNoteById(id)
         SyncTombstoneTracker.recordDeletion("notes", id)
+    }
+
+    suspend fun toggleNoteChecklistLine(note: NoteEntity, lineIndex: Int) {
+        val lines = note.content.lines().toMutableList()
+        if (lineIndex !in lines.indices) return
+        val raw = lines[lineIndex]
+        val trimmed = raw.trimStart()
+        lines[lineIndex] = when {
+            trimmed.startsWith("- [ ] ") -> raw.replaceFirst("- [ ] ", "- [x] ")
+            trimmed.startsWith("- [x] ", ignoreCase = true) -> raw.replaceFirst(Regex("- \\[[xX]\\] "), "- [ ] ")
+            trimmed.startsWith("[ ] ") -> raw.replaceFirst("[ ] ", "[x] ")
+            trimmed.startsWith("[x] ", ignoreCase = true) -> raw.replaceFirst(Regex("\\[[xX]\\] "), "[ ] ")
+            else -> return
+        }
+        dao.upsertNote(
+            note.copy(
+                content = lines.joinToString("\n"),
+                updatedAtEpochMs = System.currentTimeMillis(),
+                isDirtyForSync = true
+            )
+        )
+        SyncTombstoneTracker.notifyMutation()
+    }
+
+    // Habit Tracker Harian
+    suspend fun toggleHabitToday(habitId: String, dateIso: String) {
+        val key = "${habitId}_$dateIso"
+        val existing = dao.getHabitCompletionById(key)
+        if (existing != null) {
+            dao.deleteHabitCompletionById(key)
+        } else {
+            dao.upsertHabitCompletion(
+                HabitCompletionEntity(
+                    id = key,
+                    habitId = habitId,
+                    dateIso = dateIso
+                )
+            )
+        }
+    }
+
+    suspend fun addHabit(title: String) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        dao.upsertHabit(
+            HabitEntity(
+                id = "hab_" + UUID.randomUUID().toString().take(8),
+                title = clean,
+                sortOrder = 50
+            )
+        )
+    }
+
+    suspend fun deleteHabit(habitId: String) {
+        dao.deleteHabitById(habitId)
+        dao.deleteCompletionsForHabit(habitId)
     }
 }

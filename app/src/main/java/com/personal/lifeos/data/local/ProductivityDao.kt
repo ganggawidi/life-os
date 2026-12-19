@@ -78,4 +78,32 @@ interface ProductivityDao {
 
     @Query("DELETE FROM notes WHERE id = :id")
     suspend fun deleteNoteById(id: String)
+
+    // Habit Tracker Harian
+    @Query("SELECT * FROM habits ORDER BY sortOrder ASC, createdAtEpochMs ASC")
+    fun observeHabits(): Flow<List<HabitEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertHabitsIgnore(habits: List<HabitEntity>)
+
+    @Upsert
+    suspend fun upsertHabit(habit: HabitEntity)
+
+    @Query("DELETE FROM habits WHERE id = :id")
+    suspend fun deleteHabitById(id: String)
+
+    @Query("SELECT * FROM habit_completions ORDER BY dateIso DESC")
+    fun observeHabitCompletions(): Flow<List<HabitCompletionEntity>>
+
+    @Query("SELECT * FROM habit_completions WHERE id = :id LIMIT 1")
+    suspend fun getHabitCompletionById(id: String): HabitCompletionEntity?
+
+    @Upsert
+    suspend fun upsertHabitCompletion(item: HabitCompletionEntity)
+
+    @Query("DELETE FROM habit_completions WHERE id = :id")
+    suspend fun deleteHabitCompletionById(id: String)
+
+    @Query("DELETE FROM habit_completions WHERE habitId = :habitId")
+    suspend fun deleteCompletionsForHabit(habitId: String)
 }

@@ -244,4 +244,13 @@ class AppPreferences(context: Context) {
     fun markSentBurnRateThreshold(weekStartIso: String, thresholdPct: Int) {
         prefs.edit().putBoolean("burn_alert_${weekStartIso}_$thresholdPct", true).apply()
     }
+
+    // Auto-Save Draft Sesi Latihan Gym Aktif (mencegah progres hilang jika aplikasi tertutup)
+    fun saveActiveWorkoutDraftJson(json: String) {
+        prefs.edit().putString("active_workout_draft_json", json).apply()
+    }
+
+    fun getActiveWorkoutDraftJson(): String {
+        return prefs.getString("active_workout_draft_json", "").orEmpty()
+    }
 }

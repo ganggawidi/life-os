@@ -2,6 +2,7 @@ package com.personal.lifeos.ai
 
 import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.calendar.GoogleCalendarBridge
+import com.personal.lifeos.data.local.AiMemoryEntity
 import com.personal.lifeos.data.local.TxSource
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.ui.util.Formatters
@@ -14,6 +15,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
+import java.util.UUID
 
 /**
  * Mesin AI Lokal Instan (< 10 ms, 0 latensi jaringan):
@@ -50,12 +52,18 @@ object LocalInstantAiEngine {
             // 2b. Perintah Cepat Lokal: Simpan Quick Note (< 10 ms)
             tryFastAddNote(app, clean, lower)?.let { return@withContext it }
 
+            // 2c. Perintah Cepat Lokal: Memori Pribadi, Selesaikan Tugas & Edit/Hapus Transaksi Terakhir (< 10 ms)
+            tryFastMemoryOrMutation(app, clean, lower)?.let { return@withContext it }
+
             // Jangan potong perintah tulis kompleks lainnya (misal reminder jam spesifik) agar ditangani tool Gemini
-            val writeVerbs = listOf("catat", "tambah", "buat", "bikin", "ingatkan", "ingetin", "remind", "alarm", "jadwalkan")
+            val writeVerbs = listOf("catat", "tambah", "buat", "bikin", "ingatkan", "ingetin", "remind", "alarm", "jadwalkan", "ubah", "hapus", "selesaikan")
             if (writeVerbs.any { lower.contains(it) } && !lower.contains("cari catatan")) return@withContext null
 
             // 3. Pencarian & Tanya Data Lokal Instan (< 10 ms)
             when {
+                matchesAny(lower, "apa yang kamu ingat", "daftar memori", "memori saya", "cek memori") ->
+                    answerMemories(app)
+
                 matchesAny(lower, "catatan", "notes", "note ") ->
                     answerNotesSearch(app, clean, lower)
 
@@ -239,6 +247,85 @@ object LocalInstantAiEngine {
             replyText = "Catatan tersimpan di folder ${saved.folder}: \"${saved.title}\".",
             actionSummaries = listOf("Notes: ${saved.title}")
         )
+    }
+
+    private suspend fun tryFastMemoryOrMutation(
+        app: LifeOsApp,
+        clean: String,
+        lower: String
+    ): AiChatResult? {
+        // A. Simpan Memori Pribadi
+        val memPrefixes = listOf("ingat bahwa ", "simpan memori ", "ingat: ")
+        val memMatched = memPrefixes.firstOrNull { lower.startsWith(it) }
+        if (memMatched != null) {
+            val fact = clean.substring(memMatched.length).trim()
+            if (fact.isNotBlank()) {
+                app.database.aiAndReceiptDao().insertMemory(
+                    AiMemoryEntity(id = UUID.randomUUID().toString(), fact = fact)
+                )
+                return AiChatResult(
+                    replyText = "Tersimpan di memori pribadi saya: \"$fact\".",
+                    actionSummaries = listOf("Memori: Disimpan")
+                )
+            }
+        }
+
+        // B. Tandai Selesai To-Do
+        val donePrefixes = listOf("selesaikan tugas ", "tandai selesai ", "centang tugas ", "selesai tugas ")
+        val doneMatched = donePrefixes.firstOrNull { lower.startsWith(it) }
+        if (doneMatched != null) {
+            val q = lower.substring(doneMatched.length).trim()
+            val active = app.productivityRepository.todos.first().filter { !it.isCompleted }
+            val match = active.firstOrNull { q.isNotBlank() && it.title.lowercase().contains(q) }
+            if (match != null) {
+                app.productivityRepository.toggleTodoCompleted(match)
+                return AiChatResult(
+                    replyText = "Tugas \"${match.title}\" langsung ditandai selesai.",
+                    actionSummaries = listOf("Selesai: ${match.title}")
+                )
+            }
+        }
+
+        // C. Hapus / Ubah Transaksi Terakhir
+        if (lower == "hapus transaksi terakhir" || lower == "batalkan transaksi terakhir") {
+            val latest = app.repository.getAllTransactionsSnapshot().firstOrNull() ?: return null
+            app.repository.deleteTransaction(latest.id)
+            return AiChatResult(
+                replyText = "Transaksi terakhir (${latest.merchant} · ${Formatters.rupiah(latest.amount)}) telah dihapus dan saldo dompet dikembalikan.",
+                actionSummaries = listOf("Dihapus: ${latest.merchant}")
+            )
+        }
+        if (lower.startsWith("ubah transaksi terakhir jadi talangan")) {
+            val latest = app.repository.getAllTransactionsSnapshot().firstOrNull() ?: return null
+            val who = clean.substring("ubah transaksi terakhir jadi talangan".length).trim().ifBlank { latest.merchant }
+            app.repository.updateTransaction(latest.copy(type = TxType.RECEIVABLE, merchant = who))
+            return AiChatResult(
+                replyText = "Transaksi terakhir (${Formatters.rupiah(latest.amount)}) diubah menjadi Talangan atas nama $who (tidak mengurangi kuota pengeluaran pribadi).",
+                actionSummaries = listOf("Talangan: $who")
+            )
+        }
+        if (lower == "ubah transaksi terakhir jadi transfer") {
+            val latest = app.repository.getAllTransactionsSnapshot().firstOrNull() ?: return null
+            app.repository.convertToInternalTransfer(latest.id)
+            return AiChatResult(
+                replyText = "Transaksi terakhir (${Formatters.rupiah(latest.amount)}) telah diubah menjadi Transfer Internal.",
+                actionSummaries = listOf("Transfer Internal")
+            )
+        }
+        return null
+    }
+
+    private suspend fun answerMemories(app: LifeOsApp): AiChatResult {
+        val list = app.database.aiAndReceiptDao().getMemoriesSnapshot()
+        val text = if (list.isEmpty()) {
+            "Belum ada memori pribadi tersimpan. Anda bisa mengetik: \"Ingat bahwa ...\" untuk menyimpan informasi penting jangka panjang."
+        } else {
+            buildString {
+                appendLine("Memori Pribadi Anda (${list.size}):")
+                list.forEach { m -> appendLine("• ${m.fact}") }
+            }.trim()
+        }
+        return AiChatResult(replyText = text, actionSummaries = emptyList())
     }
 
     private suspend fun answerNotesSearch(app: LifeOsApp, clean: String, lower: String): AiChatResult {

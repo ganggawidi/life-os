@@ -3,6 +3,7 @@ package com.personal.lifeos.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.personal.lifeos.data.local.GymCalculator
 import com.personal.lifeos.data.local.TemplateExerciseCodec
 import com.personal.lifeos.data.local.TemplateExerciseItem
+import com.personal.lifeos.data.local.WorkoutSessionEntity
 import com.personal.lifeos.data.local.WorkoutTemplateEntity
 import com.personal.lifeos.health.StravaSyncManager
 import com.personal.lifeos.ui.ActiveWorkoutState
@@ -131,7 +133,9 @@ fun GymScreen(
                 onAddWeightClick = { showLogWeightDialog = true },
                 onAddGoalClick = { showNewGoalDialog = true },
                 onDeleteGoal = viewModel::deleteGoal,
-                onDeleteMetric = viewModel::deleteBodyMetric
+                onDeleteMetric = viewModel::deleteBodyMetric,
+                onAddNutrition = viewModel::addNutritionLog,
+                onDeleteNutrition = viewModel::deleteNutritionLog
             )
         }
     }
@@ -277,6 +281,7 @@ private fun WorkoutSubScreen(
     }
 
     var showEditHealthDialog by remember { mutableStateOf(false) }
+    var selectedSessionDetail by remember { mutableStateOf<WorkoutSessionEntity?>(null) }
     var aiFocus by rememberSaveable { mutableStateOf("Auto (Rotasi & Recovery)") }
     var aiDuration by rememberSaveable { mutableIntStateOf(45) }
     var aiEquipment by rememberSaveable { mutableStateOf("Full Gym") }
@@ -817,15 +822,18 @@ private fun WorkoutSubScreen(
             }
         }
 
-        // Riwayat Latihan
+        // Riwayat Latihan (Klik untuk lihat rincian set & beban)
         if (state.sessions.isNotEmpty()) {
             item {
                 CleanCard(modifier = Modifier.fillMaxWidth()) {
-                    Text("Riwayat Sesi Terakhir", style = MaterialTheme.typography.titleMedium)
+                    Text("Riwayat Sesi Terakhir (Ketuk untuk rincian set)", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     state.sessions.take(8).forEachIndexed { idx, s ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedSessionDetail = s }
+                                .padding(vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -853,6 +861,54 @@ private fun WorkoutSubScreen(
                 }
             }
         }
+    }
+
+    selectedSessionDetail?.let { sess ->
+        val sessionSets = remember(sess.id, state.allSets) {
+            state.allSets.filter { it.sessionId == sess.id }.sortedBy { it.setNumber }
+        }
+        val groupedExercises = remember(sessionSets) {
+            sessionSets.groupBy { it.exerciseName }
+        }
+        AlertDialog(
+            onDismissRequest = { selectedSessionDetail = null },
+            title = { Text(sess.routineName) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${Formatters.dateTime(sess.performedAtEpochMs)} · ${sess.durationMinutes} menit · Volume ${sess.totalVolumeKg.toInt()} kg",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (groupedExercises.isEmpty()) {
+                        Text("Rincian set tidak tersedia untuk sesi ini.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        groupedExercises.forEach { (exName, exSets) ->
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Text(
+                                text = exName,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            exSets.forEach { st ->
+                                val prBadge = if (st.isPersonalRecord) " [PR]" else ""
+                                Text(
+                                    text = "Set ${st.setNumber}: ${GymViewModel.formatKg(st.weightKg)} kg × ${st.reps} reps · 1RM ${GymViewModel.formatKg(st.estimatedOneRmKg)} kg$prBadge",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { selectedSessionDetail = null }) {
+                    Text("Tutup")
+                }
+            }
+        )
     }
 }
 
@@ -1137,23 +1193,151 @@ private fun OverloadProgressSubScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BodyAndGoalsSubScreen(
     state: GymUiState,
     onAddWeightClick: () -> Unit,
     onAddGoalClick: () -> Unit,
     onDeleteGoal: (String) -> Unit,
-    onDeleteMetric: (String) -> Unit
+    onDeleteMetric: (String) -> Unit,
+    onAddNutrition: (foodName: String, caloriesKcal: Int, proteinGrams: Int) -> Unit = { _, _, _ -> },
+    onDeleteNutrition: (String) -> Unit = {}
 ) {
+    var showAddFoodDialog by remember { mutableStateOf(false) }
     val latestWeight = state.bodyMetrics.firstOrNull()?.weightKg
     val earliestWeight = state.bodyMetrics.lastOrNull()?.weightKg
     val weightDiff = if (latestWeight != null && earliestWeight != null) latestWeight - earliestWeight else null
+
+    if (showAddFoodDialog) {
+        var foodStr by remember { mutableStateOf("") }
+        var proteinStr by remember { mutableStateOf("") }
+        var calStr by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddFoodDialog = false },
+            title = { Text("Catat Makanan & Protein") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = foodStr,
+                        onValueChange = { foodStr = it },
+                        label = { Text("Nama Makanan / Minuman") },
+                        placeholder = { Text("Misal: Dada Ayam Bakar + Nasi") },
+                        singleLine = true
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = proteinStr,
+                            onValueChange = { proteinStr = it.filter(Char::isDigit) },
+                            label = { Text("Protein (g)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = calStr,
+                            onValueChange = { calStr = it.filter(Char::isDigit) },
+                            label = { Text("Kalori (kkal)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (foodStr.isNotBlank()) {
+                            onAddNutrition(
+                                foodStr,
+                                calStr.toIntOrNull() ?: 0,
+                                proteinStr.toIntOrNull() ?: 0
+                            )
+                            showAddFoodDialog = false
+                        }
+                    }
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddFoodDialog = false }) { Text("Batal") }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // 0. Pelacak Protein & Kalori Harian Cepat
+        item {
+            val protRatio = (state.todayProteinGrams.toFloat() / state.dailyProteinTargetGrams.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Protein & Kalori Hari Ini", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "${state.todayProteinGrams} / ${state.dailyProteinTargetGrams} g protein · ${state.todayCaloriesIntake} kkal",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(onClick = { showAddFoodDialog = true }) {
+                        Text("+ Makan")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { protRatio },
+                    modifier = Modifier.fillMaxWidth().height(6.dp),
+                    strokeCap = StrokeCap.Round
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(
+                        Triple("+ Dada Ayam (30g)", 220, 30),
+                        Triple("+ 2 Telur (12g)", 150, 12),
+                        Triple("+ Whey Shake (25g)", 130, 25),
+                        Triple("+ Tempe/Tahu (14g)", 180, 14)
+                    ).forEach { (label, kcal, prot) ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onAddNutrition(label.removePrefix("+ "), kcal, prot) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                if (state.todayNutritionLogs.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    state.todayNutritionLogs.take(5).forEach { log ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${log.foodName} (${log.proteinGrams}g · ${log.caloriesKcal} kkal)",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { onDeleteNutrition(log.id) }) {
+                                Text("Hapus")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. Gym Goals Card
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {

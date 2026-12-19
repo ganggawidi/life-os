@@ -18,6 +18,7 @@ import com.personal.lifeos.data.local.AppPreferences
 import com.personal.lifeos.data.local.BodyMetricEntity
 import com.personal.lifeos.data.local.DailyHealthSummaryEntity
 import com.personal.lifeos.data.local.GymGoalEntity
+import com.personal.lifeos.data.local.NutritionLogEntity
 import com.personal.lifeos.data.local.TemplateExerciseCodec
 import com.personal.lifeos.data.local.TemplateExerciseItem
 import com.personal.lifeos.data.local.WearableActivityEntity
@@ -25,7 +26,10 @@ import com.personal.lifeos.data.local.WorkoutSessionEntity
 import com.personal.lifeos.data.local.WorkoutSetEntity
 import com.personal.lifeos.data.local.WorkoutTemplateEntity
 import com.personal.lifeos.health.StravaSyncManager
+import com.personal.lifeos.notification.GymRestTimerNotifier
 import kotlinx.coroutines.Job
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -94,6 +98,10 @@ data class GymUiState(
     val dynamicPlan: DynamicWorkoutPlan? = null,
     val isGeneratingDynamicPlan: Boolean = false,
     val lastDynamicEquipment: String = "Full Gym",
+    val todayNutritionLogs: List<NutritionLogEntity> = emptyList(),
+    val todayCaloriesIntake: Int = 0,
+    val todayProteinGrams: Int = 0,
+    val dailyProteinTargetGrams: Int = 125,
     val feedbackMessage: String? = null
 )
 
@@ -130,12 +138,12 @@ class GymViewModel(
 
     val uiState: StateFlow<GymUiState> = combine(
         combine(repository.templates, repository.sessions, repository.allSets) { t, s, st -> Triple(t, s, st) },
-        combine(repository.bodyMetrics, repository.goals) { b, g -> b to g },
+        combine(repository.bodyMetrics, repository.goals, repository.nutritionLogs) { b, g, n -> Triple(b, g, n) },
         wearableFlow,
         local
-    ) { coreTriple, bodyAndGoals, wearable, loc ->
+    ) { coreTriple, bodyGoalsNutr, wearable, loc ->
         val (templates, sessions, sets) = coreTriple
-        val (bodyList, goalList) = bodyAndGoals
+        val (bodyList, goalList, nutritionList) = bodyGoalsNutr
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val todayIso = today.toString()
@@ -226,9 +234,17 @@ class GymViewModel(
             dynamicPlan = loc.dynamicPlan,
             isGeneratingDynamicPlan = loc.generatingDynamic,
             lastDynamicEquipment = loc.lastEquipment,
+            todayNutritionLogs = nutritionList.filter { it.dateIso == todayIso },
+            todayCaloriesIntake = nutritionList.filter { it.dateIso == todayIso }.sumOf { it.caloriesKcal },
+            todayProteinGrams = nutritionList.filter { it.dateIso == todayIso }.sumOf { it.proteinGrams },
+            dailyProteinTargetGrams = ((bodyList.firstOrNull()?.weightKg ?: 70.0) * 1.8).toInt().coerceIn(80, 260),
             feedbackMessage = loc.feedback
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GymUiState())
+
+    init {
+        restoreActiveWorkoutDraftIfAny()
+    }
 
     fun clearFeedback() {
         local.value = local.value.copy(feedback = null)
@@ -247,26 +263,26 @@ class GymViewModel(
             buildExerciseDraft(item.name, item.targetSets, item.targetReps, currentSets)
         }
 
-        local.value = local.value.copy(
-            activeWorkout = ActiveWorkoutState(
-                templateId = template.id,
-                routineName = template.name,
-                startedAtMs = System.currentTimeMillis(),
-                exercises = drafts
-            )
+        val nextWorkout = ActiveWorkoutState(
+            templateId = template.id,
+            routineName = template.name,
+            startedAtMs = System.currentTimeMillis(),
+            exercises = drafts
         )
+        local.value = local.value.copy(activeWorkout = nextWorkout)
+        persistActiveWorkoutDraft(nextWorkout)
         ensureWorkoutTickerRunning()
     }
 
     fun startQuickEmptyWorkout(name: String = "Latihan Bebas") {
-        local.value = local.value.copy(
-            activeWorkout = ActiveWorkoutState(
-                templateId = null,
-                routineName = name,
-                startedAtMs = System.currentTimeMillis(),
-                exercises = emptyList()
-            )
+        val nextWorkout = ActiveWorkoutState(
+            templateId = null,
+            routineName = name,
+            startedAtMs = System.currentTimeMillis(),
+            exercises = emptyList()
         )
+        local.value = local.value.copy(activeWorkout = nextWorkout)
+        persistActiveWorkoutDraft(nextWorkout)
         ensureWorkoutTickerRunning()
     }
 
@@ -275,9 +291,9 @@ class GymViewModel(
         val clean = exerciseName.trim()
         if (clean.isEmpty()) return
         val draft = buildExerciseDraft(clean, 3, "8-12", uiState.value.allSets)
-        local.value = local.value.copy(
-            activeWorkout = active.copy(exercises = active.exercises + draft)
-        )
+        val updated = active.copy(exercises = active.exercises + draft)
+        local.value = local.value.copy(activeWorkout = updated)
+        persistActiveWorkoutDraft(updated)
     }
 
     fun addSetToActiveExercise(exerciseIndex: Int) {
@@ -292,7 +308,9 @@ class GymViewModel(
             isDone = false
         )
         exList[exerciseIndex] = ex.copy(sets = ex.sets + nextSet)
-        local.value = local.value.copy(activeWorkout = active.copy(exercises = exList))
+        val updated = active.copy(exercises = exList)
+        local.value = local.value.copy(activeWorkout = updated)
+        persistActiveWorkoutDraft(updated)
     }
 
     fun updateActiveSetInput(exerciseIndex: Int, setIndex: Int, weightText: String? = null, repsText: String? = null) {
@@ -307,7 +325,9 @@ class GymViewModel(
             repsText = repsText ?: s.repsText
         )
         exList[exerciseIndex] = ex.copy(sets = setList)
-        local.value = local.value.copy(activeWorkout = active.copy(exercises = exList))
+        val updated = active.copy(exercises = exList)
+        local.value = local.value.copy(activeWorkout = updated)
+        persistActiveWorkoutDraft(updated)
     }
 
     fun toggleActiveSetDone(exerciseIndex: Int, setIndex: Int) {
@@ -322,18 +342,26 @@ class GymViewModel(
         exList[exerciseIndex] = ex.copy(sets = setList)
 
         val nextRest = if (nowDone) active.defaultRestSeconds else active.restSecondsRemaining
-        local.value = local.value.copy(
-            activeWorkout = active.copy(
-                exercises = exList,
-                restSecondsRemaining = nextRest
-            )
+        val updated = active.copy(
+            exercises = exList,
+            restSecondsRemaining = nextRest
         )
+        local.value = local.value.copy(activeWorkout = updated)
+        persistActiveWorkoutDraft(updated)
+        if (nowDone) {
+            GymRestTimerNotifier.showCountdown(appContext, nextRest, active.routineName)
+        }
     }
 
     fun adjustRestTimer(deltaSeconds: Int) {
         val active = local.value.activeWorkout ?: return
         val next = (active.restSecondsRemaining + deltaSeconds).coerceAtLeast(0)
         local.value = local.value.copy(activeWorkout = active.copy(restSecondsRemaining = next))
+        if (next > 0) {
+            GymRestTimerNotifier.showCountdown(appContext, next, active.routineName)
+        } else {
+            GymRestTimerNotifier.cancel(appContext)
+        }
     }
 
     fun setDefaultRestDuration(seconds: Int) {
@@ -344,15 +372,19 @@ class GymViewModel(
                 restSecondsRemaining = seconds
             )
         )
+        GymRestTimerNotifier.showCountdown(appContext, seconds, active.routineName)
     }
 
     fun skipRestTimer() {
         val active = local.value.activeWorkout ?: return
         local.value = local.value.copy(activeWorkout = active.copy(restSecondsRemaining = 0))
+        GymRestTimerNotifier.cancel(appContext)
     }
 
     fun cancelActiveWorkout() {
         workoutTickerJob?.cancel()
+        GymRestTimerNotifier.cancel(appContext)
+        prefs.saveActiveWorkoutDraftJson("")
         local.value = local.value.copy(activeWorkout = null)
     }
 
@@ -384,6 +416,8 @@ class GymViewModel(
 
         val durationMin = ((active.elapsedSeconds / 60).coerceAtLeast(1))
         workoutTickerJob?.cancel()
+        GymRestTimerNotifier.cancel(appContext)
+        prefs.saveActiveWorkoutDraftJson("")
         local.value = local.value.copy(activeWorkout = null)
 
         viewModelScope.launch {
@@ -627,16 +661,114 @@ class GymViewModel(
             )
         }
 
-        local.value = local.value.copy(
-            activeWorkout = ActiveWorkoutState(
-                templateId = null,
-                routineName = plan.routineTitle,
-                startedAtMs = System.currentTimeMillis(),
-                defaultRestSeconds = plan.defaultRestSeconds,
-                exercises = drafts
-            )
+        val nextWorkout = ActiveWorkoutState(
+            templateId = null,
+            routineName = plan.routineTitle,
+            startedAtMs = System.currentTimeMillis(),
+            defaultRestSeconds = plan.defaultRestSeconds,
+            exercises = drafts
         )
+        local.value = local.value.copy(activeWorkout = nextWorkout)
+        persistActiveWorkoutDraft(nextWorkout)
         ensureWorkoutTickerRunning()
+    }
+
+    fun addNutritionLog(foodName: String, caloriesKcal: Int, proteinGrams: Int) {
+        viewModelScope.launch {
+            repository.addNutritionLog(foodName, caloriesKcal, proteinGrams)
+            local.value = local.value.copy(feedback = "Asupan nutrisi tercatat (+${proteinGrams}g protein).")
+        }
+    }
+
+    fun deleteNutritionLog(id: String) {
+        viewModelScope.launch {
+            repository.deleteNutritionLog(id)
+        }
+    }
+
+    private fun persistActiveWorkoutDraft(state: ActiveWorkoutState) {
+        runCatching {
+            val exArr = JSONArray()
+            for (ex in state.exercises) {
+                val setArr = JSONArray()
+                for (st in ex.sets) {
+                    setArr.put(
+                        JSONObject()
+                            .put("n", st.setNumber)
+                            .put("w", st.weightText)
+                            .put("r", st.repsText)
+                            .put("d", st.isDone)
+                    )
+                }
+                exArr.put(
+                    JSONObject()
+                        .put("name", ex.name)
+                        .put("repLabel", ex.targetRepsLabel)
+                        .put("hint", ex.previousHint)
+                        .put("sets", setArr)
+                )
+            }
+            val root = JSONObject()
+                .put("templateId", state.templateId ?: "")
+                .put("routineName", state.routineName)
+                .put("startedAtMs", state.startedAtMs)
+                .put("defaultRest", state.defaultRestSeconds)
+                .put("exercises", exArr)
+            prefs.saveActiveWorkoutDraftJson(root.toString())
+        }
+    }
+
+    private fun restoreActiveWorkoutDraftIfAny() {
+        val raw = prefs.getActiveWorkoutDraftJson()
+        if (raw.isBlank()) return
+        runCatching {
+            val root = JSONObject(raw)
+            val started = root.optLong("startedAtMs", 0L)
+            // Abaikan draft yang lebih tua dari 12 jam
+            if (started <= 0L || System.currentTimeMillis() - started > 12L * 3_600_000L) {
+                prefs.saveActiveWorkoutDraftJson("")
+                return
+            }
+            val exArr = root.optJSONArray("exercises") ?: JSONArray()
+            val exList = buildList {
+                for (i in 0 until exArr.length()) {
+                    val eo = exArr.optJSONObject(i) ?: continue
+                    val sArr = eo.optJSONArray("sets") ?: JSONArray()
+                    val sets = buildList {
+                        for (j in 0 until sArr.length()) {
+                            val so = sArr.optJSONObject(j) ?: continue
+                            add(
+                                ActiveSetDraft(
+                                    setNumber = so.optInt("n", j + 1),
+                                    weightText = so.optString("w", ""),
+                                    repsText = so.optString("r", "10"),
+                                    isDone = so.optBoolean("d", false)
+                                )
+                            )
+                        }
+                    }
+                    add(
+                        ActiveExerciseDraft(
+                            name = eo.optString("name", "Latihan"),
+                            targetRepsLabel = eo.optString("repLabel", "8-12"),
+                            previousHint = eo.optString("hint", ""),
+                            sets = sets
+                        )
+                    )
+                }
+            }
+            val elapsed = ((System.currentTimeMillis() - started) / 1000L).toInt().coerceAtLeast(0)
+            val restored = ActiveWorkoutState(
+                templateId = root.optString("templateId").takeIf { it.isNotBlank() },
+                routineName = root.optString("routineName", "Sesi Latihan"),
+                startedAtMs = started,
+                elapsedSeconds = elapsed,
+                defaultRestSeconds = root.optInt("defaultRest", 90),
+                exercises = exList
+            )
+            local.value = local.value.copy(activeWorkout = restored)
+            ensureWorkoutTickerRunning()
+        }
     }
 
     private fun buildExerciseDraft(
@@ -685,6 +817,7 @@ class GymViewModel(
                 val nextRest = (prevRest - 1).coerceAtLeast(0)
                 if (prevRest == 1 && nextRest == 0) {
                     vibrateRestFinished()
+                    GymRestTimerNotifier.showRestFinishedAlert(appContext, active.routineName)
                 }
                 local.value = local.value.copy(
                     activeWorkout = active.copy(

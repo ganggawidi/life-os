@@ -190,3 +190,16 @@ data class WearableActivityEntity(
     val startedAtEpochMs: Long,
     val source: String = "Watch Fit 4 · Strava"
 )
+
+@Entity(
+    tableName = "nutrition_logs",
+    indices = [Index("dateIso"), Index("createdAtEpochMs")]
+)
+data class NutritionLogEntity(
+    @PrimaryKey val id: String,
+    val dateIso: String, // yyyy-MM-dd
+    val foodName: String,
+    val caloriesKcal: Int,
+    val proteinGrams: Int,
+    val createdAtEpochMs: Long = System.currentTimeMillis()
+)

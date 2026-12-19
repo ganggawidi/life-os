@@ -185,4 +185,27 @@ object GoogleCalendarBridge {
         val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
         context.contentResolver.delete(uri, null, null)
     }
+
+    fun updateEvent(
+        context: Context,
+        eventId: Long,
+        title: String,
+        description: String,
+        location: String,
+        startMs: Long,
+        endMs: Long
+    ): Result<Int> = runCatching {
+        if (!hasWritePermission(context)) {
+            throw IllegalStateException("Izin tulis kalender belum diberikan.")
+        }
+        val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
+        val values = ContentValues().apply {
+            put(CalendarContract.Events.TITLE, title.trim())
+            put(CalendarContract.Events.DESCRIPTION, description.trim())
+            put(CalendarContract.Events.EVENT_LOCATION, location.trim())
+            put(CalendarContract.Events.DTSTART, startMs)
+            put(CalendarContract.Events.DTEND, endMs.coerceAtLeast(startMs + 900_000L))
+        }
+        context.contentResolver.update(uri, values, null, null)
+    }
 }

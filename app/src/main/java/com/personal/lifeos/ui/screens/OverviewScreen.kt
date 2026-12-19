@@ -299,6 +299,13 @@ fun OverviewScreen(
                     ),
                     modifier = Modifier.clickable(onClick = onOpenWallets)
                 )
+                if (state.totalAllocatedSavings > 0L) {
+                    Text(
+                        text = "Bebas pakai: ${Formatters.rupiah(state.freeCashBalance, hide = state.hideBalances)} (Kantong tabungan: ${Formatters.rupiah(state.totalAllocatedSavings, hide = state.hideBalances)})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

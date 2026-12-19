@@ -2,9 +2,11 @@ package com.personal.lifeos.ai
 
 import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.calendar.GoogleCalendarBridge
+import com.personal.lifeos.data.local.AiMemoryEntity
 import com.personal.lifeos.data.local.TxSource
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.ui.util.Formatters
+import java.util.UUID
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,6 +28,7 @@ class AiToolExecutor(private val app: LifeOsApp) {
         val fin = handleGetFinanceSummary()
         val calTodo = handleGetTodosAndCalendar()
         val gym = handleGetGymSummary()
+        val memories = app.database.aiAndReceiptDao().getMemoriesSnapshot()
 
         val sb = StringBuilder()
         sb.appendLine("RINGKASAN DATA PENGGUNA SAAT INI:")
@@ -62,6 +65,12 @@ class AiToolExecutor(private val app: LifeOsApp) {
                 "Tidur ${gym.optInt("today_sleep_minutes")} menit (skor ${gym.optInt("today_sleep_score")}), " +
                 "Resting HR ${gym.optInt("today_resting_hr")} bpm, SpO2 ${gym.optInt("today_spo2")}%, Stres ${gym.optInt("today_stress")}."
         )
+        if (memories.isNotEmpty()) {
+            sb.appendLine("MEMORI PRIBADI PENGGUNA (Jangka Panjang):")
+            memories.take(12).forEach { m ->
+                sb.appendLine("- ${m.fact}")
+            }
+        }
         return sb.toString().trim()
     }
 
@@ -73,8 +82,50 @@ class AiToolExecutor(private val app: LifeOsApp) {
             "get_todos_and_calendar" -> handleGetTodosAndCalendar() to null
             "add_reminder" -> handleAddReminder(args)
             "get_gym_summary" -> handleGetGymSummary() to null
+            "complete_todo" -> handleCompleteTodo(args)
+            "modify_last_transaction" -> handleModifyLastTransaction(args)
+            "save_memory" -> handleSaveMemory(args)
             else -> JSONObject().put("error", "Unknown tool: $name") to null
         }
+    }
+
+    private suspend fun handleCompleteTodo(args: JSONObject): Pair<JSONObject, String?> {
+        val q = args.optString("title_query", "").trim().lowercase()
+        val active = app.productivityRepository.todos.first().filter { !it.isCompleted }
+        val match = active.firstOrNull { it.title.lowercase().contains(q) } ?: active.firstOrNull()
+            ?: return JSONObject().put("error", "Tidak ada tugas aktif yang cocok.") to null
+        app.productivityRepository.toggleTodoCompleted(match)
+        return JSONObject().put("status", "ok").put("completed", match.title) to "Selesai: ${match.title}"
+    }
+
+    private suspend fun handleModifyLastTransaction(args: JSONObject): Pair<JSONObject, String?> {
+        val latest = app.repository.getAllTransactionsSnapshot().firstOrNull()
+            ?: return JSONObject().put("error", "Belum ada transaksi untuk diubah.") to null
+        return when (args.optString("action").uppercase()) {
+            "DELETE" -> {
+                app.repository.deleteTransaction(latest.id)
+                JSONObject().put("status", "deleted").put("merchant", latest.merchant) to "Dihapus: ${latest.merchant}"
+            }
+            "CONVERT_TRANSFER" -> {
+                app.repository.convertToInternalTransfer(latest.id)
+                JSONObject().put("status", "converted_transfer") to "Diubah ke Transfer Internal"
+            }
+            "CONVERT_RECEIVABLE" -> {
+                val who = args.optString("person_or_note", latest.merchant).ifBlank { latest.merchant }
+                app.repository.updateTransaction(latest.copy(type = TxType.RECEIVABLE, merchant = who))
+                JSONObject().put("status", "converted_receivable").put("person", who) to "Talangan: $who"
+            }
+            else -> JSONObject().put("error", "Aksi tidak dikenal.") to null
+        }
+    }
+
+    private suspend fun handleSaveMemory(args: JSONObject): Pair<JSONObject, String?> {
+        val fact = args.optString("fact", "").trim()
+        if (fact.isEmpty()) return JSONObject().put("error", "Fakta kosong.") to null
+        app.database.aiAndReceiptDao().insertMemory(
+            AiMemoryEntity(id = UUID.randomUUID().toString(), fact = fact)
+        )
+        return JSONObject().put("status", "saved").put("fact", fact) to "Memori disimpan"
     }
 
     private suspend fun handleAddTransaction(args: JSONObject): Pair<JSONObject, String?> {

@@ -181,4 +181,27 @@ interface FinanceDao {
 
     @Query("DELETE FROM receivables WHERE id = :id")
     suspend fun deleteReceivableById(id: String)
+
+    // Auto-Belajar Merchant (Smart Rules)
+    @Query("SELECT * FROM merchant_rules")
+    suspend fun getAllMerchantRules(): List<MerchantRuleEntity>
+
+    @Query("SELECT * FROM merchant_rules WHERE merchantPattern = :pattern LIMIT 1")
+    suspend fun getMerchantRule(pattern: String): MerchantRuleEntity?
+
+    @Upsert
+    suspend fun upsertMerchantRule(rule: MerchantRuleEntity)
+
+    // Kantong Alokasi / Sinking Funds (Saving Goals)
+    @Query("SELECT * FROM saving_goals ORDER BY createdAtEpochMs ASC")
+    fun observeSavingGoals(): Flow<List<SavingGoalEntity>>
+
+    @Query("SELECT * FROM saving_goals ORDER BY createdAtEpochMs ASC")
+    suspend fun getSavingGoalsSnapshot(): List<SavingGoalEntity>
+
+    @Upsert
+    suspend fun upsertSavingGoal(goal: SavingGoalEntity)
+
+    @Query("DELETE FROM saving_goals WHERE id = :id")
+    suspend fun deleteSavingGoalById(id: String)
 }

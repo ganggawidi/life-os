@@ -360,6 +360,7 @@ object GeminiClient {
             "catat", "tambah", "buat", "bikin", "simpan", "masukkan", "input", "tulis",
             "ingatkan", "ingetin", "remind", "alarm", "jadwalkan", "jadwalin",
             "beli ", "bayar ", "jajan ", "topup", "top up", "isi saldo",
+            "ubah ", "ganti ", "hapus ", "selesaikan", "tandai ", "ingat ",
             "add ", "create ", "log ", "record "
         )
         return writeKeywords.any { lower.contains(it) }
@@ -729,7 +730,7 @@ object GeminiClient {
                                 .put("wallet_name", JSONObject().put("type", "STRING").put("description", "myBCA, BRImo, GoPay, OVO, DANA, Jago, SeaBank, wondr, atau Cash"))
                                 .put("target_wallet_name", JSONObject().put("type", "STRING").put("description", "Dompet tujuan jika type TRANSFER"))
                                 .put("amount", JSONObject().put("type", "NUMBER").put("description", "Nominal Rupiah"))
-                                .put("type", JSONObject().put("type", "STRING").put("enum", JSONArray().put("EXPENSE").put("INCOME").put("TRANSFER")))
+                                .put("type", JSONObject().put("type", "STRING").put("enum", JSONArray().put("EXPENSE").put("INCOME").put("TRANSFER").put("RECEIVABLE")))
                                 .put("category_id", JSONObject().put("type", "STRING").put("description", "cat_food, cat_transport, cat_bills, cat_shopping, cat_laundry, cat_personal_care, cat_health, cat_entertainment, cat_income, cat_other"))
                                 .put("merchant", JSONObject().put("type", "STRING"))
                                 .put("note", JSONObject().put("type", "STRING"))
@@ -799,6 +800,50 @@ object GeminiClient {
                 .put("name", "get_gym_summary")
                 .put("description", "Ambil ringkasan latihan Gym minggu ini, streak, langkah/kalori Huawei Watch Fit 4, dan target Gym.")
                 .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "complete_todo")
+                .put("description", "Tandai selesai tugas To-Do aktif yang judulnya cocok.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put("properties", JSONObject().put("title_query", JSONObject().put("type", "STRING")))
+                        .put("required", JSONArray().put("title_query"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "modify_last_transaction")
+                .put("description", "Ubah atau hapus transaksi keuangan paling terakhir (misal diubah jadi Talangan/Transfer atau dihapus).")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("action", JSONObject().put("type", "STRING").put("enum", JSONArray().put("CONVERT_RECEIVABLE").put("CONVERT_TRANSFER").put("DELETE")))
+                                .put("person_or_note", JSONObject().put("type", "STRING"))
+                        )
+                        .put("required", JSONArray().put("action"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "save_memory")
+                .put("description", "Simpan fakta atau preferensi pribadi pengguna ke memori jangka panjang AI.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put("properties", JSONObject().put("fact", JSONObject().put("type", "STRING")))
+                        .put("required", JSONArray().put("fact"))
+                )
         )
 
         return JSONArray().put(JSONObject().put("functionDeclarations", decls))

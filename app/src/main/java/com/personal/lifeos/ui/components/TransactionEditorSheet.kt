@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -28,18 +29,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.personal.lifeos.data.local.CategoryEntity
+import com.personal.lifeos.data.local.ReceiptLineItemEntity
 import com.personal.lifeos.data.local.TransactionEntity
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.data.local.WalletEntity
 import com.personal.lifeos.ui.util.Formatters
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -48,13 +56,31 @@ fun TransactionEditorSheet(
     wallets: List<WalletEntity>,
     categories: List<CategoryEntity>,
     onDismiss: () -> Unit,
-    onSaveNew: (walletId: String, targetWalletId: String?, categoryId: String, amount: Long, type: String, merchant: String, note: String) -> Unit,
+    onSaveNew: (walletId: String, targetWalletId: String?, categoryId: String, amount: Long, type: String, merchant: String, note: String, occurredAt: Long) -> Unit,
     onUpdateExisting: (TransactionEntity) -> Unit,
-    onDeleteExisting: (String) -> Unit
+    onDeleteExisting: (String) -> Unit,
+    loadReceiptItems: (suspend (String) -> List<ReceiptLineItemEntity>)? = null
 ) {
     if (wallets.isEmpty()) return
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val zone = ZoneId.systemDefault()
+    val initInstant = Instant.ofEpochMilli(existing?.occurredAt ?: System.currentTimeMillis()).atZone(zone)
+
+    var pickedDate by remember(existing) { mutableStateOf(initInstant.toLocalDate()) }
+    var pickedTime by remember(existing) { mutableStateOf(initInstant.toLocalTime().withSecond(0).withNano(0)) }
+    var showDateModal by remember { mutableStateOf(false) }
+    var showTimeModal by remember { mutableStateOf(false) }
+    var receiptItems by remember(existing) { mutableStateOf<List<ReceiptLineItemEntity>>(emptyList()) }
+
+    LaunchedEffect(existing?.id) {
+        val txId = existing?.id
+        if (txId != null && loadReceiptItems != null) {
+            receiptItems = runCatching { loadReceiptItems(txId) }.getOrDefault(emptyList())
+        } else {
+            receiptItems = emptyList()
+        }
+    }
 
     var selectedType by remember(existing) { mutableStateOf(existing?.type ?: TxType.EXPENSE) }
     var selectedWalletId by remember(existing) { mutableStateOf(existing?.walletId ?: wallets.first().id) }
@@ -137,6 +163,24 @@ fun TransactionEditorSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            Spacer(Modifier.height(8.dp))
+            val dateFmt = remember { DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", Locale("id", "ID")) }
+            val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { showDateModal = true },
+                    modifier = Modifier.weight(1.3f)
+                ) {
+                    Text(pickedDate.format(dateFmt))
+                }
+                OutlinedButton(
+                    onClick = { showTimeModal = true },
+                    modifier = Modifier.weight(0.9f)
+                ) {
+                    Text(pickedTime.format(timeFmt))
+                }
+            }
 
             Spacer(Modifier.height(10.dp))
 
@@ -239,6 +283,37 @@ fun TransactionEditorSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            if (receiptItems.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Rincian Barang Struk (${receiptItems.size} item)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    receiptItems.forEachIndexed { idx, item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${item.itemName} (${item.quantity}x)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = Formatters.rupiah(item.subtotal),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                        if (idx < receiptItems.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+            }
+
             if (existing?.rawNotification != null) {
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -288,6 +363,7 @@ fun TransactionEditorSheet(
                         val cleanMerchant = merchant.trim().ifBlank {
                             if (selectedType == TxType.TRANSFER) "Transfer Internal" else "Transaksi"
                         }
+                        val chosenEpochMs = combineLocalDateTimeToEpochMs(pickedDate, pickedTime)
                         if (existing == null) {
                             onSaveNew(
                                 selectedWalletId,
@@ -296,7 +372,8 @@ fun TransactionEditorSheet(
                                 parsedAmount,
                                 selectedType,
                                 cleanMerchant,
-                                note.trim()
+                                note.trim(),
+                                chosenEpochMs
                             )
                         } else {
                             onUpdateExisting(
@@ -307,7 +384,8 @@ fun TransactionEditorSheet(
                                     amount = parsedAmount,
                                     type = selectedType,
                                     merchant = cleanMerchant,
-                                    note = note.trim()
+                                    note = note.trim(),
+                                    occurredAt = chosenEpochMs
                                 )
                             )
                         }
@@ -321,5 +399,20 @@ fun TransactionEditorSheet(
             }
             Spacer(Modifier.height(20.dp))
         }
+    }
+
+    if (showDateModal) {
+        CleanDatePickerModal(
+            initialDate = pickedDate,
+            onDismiss = { showDateModal = false },
+            onDateSelected = { pickedDate = it }
+        )
+    }
+    if (showTimeModal) {
+        CleanTimePickerModal(
+            initialTime = pickedTime,
+            onDismiss = { showTimeModal = false },
+            onTimeSelected = { pickedTime = it }
+        )
     }
 }

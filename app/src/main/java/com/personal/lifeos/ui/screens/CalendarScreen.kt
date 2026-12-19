@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +40,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -89,9 +93,12 @@ fun CalendarScreen(
     onToggleTodo: (TodoEntity) -> Unit,
     onCompleteReminder: (ReminderEntity) -> Unit,
     onOpenGymTab: () -> Unit,
-    onDeleteCalendarEvent: (Long) -> Unit
+    onDeleteCalendarEvent: (Long) -> Unit,
+    onUpdateCalendarEvent: (eventId: Long, title: String, description: String, location: String, startMs: Long, endMs: Long) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     val zone = ZoneId.systemDefault()
+    var showHourlyTimeline by remember { mutableStateOf(false) }
+    var editingCalEvent by remember { mutableStateOf<DeviceCalendarEvent?>(null) }
     val monthFormatter = remember { DateTimeFormatter.ofPattern("MMMM yyyy", Locale("id", "ID")) }
     val selectedDayFormatter = remember { DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale("id", "ID")) }
 
@@ -294,14 +301,98 @@ fun CalendarScreen(
         // Unified Daily Timeline
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = state.selectedDate.format(selectedDayFormatter)
-                        .replaceFirstChar { it.titlecase(Locale("id", "ID")) },
-                    style = MaterialTheme.typography.titleMedium
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = state.selectedDate.format(selectedDayFormatter)
+                            .replaceFirstChar { it.titlecase(Locale("id", "ID")) },
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SingleChoiceSegmentedButtonRow {
+                        SegmentedButton(
+                            selected = !showHourlyTimeline,
+                            onClick = { showHourlyTimeline = false },
+                            shape = SegmentedButtonDefaults.itemShape(0, 2)
+                        ) { Text("Daftar", style = MaterialTheme.typography.labelSmall) }
+                        SegmentedButton(
+                            selected = showHourlyTimeline,
+                            onClick = { showHourlyTimeline = true },
+                            shape = SegmentedButtonDefaults.itemShape(1, 2)
+                        ) { Text("Timeline Jam", style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
 
-                if (dayEvents.isEmpty() && dayTodos.isEmpty() && dayReminders.isEmpty() && dayScheduledWorkouts.isEmpty() && dayCompletedWorkouts.isEmpty() && dayWatchWorkouts.isEmpty()) {
+                if (showHourlyTimeline) {
+                    val allDayEvents = dayEvents.filter { it.allDay }
+                    allDayEvents.forEach { ev ->
+                        Text(
+                            text = "[Seharian] ${ev.title}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { editingCalEvent = ev }
+                                .padding(vertical = 4.dp)
+                        )
+                    }
+                    (6..22).forEach { hr ->
+                        val slotEvents = dayEvents.filter { !it.allDay && Instant.ofEpochMilli(it.startMs).atZone(zone).hour == hr }
+                        val slotTodos = dayTodos.filter { t ->
+                            t.timeBlockStartEpochMs != null && Instant.ofEpochMilli(t.timeBlockStartEpochMs).atZone(zone).hour == hr
+                        }
+                        val slotRems = dayReminders.filter { r ->
+                            Instant.ofEpochMilli(r.triggerAtEpochMs).atZone(zone).hour == hr
+                        }
+                        val hasItems = slotEvents.isNotEmpty() || slotTodos.isNotEmpty() || slotRems.isNotEmpty()
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Text(
+                                text = "%02d:00".format(hr),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (hasItems) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 10.dp, top = 2.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (!hasItems) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(top = 8.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    )
+                                } else {
+                                    slotEvents.forEach { ev ->
+                                        Text(
+                                            text = "${Formatters.timeOnly(ev.startMs)}–${Formatters.timeOnly(ev.endMs)} · ${ev.title} (Kalender)",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            modifier = Modifier.clickable { editingCalEvent = ev }.padding(vertical = 2.dp)
+                                        )
+                                    }
+                                    slotTodos.forEach { td ->
+                                        Text(
+                                            text = "${Formatters.timeOnly(td.timeBlockStartEpochMs!!)} (${td.timeBlockDurationMinutes}m) · [To-Do] ${td.title}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.padding(vertical = 2.dp)
+                                        )
+                                    }
+                                    slotRems.forEach { rm ->
+                                        Text(
+                                            text = "${Formatters.timeOnly(rm.triggerAtEpochMs)} · [Reminder] ${rm.title}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (dayEvents.isEmpty() && dayTodos.isEmpty() && dayReminders.isEmpty() && dayScheduledWorkouts.isEmpty() && dayCompletedWorkouts.isEmpty() && dayWatchWorkouts.isEmpty()) {
                     Text(
                         text = "Tidak ada agenda, time-block To-Do, pengingat, atau jadwal Gym pada tanggal ini.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -368,10 +459,13 @@ fun CalendarScreen(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
                     }
-                    // 1. Google Calendar Events
+                    // 1. Google Calendar Events (Ketuk untuk Edit)
                     dayEvents.forEach { ev ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { editingCalEvent = ev }
+                                .padding(vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -450,6 +544,83 @@ fun CalendarScreen(
                     }
                 }
             }
+        }
+    }
+
+    editingCalEvent?.let { ev ->
+        val initStart = Instant.ofEpochMilli(ev.startMs).atZone(zone)
+        val initEnd = Instant.ofEpochMilli(ev.endMs).atZone(zone)
+        var titleStr by remember(ev) { mutableStateOf(ev.title) }
+        var locStr by remember(ev) { mutableStateOf(ev.location) }
+        var descStr by remember(ev) { mutableStateOf(ev.description) }
+        var evDate by remember(ev) { mutableStateOf(initStart.toLocalDate()) }
+        var startTime by remember(ev) { mutableStateOf(initStart.toLocalTime()) }
+        var endTime by remember(ev) { mutableStateOf(initEnd.toLocalTime()) }
+        var showDateModal by remember { mutableStateOf(false) }
+        var showStartModal by remember { mutableStateOf(false) }
+        var showEndModal by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { editingCalEvent = null },
+            title = { Text("Edit Jadwal Google Calendar") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = titleStr,
+                        onValueChange = { titleStr = it },
+                        label = { Text("Judul Acara") },
+                        singleLine = true
+                    )
+                    OutlinedButton(onClick = { showDateModal = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Tanggal: $evDate")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { showStartModal = true }, modifier = Modifier.weight(1f)) {
+                            Text("Mulai %02d:%02d".format(startTime.hour, startTime.minute))
+                        }
+                        OutlinedButton(onClick = { showEndModal = true }, modifier = Modifier.weight(1f)) {
+                            Text("Selesai %02d:%02d".format(endTime.hour, endTime.minute))
+                        }
+                    }
+                    OutlinedTextField(
+                        value = locStr,
+                        onValueChange = { locStr = it },
+                        label = { Text("Lokasi (Opsional)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = descStr,
+                        onValueChange = { descStr = it },
+                        label = { Text("Catatan / Deskripsi") },
+                        maxLines = 3
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (titleStr.isNotBlank()) {
+                            val sMs = combineLocalDateTimeToEpochMs(evDate, startTime)
+                            val eMs = combineLocalDateTimeToEpochMs(evDate, endTime).coerceAtLeast(sMs + 1_800_000L)
+                            onUpdateCalendarEvent(ev.eventId, titleStr, descStr, locStr, sMs, eMs)
+                            editingCalEvent = null
+                        }
+                    }
+                ) { Text("Simpan ke Google") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingCalEvent = null }) { Text("Batal") }
+            }
+        )
+
+        if (showDateModal) {
+            CleanDatePickerModal(initialDate = evDate, onDismiss = { showDateModal = false }, onDateSelected = { evDate = it })
+        }
+        if (showStartModal) {
+            CleanTimePickerModal(initialTime = startTime, onDismiss = { showStartModal = false }, onTimeSelected = { startTime = it })
+        }
+        if (showEndModal) {
+            CleanTimePickerModal(initialTime = endTime, onDismiss = { showEndModal = false }, onTimeSelected = { endTime = it })
         }
     }
 }

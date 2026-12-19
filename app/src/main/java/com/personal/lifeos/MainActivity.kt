@@ -98,6 +98,7 @@ import com.personal.lifeos.ui.components.TransactionEditorSheet
 import com.personal.lifeos.ui.screens.AiAssistantScreen
 import com.personal.lifeos.ui.screens.CalendarEventCreatorSheet
 import com.personal.lifeos.ui.screens.CalendarScreen
+import com.personal.lifeos.ui.screens.FinanceAnalyticsScreen
 import com.personal.lifeos.ui.screens.GymScreen
 import com.personal.lifeos.ui.screens.LedgerScreen
 import com.personal.lifeos.ui.screens.NoteEditorSheet
@@ -425,7 +426,7 @@ class MainActivity : ComponentActivity() {
                     floatingActionButton = {
                         val showFab = !showSettingsPage &&
                             !showAiPage &&
-                            !(selectedTab == 1 && financeSubTab == 1) &&
+                            !(selectedTab == 1 && financeSubTab != 0) &&
                             selectedTab != 4
                         if (showFab) {
                             FloatingActionButton(
@@ -607,32 +608,39 @@ class MainActivity : ComponentActivity() {
                                         SegmentedButton(
                                             selected = financeSubTab == 0,
                                             onClick = { financeSubTab = 0 },
-                                            shape = SegmentedButtonDefaults.itemShape(0, 2)
+                                            shape = SegmentedButtonDefaults.itemShape(0, 3)
                                         ) { Text("Mutasi") }
                                         SegmentedButton(
                                             selected = financeSubTab == 1,
                                             onClick = { financeSubTab = 1 },
-                                            shape = SegmentedButtonDefaults.itemShape(1, 2)
-                                        ) { Text("Dompet & Budget") }
+                                            shape = SegmentedButtonDefaults.itemShape(1, 3)
+                                        ) { Text("Dompet") }
+                                        SegmentedButton(
+                                            selected = financeSubTab == 2,
+                                            onClick = { financeSubTab = 2 },
+                                            shape = SegmentedButtonDefaults.itemShape(2, 3)
+                                        ) { Text("Analitik") }
                                     }
-                                    if (financeSubTab == 0) {
-                                        LedgerScreen(
+                                    when (financeSubTab) {
+                                        0 -> LedgerScreen(
                                             state = finState,
                                             onSearchChange = financeViewModel::setSearchQuery,
                                             onTypeFilterChange = financeViewModel::setTypeFilter,
                                             onWalletFilterChange = financeViewModel::setWalletFilter,
                                             onEditTransaction = { editingTx = it }
                                         )
-                                    } else {
-                                        WalletsBudgetScreen(
+                                        1 -> WalletsBudgetScreen(
                                             state = finState,
                                             onEditWalletBalance = { editingWallet = it },
                                             onAddCustomWallet = financeViewModel::addCustomWallet,
                                             onUpdateCategoryBudget = financeViewModel::updateCategoryBudget,
                                             onUpdateSavingsTarget = financeViewModel::setSavingsTarget,
                                             onSettleReceivable = financeViewModel::settleReceivable,
-                                            onDeleteReceivable = financeViewModel::deleteReceivable
+                                            onDeleteReceivable = financeViewModel::deleteReceivable,
+                                            onSaveSavingGoal = financeViewModel::saveSavingGoal,
+                                            onDeleteSavingGoal = financeViewModel::deleteSavingGoal
                                         )
+                                        else -> FinanceAnalyticsScreen(state = finState)
                                     }
                                 }
                                 2 -> Column(modifier = Modifier.fillMaxSize()) {
@@ -659,7 +667,11 @@ class MainActivity : ComponentActivity() {
                                             onSelectProject = productivityViewModel::setSelectedProject,
                                             onToggleTodo = productivityViewModel::toggleTodo,
                                             onToggleSubtask = productivityViewModel::toggleSubtask,
-                                            onEditTodo = { editingTodo = it }
+                                            onEditTodo = { editingTodo = it },
+                                            onToggleHabit = productivityViewModel::toggleHabitToday,
+                                            onAddHabit = productivityViewModel::addHabit,
+                                            onStartFocus = { title -> productivityViewModel.startFocusTimer(title) },
+                                            onStopFocus = productivityViewModel::stopFocusTimer
                                         )
                                     } else {
                                         NotesScreen(
@@ -668,7 +680,8 @@ class MainActivity : ComponentActivity() {
                                             onSelectFolder = productivityViewModel::setNoteFolderFilter,
                                             onEditNote = { editingNote = it },
                                             onTogglePin = productivityViewModel::toggleNotePin,
-                                            onConvertToTodo = productivityViewModel::convertNoteToTodo
+                                            onConvertToTodo = productivityViewModel::convertNoteToTodo,
+                                            onToggleChecklistLine = productivityViewModel::toggleNoteChecklistLine
                                         )
                                     }
                                 }
@@ -710,7 +723,8 @@ class MainActivity : ComponentActivity() {
                                             onToggleTodo = productivityViewModel::toggleTodo,
                                             onCompleteReminder = { productivityViewModel.completeReminder(it.id) },
                                             onOpenGymTab = { selectedTab = 4 },
-                                            onDeleteCalendarEvent = productivityViewModel::deleteGoogleCalendarEvent
+                                            onDeleteCalendarEvent = productivityViewModel::deleteGoogleCalendarEvent,
+                                            onUpdateCalendarEvent = productivityViewModel::updateGoogleCalendarEvent
                                         )
                                     } else {
                                         ReminderScreen(
@@ -770,7 +784,8 @@ class MainActivity : ComponentActivity() {
                         },
                         onSaveNew = financeViewModel::saveNewTransaction,
                         onUpdateExisting = financeViewModel::updateExistingTransaction,
-                        onDeleteExisting = financeViewModel::deleteTransaction
+                        onDeleteExisting = financeViewModel::deleteTransaction,
+                        loadReceiptItems = financeViewModel::getReceiptItemsForTransaction
                     )
                 }
 

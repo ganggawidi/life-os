@@ -6,6 +6,7 @@ import com.personal.lifeos.data.local.GymCalculator
 import com.personal.lifeos.data.local.GymDao
 import com.personal.lifeos.data.local.GymGoalEntity
 import com.personal.lifeos.data.local.LifeOsDatabase
+import com.personal.lifeos.data.local.NutritionLogEntity
 import com.personal.lifeos.data.local.TemplateExerciseCodec
 import com.personal.lifeos.data.local.TemplateExerciseItem
 import com.personal.lifeos.data.local.WearableActivityEntity
@@ -34,6 +35,7 @@ class GymRepository(private val dao: GymDao) {
     val goals: Flow<List<GymGoalEntity>> = dao.observeGoals()
     val dailyHealthSummaries: Flow<List<DailyHealthSummaryEntity>> = dao.observeDailyHealthSummaries()
     val wearableActivities: Flow<List<WearableActivityEntity>> = dao.observeWearableActivities()
+    val nutritionLogs: Flow<List<NutritionLogEntity>> = dao.observeNutritionLogs()
 
     suspend fun ensureSeeded() {
         dao.insertTemplatesIgnore(LifeOsDatabase.DEFAULT_WORKOUT_TEMPLATES)
@@ -293,5 +295,22 @@ class GymRepository(private val dao: GymDao) {
         if (items.isNotEmpty()) {
             dao.upsertWearableActivities(items)
         }
+    }
+
+    suspend fun addNutritionLog(foodName: String, caloriesKcal: Int, proteinGrams: Int) {
+        val todayIso = LocalDate.now(ZoneId.systemDefault()).toString()
+        dao.upsertNutritionLog(
+            NutritionLogEntity(
+                id = UUID.randomUUID().toString(),
+                dateIso = todayIso,
+                foodName = foodName.trim().ifBlank { "Makanan" },
+                caloriesKcal = caloriesKcal.coerceAtLeast(0),
+                proteinGrams = proteinGrams.coerceAtLeast(0)
+            )
+        )
+    }
+
+    suspend fun deleteNutritionLog(id: String) {
+        dao.deleteNutritionLogById(id)
     }
 }

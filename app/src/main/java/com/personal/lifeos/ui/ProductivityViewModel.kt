@@ -18,6 +18,8 @@ import com.personal.lifeos.data.local.TodoEntity
 import com.personal.lifeos.data.local.TxSource
 import com.personal.lifeos.data.local.TxType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +33,13 @@ import java.time.YearMonth
 import java.time.ZoneId
 
 enum class TodoSection { TODAY, UPCOMING, INBOX, COMPLETED }
+
+data class HabitUiItem(
+    val id: String,
+    val title: String,
+    val isDoneToday: Boolean,
+    val streakDays: Int
+)
 
 data class ProductivityUiState(
     val allTodos: List<TodoEntity> = emptyList(),
@@ -50,6 +59,9 @@ data class ProductivityUiState(
     val visibleNotes: List<NoteEntity> = emptyList(),
     val noteFolderFilter: String = "ALL",
     val noteSearchQuery: String = "",
+    val habits: List<HabitUiItem> = emptyList(),
+    val focusTaskTitle: String? = null,
+    val focusRemainingSeconds: Int = 0,
     val feedbackMessage: String? = null
 )
 
@@ -63,6 +75,8 @@ private data class ProdFilter(
     val hasCalPerm: Boolean = false,
     val noteFolder: String = "ALL",
     val noteQuery: String = "",
+    val focusTitle: String? = null,
+    val focusSeconds: Int = 0,
     val feedback: String? = null
 )
 
@@ -76,14 +90,30 @@ class ProductivityViewModel(
         ProdFilter(hasCalPerm = GoogleCalendarBridge.hasReadPermission(appContext))
     )
 
+    private var focusJob: Job? = null
+
     val uiState: StateFlow<ProductivityUiState> = combine(
         prodRepo.todos,
         prodRepo.reminders,
         prodRepo.notes,
+        combine(prodRepo.habits, prodRepo.habitCompletions) { h, c -> h to c },
         filter
-    ) { todos, reminders, notesList, f ->
+    ) { todos, reminders, notesList, habitsPair, f ->
+        val (habitEntities, completionEntities) = habitsPair
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
+        val todayIso = today.toString()
+        val completedKeys = completionEntities.map { "${it.habitId}_${it.dateIso}" }.toHashSet()
+        val habitUiList = habitEntities.map { h ->
+            val doneToday = completedKeys.contains("${h.id}_$todayIso")
+            var streak = 0
+            var cursor = if (doneToday) today else today.minusDays(1)
+            while (completedKeys.contains("${h.id}_$cursor")) {
+                streak++
+                cursor = cursor.minusDays(1)
+            }
+            HabitUiItem(id = h.id, title = h.title, isDoneToday = doneToday, streakDays = streak)
+        }
 
         val defaultProjects = setOf("Pribadi", "Kerja", "Keuangan", "Kesehatan")
         val allProjects = (defaultProjects + todos.map { it.project }).filter { it.isNotBlank() }.sorted()
@@ -148,12 +178,16 @@ class ProductivityViewModel(
             visibleNotes = filteredNotes,
             noteFolderFilter = f.noteFolder,
             noteSearchQuery = f.noteQuery,
+            habits = habitUiList,
+            focusTaskTitle = f.focusTitle,
+            focusRemainingSeconds = f.focusSeconds,
             feedbackMessage = f.feedback
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProductivityUiState())
 
     init {
         refreshCalendarEvents()
+        viewModelScope.launch { prodRepo.ensureHabitsSeeded() }
     }
 
     fun clearFeedback() {
@@ -256,6 +290,27 @@ class ProductivityViewModel(
                 refreshCalendarEvents()
             }.onFailure { err ->
                 filter.value = filter.value.copy(feedback = err.message ?: "Gagal menghapus event.")
+            }
+        }
+    }
+
+    fun updateGoogleCalendarEvent(
+        eventId: Long,
+        title: String,
+        description: String,
+        location: String,
+        startMs: Long,
+        endMs: Long
+    ) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                GoogleCalendarBridge.updateEvent(appContext, eventId, title, description, location, startMs, endMs)
+            }
+            res.onSuccess {
+                filter.value = filter.value.copy(feedback = "Jadwal Google Calendar diperbarui.")
+                refreshCalendarEvents()
+            }.onFailure { err ->
+                filter.value = filter.value.copy(feedback = err.message ?: "Gagal mengedit event.")
             }
         }
     }
@@ -423,6 +478,61 @@ class ProductivityViewModel(
             )
             filter.value = filter.value.copy(feedback = "Catatan '${note.title}' dijadikan To-Do Hari Ini.")
         }
+    }
+
+    fun toggleNoteChecklistLine(note: NoteEntity, lineIndex: Int) {
+        viewModelScope.launch {
+            prodRepo.toggleNoteChecklistLine(note, lineIndex)
+        }
+    }
+
+    // Habit Tracker & Focus Pomodoro Timer
+    fun toggleHabitToday(habitId: String) {
+        viewModelScope.launch {
+            val todayIso = LocalDate.now(ZoneId.systemDefault()).toString()
+            prodRepo.toggleHabitToday(habitId, todayIso)
+        }
+    }
+
+    fun addHabit(title: String) {
+        viewModelScope.launch {
+            prodRepo.addHabit(title)
+        }
+    }
+
+    fun deleteHabit(habitId: String) {
+        viewModelScope.launch {
+            prodRepo.deleteHabit(habitId)
+        }
+    }
+
+    fun startFocusTimer(taskTitle: String, minutes: Int = 25) {
+        focusJob?.cancel()
+        filter.value = filter.value.copy(
+            focusTitle = taskTitle,
+            focusSeconds = minutes * 60
+        )
+        focusJob = viewModelScope.launch {
+            while (true) {
+                delay(1_000L)
+                val rem = filter.value.focusSeconds - 1
+                if (rem <= 0) {
+                    filter.value = filter.value.copy(
+                        focusTitle = null,
+                        focusSeconds = 0,
+                        feedback = "Sesi Fokus selesai untuk: $taskTitle"
+                    )
+                    break
+                } else {
+                    filter.value = filter.value.copy(focusSeconds = rem)
+                }
+            }
+        }
+    }
+
+    fun stopFocusTimer() {
+        focusJob?.cancel()
+        filter.value = filter.value.copy(focusTitle = null, focusSeconds = 0)
     }
 
     class Factory(private val app: LifeOsApp) : ViewModelProvider.Factory {

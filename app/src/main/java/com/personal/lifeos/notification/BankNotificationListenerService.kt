@@ -214,16 +214,48 @@ class BankNotificationListenerService : NotificationListenerService() {
                 return@launch
             }
 
+            val learnedRule = app.repository.resolveLearnedMerchantRule(parsed.merchant, parsed.rawText)
+            val effectiveCategory = learnedRule?.preferredCategoryId ?: parsed.categoryId
+            val effectiveType = if (learnedRule != null && learnedRule.preferredType in setOf(TxType.EXPENSE, TxType.INCOME, TxType.RECEIVABLE)) {
+                learnedRule.preferredType
+            } else parsed.type
+            val effectiveTargetWallet = if (learnedRule?.preferredType == TxType.TRANSFER && learnedRule.preferredTargetWalletId != parsed.walletId) {
+                learnedRule.preferredTargetWalletId
+            } else null
+            val finalType = if (effectiveTargetWallet != null) TxType.TRANSFER else effectiveType
+
             val saved = app.repository.addTransaction(
                 walletId = parsed.walletId,
-                categoryId = parsed.categoryId,
+                targetWalletId = effectiveTargetWallet,
+                categoryId = if (finalType == TxType.TRANSFER) "cat_transfer" else effectiveCategory,
                 amount = parsed.amount,
-                type = parsed.type,
+                type = finalType,
                 merchant = parsed.merchant,
                 source = TxSource.NOTIF_AUTO,
                 rawNotification = parsed.rawText,
                 occurredAt = parsed.receivedAtMs
             )
+
+            // Auto-Match Bill Radar: jika ada tagihan aktif yang cocok nominal & dompet/namanya, majukan otomatis!
+            if (saved.type == TxType.EXPENSE) {
+                runCatching {
+                    val activeBills = app.database.productivityDao().getActiveRemindersSnapshot().filter { it.isBill }
+                    val hay = "${saved.merchant} ${parsed.rawText}".lowercase()
+                    val matchedBill = activeBills.firstOrNull { bill ->
+                        val bAmt = bill.billAmount ?: 0L
+                        val tolerance = maxOf(2_500L, bAmt / 20L)
+                        val amountClose = bAmt > 0L && kotlin.math.abs(bAmt - saved.amount) <= tolerance
+                        val walletOk = bill.billWalletId == null || bill.billWalletId == saved.walletId
+                        val titleWords = bill.title.lowercase().split(' ').filter { it.length >= 3 }
+                        val nameMatch = titleWords.isNotEmpty() && titleWords.any { hay.contains(it) }
+                        (amountClose && walletOk && (nameMatch || bill.billWalletId == saved.walletId))
+                    }
+                    if (matchedBill != null) {
+                        app.productivityRepository.completeOrAdvanceReminder(matchedBill.id)
+                        appendLog("Bill Radar lunas otomatis: ${matchedBill.title}")
+                    }
+                }
+            }
 
             appendLog("Tercatat: ${parsed.walletDisplayName} ${Formatters.rupiah(parsed.amount)} (${parsed.merchant})")
 

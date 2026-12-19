@@ -10,7 +10,9 @@ import com.personal.lifeos.data.FinanceRepository
 import com.personal.lifeos.data.NotionCsvImporter
 import com.personal.lifeos.data.local.AppPreferences
 import com.personal.lifeos.data.local.CategoryEntity
+import com.personal.lifeos.data.local.ReceiptLineItemEntity
 import com.personal.lifeos.data.local.ReceivableEntity
+import com.personal.lifeos.data.local.SavingGoalEntity
 import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.ThemeModePref
 import com.personal.lifeos.data.local.TransactionEntity
@@ -64,6 +66,12 @@ data class FinanceUiState(
     val safeToSpendToday: Long = 0L,
     val receivables: List<ReceivableEntity> = emptyList(),
     val unsettledReceivableTotal: Long = 0L,
+    val savingGoals: List<SavingGoalEntity> = emptyList(),
+    val totalAllocatedSavings: Long = 0L,
+    val freeCashBalance: Long = 0L,
+    val lastMonthExpense: Long = 0L,
+    val dailyExpenseLast7Days: List<Pair<String, Long>> = emptyList(),
+    val topMerchantsThisMonth: List<Pair<String, Long>> = emptyList(),
     val burnRateWarningBanner: String? = null,
     val statusBannerMessage: String? = null,
     val pendingCsvPreview: PendingCsvPreview? = null,
@@ -103,12 +111,12 @@ class FinanceViewModel(
     ) { h, s, w, m, t -> PrefSnapshot(h, s, w, m, t) }
 
     val uiState: StateFlow<FinanceUiState> = combine(
-        repository.wallets,
-        repository.categories,
+        combine(repository.wallets, repository.categories, repository.savingGoals) { w, c, g -> Triple(w, c, g) },
         combine(repository.transactions, repository.skippedNotifications, repository.receivables) { t, s, r -> Triple(t, s, r) },
         prefFlow,
         filters
-    ) { wallets, categories, txSkippedRec, prefSnap, f ->
+    ) { walletCatGoals, txSkippedRec, prefSnap, f ->
+        val (wallets, categories, savingGoalsList) = walletCatGoals
         val (txs, skippedNotifs, receivablesList) = txSkippedRec
         val hide = prefSnap.hideBalances
         val savingsTarget = prefSnap.savingsTarget
@@ -118,6 +126,7 @@ class FinanceViewModel(
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val nowYm = YearMonth.now(zone)
+        val prevYm = nowYm.minusMonths(1)
         val weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val weekEnd = weekStart.plusDays(6)
         val remainingDays = (nowYm.lengthOfMonth() - today.dayOfMonth + 1).coerceAtLeast(1)
@@ -125,8 +134,11 @@ class FinanceViewModel(
         var dExpense = 0L
         var wExpense = 0L
         var mExpense = 0L
+        var prevMExpense = 0L
         var mIncome = 0L
         val catSpend = mutableMapOf<String, Long>()
+        val dayMap = mutableMapOf<LocalDate, Long>()
+        val merchantSpend = mutableMapOf<String, Long>()
 
         for (tx in txs) {
             val txDate = Instant.ofEpochMilli(tx.occurredAt).atZone(zone).toLocalDate()
@@ -134,14 +146,34 @@ class FinanceViewModel(
             if (tx.type == TxType.EXPENSE) {
                 if (txDate == today) dExpense += tx.amount
                 if (!txDate.isBefore(weekStart) && !txDate.isAfter(weekEnd)) wExpense += tx.amount
+                if (!txDate.isBefore(today.minusDays(6)) && !txDate.isAfter(today)) {
+                    dayMap[txDate] = (dayMap[txDate] ?: 0L) + tx.amount
+                }
                 if (ym == nowYm) {
                     mExpense += tx.amount
                     catSpend[tx.categoryId] = (catSpend[tx.categoryId] ?: 0L) + tx.amount
+                    val mKey = tx.merchant.trim().ifBlank { "Lainnya" }
+                    merchantSpend[mKey] = (merchantSpend[mKey] ?: 0L) + tx.amount
+                } else if (ym == prevYm) {
+                    prevMExpense += tx.amount
                 }
             } else if (tx.type == TxType.INCOME && ym == nowYm) {
                 mIncome += tx.amount
             }
         }
+
+        val dayFmt = java.time.format.DateTimeFormatter.ofPattern("EEE", java.util.Locale("id", "ID"))
+        val last7Days = (6 downTo 0).map { offset ->
+            val d = today.minusDays(offset.toLong())
+            d.format(dayFmt) to (dayMap[d] ?: 0L)
+        }
+        val topMerchants = merchantSpend.entries
+            .sortedByDescending { it.value }
+            .take(5)
+            .map { it.key to it.value }
+
+        val totalAllocated = savingGoalsList.sumOf { it.allocatedAmount }
+        val freeCash = totalBal - totalAllocated
 
         val totalBudget = categories.filter { it.type == TxType.EXPENSE }.sumOf { it.monthlyBudget }
         val disposable = (totalBal - savingsTarget).coerceAtLeast(0L)
@@ -200,6 +232,12 @@ class FinanceViewModel(
             safeToSpendToday = safeToday,
             receivables = receivablesList,
             unsettledReceivableTotal = unsettledTotal,
+            savingGoals = savingGoalsList,
+            totalAllocatedSavings = totalAllocated,
+            freeCashBalance = freeCash,
+            lastMonthExpense = prevMExpense,
+            dailyExpenseLast7Days = last7Days,
+            topMerchantsThisMonth = topMerchants,
             burnRateWarningBanner = burnWarning,
             statusBannerMessage = f.message,
             pendingCsvPreview = f.csvPreview,
@@ -267,7 +305,8 @@ class FinanceViewModel(
         amount: Long,
         type: String,
         merchant: String,
-        note: String
+        note: String,
+        occurredAt: Long = System.currentTimeMillis()
     ) {
         viewModelScope.launch {
             val saved = repository.addTransaction(
@@ -277,7 +316,8 @@ class FinanceViewModel(
                 amount = amount,
                 type = type,
                 merchant = merchant,
-                note = note
+                note = note,
+                occurredAt = occurredAt
             )
             if (saved.type == TxType.EXPENSE) {
                 AutoFinanceNotifier.checkAndNotifyBurnRate(app)
@@ -449,6 +489,29 @@ class FinanceViewModel(
     fun deleteReceivable(receivableId: String) {
         viewModelScope.launch {
             repository.deleteReceivableOnly(receivableId)
+        }
+    }
+
+    suspend fun getReceiptItemsForTransaction(txId: String): List<ReceiptLineItemEntity> {
+        return app.database.aiAndReceiptDao().getLineItemsForTransaction(txId)
+    }
+
+    fun saveSavingGoal(
+        existingId: String?,
+        title: String,
+        targetAmount: Long,
+        allocatedAmount: Long,
+        linkedWalletId: String
+    ) {
+        viewModelScope.launch {
+            repository.saveSavingGoal(existingId, title, targetAmount, allocatedAmount, linkedWalletId)
+            filters.value = filters.value.copy(message = "Kantong tabungan diperbarui.")
+        }
+    }
+
+    fun deleteSavingGoal(id: String) {
+        viewModelScope.launch {
+            repository.deleteSavingGoal(id)
         }
     }
 

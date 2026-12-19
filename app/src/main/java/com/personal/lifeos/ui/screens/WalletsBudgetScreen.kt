@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.personal.lifeos.data.local.CategoryEntity
 import com.personal.lifeos.data.local.ReceivableEntity
+import com.personal.lifeos.data.local.SavingGoalEntity
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.data.local.WalletEntity
 import com.personal.lifeos.ui.FinanceUiState
@@ -51,12 +52,16 @@ fun WalletsBudgetScreen(
     onUpdateCategoryBudget: (CategoryEntity, Long) -> Unit,
     onUpdateSavingsTarget: (Long) -> Unit,
     onSettleReceivable: (receivableId: String, receivingWalletId: String) -> Unit = { _, _ -> },
-    onDeleteReceivable: (receivableId: String) -> Unit = {}
+    onDeleteReceivable: (receivableId: String) -> Unit = {},
+    onSaveSavingGoal: (existingId: String?, title: String, targetAmount: Long, allocatedAmount: Long, walletId: String) -> Unit = { _, _, _, _, _ -> },
+    onDeleteSavingGoal: (String) -> Unit = {}
 ) {
     var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var showAddWallet by remember { mutableStateOf(false) }
     var showEditSavings by remember { mutableStateOf(false) }
     var settlingReceivable by remember { mutableStateOf<ReceivableEntity?>(null) }
+    var showSavingGoalDialog by remember { mutableStateOf(false) }
+    var editingSavingGoal by remember { mutableStateOf<SavingGoalEntity?>(null) }
 
     val expenseCategories = remember(state.categories) {
         state.categories.filter { it.type == TxType.EXPENSE }
@@ -186,6 +191,69 @@ fun WalletsBudgetScreen(
                             TextButton(onClick = { onDeleteReceivable(rec.id) }) {
                                 Text("Hapus")
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1c. Kantong Alokasi / Target Tabungan (Sinking Funds)
+        item {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Kantong Tabungan (Sinking Funds)", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Saldo bebas pakai di luar kantong: ${Formatters.rupiah(state.freeCashBalance, hide = state.hideBalances)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            editingSavingGoal = null
+                            showSavingGoalDialog = true
+                        }
+                    ) {
+                        Text("+ Kantong")
+                    }
+                }
+
+                if (state.savingGoals.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    state.savingGoals.forEachIndexed { idx, goal ->
+                        val ratio = (goal.allocatedAmount.toFloat() / goal.targetAmount.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    editingSavingGoal = goal
+                                    showSavingGoalDialog = true
+                                }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(goal.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                                Text(
+                                    text = "${Formatters.rupiah(goal.allocatedAmount, hide = state.hideBalances)} / ${Formatters.rupiah(goal.targetAmount, hide = state.hideBalances)}",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                modifier = Modifier.fillMaxWidth().height(5.dp)
+                            )
+                        }
+                        if (idx < state.savingGoals.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
                     }
                 }
@@ -368,6 +436,67 @@ fun WalletsBudgetScreen(
             },
             dismissButton = {
                 TextButton(onClick = { settlingReceivable = null }) { Text("Batal") }
+            }
+        )
+    }
+
+    if (showSavingGoalDialog) {
+        val g = editingSavingGoal
+        var titleStr by remember(g) { mutableStateOf(g?.title ?: "") }
+        var allocStr by remember(g) { mutableStateOf(g?.allocatedAmount?.toString() ?: "") }
+        var targetStr by remember(g) { mutableStateOf(g?.targetAmount?.toString() ?: "") }
+        val walletId = g?.linkedWalletId ?: (state.wallets.firstOrNull()?.id ?: "brimo")
+
+        AlertDialog(
+            onDismissRequest = { showSavingGoalDialog = false },
+            title = { Text(if (g == null) "Buat Kantong Tabungan" else "Edit Kantong Tabungan") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = titleStr,
+                        onValueChange = { titleStr = it },
+                        label = { Text("Nama Kantong (misal: Dana Darurat)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = allocStr,
+                        onValueChange = { allocStr = it.filter(Char::isDigit).take(13) },
+                        label = { Text("Dana Dialokasikan Saat Ini (Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = targetStr,
+                        onValueChange = { targetStr = it.filter(Char::isDigit).take(13) },
+                        label = { Text("Target Kantong (Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val tAmt = targetStr.toLongOrNull() ?: 0L
+                        if (titleStr.isNotBlank() && tAmt > 0L) {
+                            onSaveSavingGoal(g?.id, titleStr, tAmt, allocStr.toLongOrNull() ?: 0L, walletId)
+                            showSavingGoalDialog = false
+                        }
+                    }
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                Row {
+                    if (g != null) {
+                        TextButton(
+                            onClick = {
+                                onDeleteSavingGoal(g.id)
+                                showSavingGoalDialog = false
+                            }
+                        ) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
+                    }
+                    TextButton(onClick = { showSavingGoalDialog = false }) { Text("Batal") }
+                }
             }
         )
     }
