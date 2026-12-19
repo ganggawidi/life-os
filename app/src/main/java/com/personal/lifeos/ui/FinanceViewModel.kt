@@ -10,6 +10,7 @@ import com.personal.lifeos.data.FinanceRepository
 import com.personal.lifeos.data.NotionCsvImporter
 import com.personal.lifeos.data.local.AppPreferences
 import com.personal.lifeos.data.local.CategoryEntity
+import com.personal.lifeos.data.local.ReceivableEntity
 import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.ThemeModePref
 import com.personal.lifeos.data.local.TransactionEntity
@@ -61,6 +62,9 @@ data class FinanceUiState(
     val totalMonthlyBudget: Long = 0L,
     val categorySpentThisMonth: Map<String, Long> = emptyMap(),
     val safeToSpendToday: Long = 0L,
+    val receivables: List<ReceivableEntity> = emptyList(),
+    val unsettledReceivableTotal: Long = 0L,
+    val burnRateWarningBanner: String? = null,
     val statusBannerMessage: String? = null,
     val pendingCsvPreview: PendingCsvPreview? = null,
     val skippedNotifications: List<SkippedNotificationEntity> = emptyList()
@@ -84,7 +88,8 @@ private data class PrefSnapshot(
 
 class FinanceViewModel(
     private val repository: FinanceRepository,
-    private val prefs: AppPreferences
+    private val prefs: AppPreferences,
+    private val app: LifeOsApp
 ) : ViewModel() {
 
     private val filters = MutableStateFlow(FilterState())
@@ -100,11 +105,11 @@ class FinanceViewModel(
     val uiState: StateFlow<FinanceUiState> = combine(
         repository.wallets,
         repository.categories,
-        combine(repository.transactions, repository.skippedNotifications) { t, s -> t to s },
+        combine(repository.transactions, repository.skippedNotifications, repository.receivables) { t, s, r -> Triple(t, s, r) },
         prefFlow,
         filters
-    ) { wallets, categories, txAndSkipped, prefSnap, f ->
-        val (txs, skippedNotifs) = txAndSkipped
+    ) { wallets, categories, txSkippedRec, prefSnap, f ->
+        val (txs, skippedNotifs, receivablesList) = txSkippedRec
         val hide = prefSnap.hideBalances
         val savingsTarget = prefSnap.savingsTarget
         val theme = prefSnap.themeMode
@@ -141,6 +146,20 @@ class FinanceViewModel(
         val totalBudget = categories.filter { it.type == TxType.EXPENSE }.sumOf { it.monthlyBudget }
         val disposable = (totalBal - savingsTarget).coerceAtLeast(0L)
         val safeToday = disposable / remainingDays
+        val unsettledTotal = receivablesList.filter { !it.isSettled }.sumOf { it.amount }
+
+        val daysLeftWeek = (7 - today.dayOfWeek.value + 1).coerceAtLeast(1)
+        val expectedPct = (today.dayOfWeek.value * 100) / 7
+        val usedWeekPct = if (prefSnap.weeklyLimit > 0L) ((wExpense * 100L) / prefSnap.weeklyLimit).toInt() else 0
+        val safePerDayWeek = ((prefSnap.weeklyLimit - wExpense).coerceAtLeast(0L)) / daysLeftWeek
+        val burnWarning = when {
+            prefSnap.weeklyLimit <= 0L -> null
+            usedWeekPct >= 100 ->
+                "Target mingguan terlampaui ($usedWeekPct%) · Lewat ${com.personal.lifeos.ui.util.Formatters.rupiah(wExpense - prefSnap.weeklyLimit)}"
+            usedWeekPct >= 75 || (usedWeekPct >= 55 && usedWeekPct > expectedPct + 20) ->
+                "Pace pengeluaran cepat ($usedWeekPct% minggu ini) · Aman sisa $daysLeftWeek hari: ${com.personal.lifeos.ui.util.Formatters.rupiah(safePerDayWeek)}/hari"
+            else -> null
+        }
 
         val q = f.query.trim().lowercase()
         val filtered = txs.filter { tx ->
@@ -179,6 +198,9 @@ class FinanceViewModel(
             totalMonthlyBudget = totalBudget,
             categorySpentThisMonth = catSpend,
             safeToSpendToday = safeToday,
+            receivables = receivablesList,
+            unsettledReceivableTotal = unsettledTotal,
+            burnRateWarningBanner = burnWarning,
             statusBannerMessage = f.message,
             pendingCsvPreview = f.csvPreview,
             skippedNotifications = skippedNotifs
@@ -248,7 +270,7 @@ class FinanceViewModel(
         note: String
     ) {
         viewModelScope.launch {
-            repository.addTransaction(
+            val saved = repository.addTransaction(
                 walletId = walletId,
                 targetWalletId = targetWalletId,
                 categoryId = categoryId,
@@ -257,6 +279,9 @@ class FinanceViewModel(
                 merchant = merchant,
                 note = note
             )
+            if (saved.type == TxType.EXPENSE) {
+                AutoFinanceNotifier.checkAndNotifyBurnRate(app)
+            }
         }
     }
 
@@ -414,10 +439,23 @@ class FinanceViewModel(
         viewModelScope.launch { repository.clearAllSkippedNotifications() }
     }
 
+    fun settleReceivable(receivableId: String, receivingWalletId: String) {
+        viewModelScope.launch {
+            repository.settleReceivable(receivableId, receivingWalletId)
+            filters.value = filters.value.copy(message = "Talangan ditandai lunas & saldo dompet diperbarui.")
+        }
+    }
+
+    fun deleteReceivable(receivableId: String) {
+        viewModelScope.launch {
+            repository.deleteReceivableOnly(receivableId)
+        }
+    }
+
     class Factory(private val app: LifeOsApp) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return FinanceViewModel(app.repository, app.preferences) as T
+            return FinanceViewModel(app.repository, app.preferences, app) as T
         }
     }
 }

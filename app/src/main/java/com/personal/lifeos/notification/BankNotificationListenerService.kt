@@ -232,6 +232,9 @@ class BankNotificationListenerService : NotificationListenerService() {
                 tx = saved,
                 walletName = parsed.walletDisplayName
             )
+            if (saved.type == com.personal.lifeos.data.local.TxType.EXPENSE) {
+                AutoFinanceNotifier.checkAndNotifyBurnRate(app)
+            }
         }
     }
 

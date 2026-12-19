@@ -233,6 +233,40 @@ fun OverviewScreen(
         }
 
         // BARIS 1: HERO CARD RINGKAS (Saldo Terkini + Keluar Hari Ini + Pemasukan)
+        if (state.burnRateWarningBanner != null) {
+            item {
+                CleanCard(modifier = Modifier.fillMaxWidth(), onClick = onEditWeeklyLimit) {
+                    Text(
+                        text = state.burnRateWarningBanner,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = if (state.weekExpense > state.weeklyExpenseLimit) negativeColor else noticeColor
+                    )
+                }
+            }
+        }
+
+        if (state.unsettledReceivableTotal > 0L) {
+            item {
+                CleanCard(modifier = Modifier.fillMaxWidth(), onClick = onOpenWallets) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Piutang Talangan Belum Diganti",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = Formatters.rupiah(state.unsettledReceivableTotal, hide = state.hideBalances),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = noticeColor
+                        )
+                    }
+                }
+            }
+        }
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Row(

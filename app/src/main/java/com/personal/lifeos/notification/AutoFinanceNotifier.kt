@@ -11,10 +11,16 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.MainActivity
 import com.personal.lifeos.data.local.TransactionEntity
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.ui.util.Formatters
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 
 object AutoFinanceNotifier {
     const val CHANNEL_ID = "life_os_auto_finance"
@@ -113,5 +119,80 @@ object AutoFinanceNotifier {
         builder.addAction(0, "Batalkan", undoPending)
 
         NotificationManagerCompat.from(context).notify(notifId, builder.build())
+    }
+
+    /**
+     * Smart Burn-Rate Alert:
+     * Memberi peringatan halus maksimal 1x saat pengeluaran pribadi minggu ini menembus 75% atau 100% dari batas mingguan.
+     */
+    suspend fun checkAndNotifyBurnRate(app: LifeOsApp) {
+        if (!app.preferences.burnRateAlertsEnabled.value) return
+        val weeklyLimit = app.preferences.weeklyExpenseLimit.value
+        if (weeklyLimit <= 0L) return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) return
+        }
+
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val weekEnd = weekStart.plusDays(6)
+        val weekIso = weekStart.toString()
+
+        val startMs = weekStart.atStartOfDay(zone).toInstant().toEpochMilli()
+        val txs = app.database.financeDao().getTransactionsSince(startMs)
+        val weekExpense = txs.filter { tx ->
+            if (tx.type != TxType.EXPENSE) return@filter false
+            val d = Instant.ofEpochMilli(tx.occurredAt).atZone(zone).toLocalDate()
+            !d.isBefore(weekStart) && !d.isAfter(weekEnd)
+        }.sumOf { it.amount }
+
+        val pct = ((weekExpense * 100L) / weeklyLimit).toInt()
+        val daysLeft = (7 - today.dayOfWeek.value + 1).coerceAtLeast(1)
+        val safePerDay = ((weeklyLimit - weekExpense).coerceAtLeast(0L)) / daysLeft
+
+        val triggeredThreshold = when {
+            pct >= 100 && !app.preferences.hasSentBurnRateThreshold(weekIso, 100) -> 100
+            pct in 75..99 && !app.preferences.hasSentBurnRateThreshold(weekIso, 75) -> 75
+            else -> null
+        } ?: return
+
+        app.preferences.markSentBurnRateThreshold(weekIso, triggeredThreshold)
+
+        val title = if (triggeredThreshold >= 100) {
+            "Peringatan Budget Mingguan ($pct%)"
+        } else {
+            "Pace Pengeluaran Minggu Ini: $pct%"
+        }
+        val body = if (triggeredThreshold >= 100) {
+            "Pengeluaran pribadi minggu ini ${Formatters.rupiah(weekExpense)} telah melewati batas ${Formatters.rupiah(weeklyLimit)}."
+        } else {
+            "Terpakai ${Formatters.rupiah(weekExpense)} dari ${Formatters.rupiah(weeklyLimit)}. Aman sisa $daysLeft hari: ${Formatters.rupiah(safePerDay)}/hari."
+        }
+
+        val openIntent = Intent(app, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            app,
+            77500 + triggeredThreshold,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notif = NotificationCompat.Builder(app, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+
+        NotificationManagerCompat.from(app).notify(77500 + triggeredThreshold, notif)
     }
 }

@@ -107,7 +107,8 @@ fun TransactionEditorSheet(
             val types = listOf(
                 TxType.EXPENSE to "Keluar",
                 TxType.INCOME to "Masuk",
-                TxType.TRANSFER to "Transfer"
+                TxType.TRANSFER to "Transfer",
+                TxType.RECEIVABLE to "Talangan"
             )
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 types.forEachIndexed { idx, (typeVal, label) ->
@@ -175,6 +176,13 @@ fun TransactionEditorSheet(
                         )
                     }
                 }
+            } else if (selectedType == TxType.RECEIVABLE) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Mode Talangan / Split Bill: Memotong saldo dompet secara akurat, tetapi TIDAK mengurangi kuota pengeluaran pribadi mingguan/bulanan Anda.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             } else {
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -200,10 +208,22 @@ fun TransactionEditorSheet(
                 value = merchant,
                 onValueChange = { merchant = it },
                 label = {
-                    Text(if (selectedType == TxType.TRANSFER) "Judul Transfer" else "Merchant / Keterangan")
+                    Text(
+                        when (selectedType) {
+                            TxType.TRANSFER -> "Judul Transfer"
+                            TxType.RECEIVABLE -> "Nama Orang / Kantor yang Ditalangi"
+                            else -> "Merchant / Keterangan"
+                        }
+                    )
                 },
                 placeholder = {
-                    Text(if (selectedType == TxType.TRANSFER) "Top Up GoPay" else "Kopi, Bensin, Gaji...")
+                    Text(
+                        when (selectedType) {
+                            TxType.TRANSFER -> "Top Up GoPay"
+                            TxType.RECEIVABLE -> "Misal: Mba Dessy / Teman Kantor"
+                            else -> "Kopi, Bensin, Gaji..."
+                        }
+                    )
                 },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()

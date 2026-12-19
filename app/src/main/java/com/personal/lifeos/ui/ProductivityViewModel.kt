@@ -10,6 +10,7 @@ import com.personal.lifeos.calendar.GoogleCalendarBridge
 import com.personal.lifeos.calendar.WritableCalendarAccount
 import com.personal.lifeos.data.FinanceRepository
 import com.personal.lifeos.data.ProductivityRepository
+import com.personal.lifeos.data.local.NoteEntity
 import com.personal.lifeos.data.local.Recurrence
 import com.personal.lifeos.data.local.ReminderEntity
 import com.personal.lifeos.data.local.SubtaskItem
@@ -45,6 +46,10 @@ data class ProductivityUiState(
     val monthCalendarEvents: List<DeviceCalendarEvent> = emptyList(),
     val writableCalendars: List<WritableCalendarAccount> = emptyList(),
     val hasCalendarPermission: Boolean = false,
+    val allNotes: List<NoteEntity> = emptyList(),
+    val visibleNotes: List<NoteEntity> = emptyList(),
+    val noteFolderFilter: String = "ALL",
+    val noteSearchQuery: String = "",
     val feedbackMessage: String? = null
 )
 
@@ -56,6 +61,8 @@ private data class ProdFilter(
     val events: List<DeviceCalendarEvent> = emptyList(),
     val calendars: List<WritableCalendarAccount> = emptyList(),
     val hasCalPerm: Boolean = false,
+    val noteFolder: String = "ALL",
+    val noteQuery: String = "",
     val feedback: String? = null
 )
 
@@ -72,8 +79,9 @@ class ProductivityViewModel(
     val uiState: StateFlow<ProductivityUiState> = combine(
         prodRepo.todos,
         prodRepo.reminders,
+        prodRepo.notes,
         filter
-    ) { todos, reminders, f ->
+    ) { todos, reminders, notesList, f ->
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
 
@@ -108,6 +116,20 @@ class ProductivityViewModel(
         val activeRems = reminders.filter { !it.isCompleted }
         val bills = activeRems.filter { it.isBill }
 
+        val nq = f.noteQuery.trim().lowercase()
+        val filteredNotes = notesList.filter { n ->
+            val matchFolder = when (f.noteFolder) {
+                "ALL" -> true
+                "PINNED" -> n.isPinned
+                else -> n.folder.equals(f.noteFolder, ignoreCase = true)
+            }
+            val matchQuery = nq.isEmpty() ||
+                n.title.lowercase().contains(nq) ||
+                n.content.lowercase().contains(nq) ||
+                n.folder.lowercase().contains(nq)
+            matchFolder && matchQuery
+        }
+
         ProductivityUiState(
             allTodos = todos,
             visibleTodos = bySection,
@@ -122,6 +144,10 @@ class ProductivityViewModel(
             monthCalendarEvents = f.events,
             writableCalendars = f.calendars,
             hasCalendarPermission = f.hasCalPerm,
+            allNotes = notesList,
+            visibleNotes = filteredNotes,
+            noteFolderFilter = f.noteFolder,
+            noteSearchQuery = f.noteQuery,
             feedbackMessage = f.feedback
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProductivityUiState())
@@ -345,6 +371,57 @@ class ProductivityViewModel(
                     "Tagihan tercatat di Keuangan & ditandai selesai."
                 }
             )
+        }
+    }
+
+    // Quick Notes & Second Brain Actions
+    fun setNoteFolderFilter(folder: String) {
+        filter.value = filter.value.copy(noteFolder = folder)
+    }
+
+    fun setNoteSearchQuery(q: String) {
+        filter.value = filter.value.copy(noteQuery = q)
+    }
+
+    fun saveNote(
+        existingId: String?,
+        title: String,
+        content: String,
+        folder: String,
+        isPinned: Boolean
+    ) {
+        viewModelScope.launch {
+            prodRepo.saveNote(existingId, title, content, folder, isPinned)
+            filter.value = filter.value.copy(feedback = "Catatan tersimpan.")
+        }
+    }
+
+    fun toggleNotePin(note: NoteEntity) {
+        viewModelScope.launch {
+            prodRepo.toggleNotePin(note)
+        }
+    }
+
+    fun deleteNote(id: String) {
+        viewModelScope.launch {
+            prodRepo.deleteNote(id)
+            filter.value = filter.value.copy(feedback = "Catatan dihapus.")
+        }
+    }
+
+    fun convertNoteToTodo(note: NoteEntity) {
+        viewModelScope.launch {
+            val todayMs = LocalDate.now(ZoneId.systemDefault())
+                .atStartOfDay(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+            prodRepo.saveTodo(
+                title = note.title,
+                notes = note.content.take(300),
+                project = if (note.folder == "Kerjaan" || note.folder == "Rapat") "Kerja" else "Pribadi",
+                dueDateEpochMs = todayMs
+            )
+            filter.value = filter.value.copy(feedback = "Catatan '${note.title}' dijadikan To-Do Hari Ini.")
         }
     }
 

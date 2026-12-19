@@ -90,8 +90,8 @@ interface FinanceDao {
     @Transaction
     suspend fun applyBalanceEffect(tx: TransactionEntity) {
         when (tx.type) {
-            TxType.EXPENSE -> addWalletBalanceDelta(tx.walletId, -tx.amount)
-            TxType.INCOME -> addWalletBalanceDelta(tx.walletId, tx.amount)
+            TxType.EXPENSE, TxType.RECEIVABLE -> addWalletBalanceDelta(tx.walletId, -tx.amount)
+            TxType.INCOME, TxType.REIMBURSE -> addWalletBalanceDelta(tx.walletId, tx.amount)
             TxType.TRANSFER -> {
                 addWalletBalanceDelta(tx.walletId, -tx.amount)
                 tx.targetWalletId?.let { target -> addWalletBalanceDelta(target, tx.amount) }
@@ -102,8 +102,8 @@ interface FinanceDao {
     @Transaction
     suspend fun reverseBalanceEffect(tx: TransactionEntity) {
         when (tx.type) {
-            TxType.EXPENSE -> addWalletBalanceDelta(tx.walletId, tx.amount)
-            TxType.INCOME -> addWalletBalanceDelta(tx.walletId, -tx.amount)
+            TxType.EXPENSE, TxType.RECEIVABLE -> addWalletBalanceDelta(tx.walletId, tx.amount)
+            TxType.INCOME, TxType.REIMBURSE -> addWalletBalanceDelta(tx.walletId, -tx.amount)
             TxType.TRANSFER -> {
                 addWalletBalanceDelta(tx.walletId, tx.amount)
                 tx.targetWalletId?.let { target -> addWalletBalanceDelta(target, -tx.amount) }
@@ -159,4 +159,26 @@ interface FinanceDao {
 
     @Query("DELETE FROM skipped_notifications")
     suspend fun clearAllSkippedNotifications()
+
+    // Talangan & Split Bill (Piutang Tracker)
+    @Query("SELECT * FROM receivables ORDER BY isSettled ASC, createdAtEpochMs DESC")
+    fun observeReceivables(): Flow<List<ReceivableEntity>>
+
+    @Query("SELECT * FROM receivables ORDER BY isSettled ASC, createdAtEpochMs DESC")
+    suspend fun getAllReceivablesSnapshot(): List<ReceivableEntity>
+
+    @Query("SELECT * FROM receivables WHERE id = :id LIMIT 1")
+    suspend fun getReceivableById(id: String): ReceivableEntity?
+
+    @Query("SELECT * FROM receivables WHERE isDirtyForSync = 1")
+    suspend fun getDirtyReceivables(): List<ReceivableEntity>
+
+    @Query("UPDATE receivables SET isDirtyForSync = 0 WHERE id IN (:ids)")
+    suspend fun markReceivablesSynced(ids: List<String>)
+
+    @Upsert
+    suspend fun upsertReceivable(item: ReceivableEntity)
+
+    @Query("DELETE FROM receivables WHERE id = :id")
+    suspend fun deleteReceivableById(id: String)
 }

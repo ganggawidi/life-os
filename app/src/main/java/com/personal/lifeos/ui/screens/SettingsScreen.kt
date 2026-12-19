@@ -37,10 +37,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.personal.lifeos.BuildConfig
 import com.personal.lifeos.LifeOsApp
+import com.personal.lifeos.data.local.BiometricLockMode
 import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.ThemeModePref
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.notification.BankNotificationListenerService
+import com.personal.lifeos.security.BiometricGate
 import com.personal.lifeos.sync.SupabaseSyncManager
 import com.personal.lifeos.sync.SupabaseSyncWorker
 import com.personal.lifeos.ui.FinanceUiState
@@ -594,6 +596,71 @@ fun SettingsScreen(
             }
         }
 
+        // 2b. Keamanan Biometrik Sidik Jari & Peringatan Pace Budget
+        item {
+            val app = remember(context) { context.applicationContext as LifeOsApp }
+            val bioMode by app.preferences.biometricLockMode.collectAsState()
+            val burnAlertEnabled by app.preferences.burnRateAlertsEnabled.collectAsState()
+
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Keamanan Sidik Jari & Peringatan Budget", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Kunci data saldo menggunakan sensor sidik jari HP Anda tanpa mematikan pencatatan notifikasi bank di latar belakang.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                val lockChoices = listOf(
+                    BiometricLockMode.OFF to "Mati",
+                    BiometricLockMode.FINANCE_ONLY to "Tab Keuangan",
+                    BiometricLockMode.FULL_APP to "Seluruh App"
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    lockChoices.forEachIndexed { idx, (mode, label) ->
+                        SegmentedButton(
+                            selected = bioMode == mode,
+                            onClick = {
+                                if (mode == BiometricLockMode.OFF) {
+                                    app.preferences.setBiometricLockMode(mode)
+                                } else {
+                                    BiometricGate.authenticate(
+                                        context = context,
+                                        title = "Aktifkan Kunci Sidik Jari",
+                                        subtitle = "Verifikasi sidik jari untuk mengaktifkan proteksi",
+                                        onSuccess = { app.preferences.setBiometricLockMode(mode) }
+                                    )
+                                }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(idx, lockChoices.size)
+                        ) {
+                            Text(label)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Peringatan Pace Pengeluaran", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Notifikasi otomatis saat pengeluaran mingguan melewati 75% & 100%",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = burnAlertEnabled,
+                        onCheckedChange = { app.preferences.setBurnRateAlertsEnabled(it) }
+                    )
+                }
+            }
+        }
+
         // 3. Appearance / Theme
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
@@ -627,10 +694,10 @@ fun SettingsScreen(
         // 4. Milestone Status
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Life OS · Milestone 4 Aktif", style = MaterialTheme.typography.titleMedium)
+                Text("Life OS · Full Suite Aktif", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Seluruh 7 fitur inti aktif: Keuangan + Auto-Notif 8 Bank, Kalender 2-Arah Google, Reminder/Bill Radar, To-Do List, Gym Goals + Huawei Watch Fit 4, Scanner Struk (Pecah Item), serta Personal AI (Teks, Suara, & Proaktif).\n\nTahap berikutnya:\n• Milestone 5: Sinkronisasi Cloud Supabase & Web Dashboard",
+                    text = "Seluruh modul aktif: Keuangan + Auto-Notif 8 Bank + Talangan & Pace Alert, Quick Notes & To-Do, Kalender 2-Arah Google & Bill Radar, Gym Dinamis AI + Multi-Metrik Huawei Health, Instant Local AI + Scanner Struk, Kunci Sidik Jari, Widget Layar Utama, serta Cloud Sync Supabase & Web Dashboard.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

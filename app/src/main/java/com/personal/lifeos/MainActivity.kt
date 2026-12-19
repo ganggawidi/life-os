@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -61,10 +64,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -73,6 +78,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.personal.lifeos.calendar.GoogleCalendarBridge
+import com.personal.lifeos.data.local.BiometricLockMode
+import com.personal.lifeos.data.local.NoteEntity
 import com.personal.lifeos.data.local.ReminderEntity
 import com.personal.lifeos.data.local.TodoEntity
 import com.personal.lifeos.data.local.TransactionEntity
@@ -81,6 +88,7 @@ import com.personal.lifeos.health.StravaSyncManager
 import com.personal.lifeos.notification.AutoFinanceNotifier
 import com.personal.lifeos.notification.BankNotificationListenerService
 import com.personal.lifeos.reminder.ReminderScheduler
+import com.personal.lifeos.security.BiometricGate
 import com.personal.lifeos.ui.AiAssistantViewModel
 import com.personal.lifeos.ui.FinanceViewModel
 import com.personal.lifeos.ui.GymViewModel
@@ -92,6 +100,8 @@ import com.personal.lifeos.ui.screens.CalendarEventCreatorSheet
 import com.personal.lifeos.ui.screens.CalendarScreen
 import com.personal.lifeos.ui.screens.GymScreen
 import com.personal.lifeos.ui.screens.LedgerScreen
+import com.personal.lifeos.ui.screens.NoteEditorSheet
+import com.personal.lifeos.ui.screens.NotesScreen
 import com.personal.lifeos.ui.screens.NumberEditDialog
 import com.personal.lifeos.ui.screens.OverviewScreen
 import com.personal.lifeos.ui.screens.ReminderEditorSheet
@@ -102,6 +112,7 @@ import com.personal.lifeos.ui.screens.TodoScreen
 import com.personal.lifeos.ui.screens.WalletsBudgetScreen
 import com.personal.lifeos.ui.theme.LifeOsTheme
 import com.personal.lifeos.ui.util.Formatters
+import com.personal.lifeos.widget.LifeOsWidgetProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -126,6 +137,7 @@ class MainActivity : ComponentActivity() {
     private val pendingEditTxId = MutableStateFlow<String?>(null)
     private val pendingStravaCode = MutableStateFlow<String?>(null)
     private val pendingSharedImageUri = MutableStateFlow<Uri?>(null)
+    private val pendingWidgetAction = MutableStateFlow<String?>(null)
 
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -133,6 +145,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         intent?.getStringExtra(AutoFinanceNotifier.EXTRA_EDIT_TX_ID)?.let {
             pendingEditTxId.value = it
+        }
+        intent?.getStringExtra(LifeOsWidgetProvider.EXTRA_WIDGET_ACTION)?.let {
+            pendingWidgetAction.value = it
         }
         StravaSyncManager.extractCodeFromCallbackUri(intent?.data)?.let {
             pendingStravaCode.value = it
@@ -142,21 +157,27 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
+            val appInstance = application as LifeOsApp
             val finState by financeViewModel.uiState.collectAsStateWithLifecycle()
             val prodState by productivityViewModel.uiState.collectAsStateWithLifecycle()
             val gymState by gymViewModel.uiState.collectAsStateWithLifecycle()
             val aiState by aiViewModel.uiState.collectAsStateWithLifecycle()
+            val bioMode by appInstance.preferences.biometricLockMode.collectAsStateWithLifecycle()
             val deepLinkTxId by pendingEditTxId.collectAsStateWithLifecycle()
             val stravaCode by pendingStravaCode.collectAsStateWithLifecycle()
             val sharedImgUri by pendingSharedImageUri.collectAsStateWithLifecycle()
+            val widgetAction by pendingWidgetAction.collectAsStateWithLifecycle()
 
             LifeOsTheme(themePref = finState.themeMode) {
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
                 var financeSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Mutasi, 1 = Dompet & Budget
+                var productivitySubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = To-Do, 1 = Notes
                 var scheduleSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Kalender, 1 = Reminder & Bill Radar
                 var showSettingsPage by rememberSaveable { mutableStateOf(false) }
                 var showAiPage by rememberSaveable { mutableStateOf(false) }
                 var showScannerSheet by remember { mutableStateOf(false) }
+                var isBiometricUnlocked by rememberSaveable { mutableStateOf(false) }
+                var lastPausedAtMs by rememberSaveable { mutableLongStateOf(0L) }
 
                 var showAddTxSheet by remember { mutableStateOf(false) }
                 var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
@@ -166,6 +187,9 @@ class MainActivity : ComponentActivity() {
 
                 var showAddTodoSheet by remember { mutableStateOf(false) }
                 var editingTodo by remember { mutableStateOf<TodoEntity?>(null) }
+
+                var showAddNoteSheet by remember { mutableStateOf(false) }
+                var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
 
                 var showAddCalendarSheet by remember { mutableStateOf(false) }
 
@@ -190,12 +214,19 @@ class MainActivity : ComponentActivity() {
 
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) {
+                        if (event == Lifecycle.Event.ON_PAUSE) {
+                            lastPausedAtMs = System.currentTimeMillis()
+                            LifeOsWidgetProvider.refreshAll(this@MainActivity)
+                        } else if (event == Lifecycle.Event.ON_RESUME) {
+                            if (lastPausedAtMs > 0L && System.currentTimeMillis() - lastPausedAtMs > 45_000L) {
+                                isBiometricUnlocked = false
+                            }
                             isNotifListenerActive = BankNotificationListenerService.isEnabled(this@MainActivity)
                             isPostNotifGranted = checkPostNotifGranted()
                             canScheduleExactAlarms = ReminderScheduler.canScheduleExact(this@MainActivity)
                             BankNotificationListenerService.rescanActiveNow(this@MainActivity)
                             productivityViewModel.refreshCalendarEvents()
+                            LifeOsWidgetProvider.refreshAll(this@MainActivity)
                             val appRef = application as LifeOsApp
                             if (appRef.preferences.supabaseConfigured.value && appRef.preferences.autoCloudSyncEnabled.value) {
                                 appRef.appScope.launch {
@@ -206,6 +237,67 @@ class MainActivity : ComponentActivity() {
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+
+                LaunchedEffect(widgetAction) {
+                    val act = widgetAction ?: return@LaunchedEffect
+                    when (act) {
+                        LifeOsWidgetProvider.ACTION_ADD_TX -> {
+                            showSettingsPage = false
+                            showAiPage = false
+                            showAddTxSheet = true
+                        }
+                        LifeOsWidgetProvider.ACTION_OPEN_AI -> {
+                            showSettingsPage = false
+                            showAiPage = true
+                        }
+                        LifeOsWidgetProvider.ACTION_OPEN_SCAN -> {
+                            showSettingsPage = false
+                            showAiPage = false
+                            aiViewModel.clearScanState()
+                            showScannerSheet = true
+                        }
+                    }
+                    pendingWidgetAction.value = null
+                }
+
+                if (bioMode == BiometricLockMode.FULL_APP && !isBiometricUnlocked) {
+                    LaunchedEffect(Unit) {
+                        BiometricGate.authenticate(
+                            context = this@MainActivity,
+                            onSuccess = { isBiometricUnlocked = true }
+                        )
+                    }
+                    Scaffold { lockPadding ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(lockPadding)
+                                .padding(32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text("Life OS Terkunci", style = MaterialTheme.typography.headlineSmall)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "Verifikasi sidik jari Anda untuk membuka data pribadi.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            Button(
+                                onClick = {
+                                    BiometricGate.authenticate(
+                                        context = this@MainActivity,
+                                        onSuccess = { isBiometricUnlocked = true }
+                                    )
+                                }
+                            ) {
+                                Text("Buka dengan Sidik Jari")
+                            }
+                        }
+                    }
+                    return@LifeOsTheme
                 }
 
                 LaunchedEffect(deepLinkTxId, finState.allTransactions) {
@@ -275,7 +367,7 @@ class MainActivity : ComponentActivity() {
                     productivityViewModel.onCalendarPermissionChanged()
                 }
 
-                val tabTitles = listOf("Ringkasan", "Keuangan", "To-Do", "Jadwal", "Gym Goals")
+                val tabTitles = listOf("Ringkasan", "Keuangan", "To-Do & Notes", "Jadwal", "Gym Goals")
 
                 Scaffold(
                     topBar = {
@@ -340,7 +432,11 @@ class MainActivity : ComponentActivity() {
                                 onClick = {
                                     when (selectedTab) {
                                         0, 1 -> showAddTxSheet = true
-                                        2 -> showAddTodoSheet = true
+                                        2 -> if (productivitySubTab == 0) {
+                                            showAddTodoSheet = true
+                                        } else {
+                                            showAddNoteSheet = true
+                                        }
                                         3 -> {
                                             if (scheduleSubTab == 0) {
                                                 if (GoogleCalendarBridge.hasWritePermission(this@MainActivity)) {
@@ -385,7 +481,7 @@ class MainActivity : ComponentActivity() {
                                     selected = selectedTab == 2,
                                     onClick = { selectedTab = 2 },
                                     icon = { Icon(Icons.Outlined.CheckBox, contentDescription = null) },
-                                    label = { Text("To-Do") }
+                                    label = { Text("Kerja") }
                                 )
                                 NavigationBarItem(
                                     selected = selectedTab == 3,
@@ -469,7 +565,40 @@ class MainActivity : ComponentActivity() {
                                         financeSubTab = 0
                                     }
                                 )
-                                1 -> Column(modifier = Modifier.fillMaxSize()) {
+                                1 -> if (bioMode == BiometricLockMode.FINANCE_ONLY && !isBiometricUnlocked) {
+                                    LaunchedEffect(Unit) {
+                                        BiometricGate.authenticate(
+                                            context = this@MainActivity,
+                                            title = "Buka Tab Keuangan",
+                                            onSuccess = { isBiometricUnlocked = true }
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(32.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text("Tab Keuangan Terkunci", style = MaterialTheme.typography.titleLarge)
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = "Gunakan sidik jari untuk melihat mutasi dan saldo 9 dompet Anda.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.height(16.dp))
+                                        Button(
+                                            onClick = {
+                                                BiometricGate.authenticate(
+                                                    context = this@MainActivity,
+                                                    title = "Buka Tab Keuangan",
+                                                    onSuccess = { isBiometricUnlocked = true }
+                                                )
+                                            }
+                                        ) {
+                                            Text("Verifikasi Sidik Jari")
+                                        }
+                                    }
+                                } else Column(modifier = Modifier.fillMaxSize()) {
                                     SingleChoiceSegmentedButtonRow(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -500,18 +629,49 @@ class MainActivity : ComponentActivity() {
                                             onEditWalletBalance = { editingWallet = it },
                                             onAddCustomWallet = financeViewModel::addCustomWallet,
                                             onUpdateCategoryBudget = financeViewModel::updateCategoryBudget,
-                                            onUpdateSavingsTarget = financeViewModel::setSavingsTarget
+                                            onUpdateSavingsTarget = financeViewModel::setSavingsTarget,
+                                            onSettleReceivable = financeViewModel::settleReceivable,
+                                            onDeleteReceivable = financeViewModel::deleteReceivable
                                         )
                                     }
                                 }
-                                2 -> TodoScreen(
-                                    state = prodState,
-                                    onSelectSection = productivityViewModel::setTodoSection,
-                                    onSelectProject = productivityViewModel::setSelectedProject,
-                                    onToggleTodo = productivityViewModel::toggleTodo,
-                                    onToggleSubtask = productivityViewModel::toggleSubtask,
-                                    onEditTodo = { editingTodo = it }
-                                )
+                                2 -> Column(modifier = Modifier.fillMaxSize()) {
+                                    SingleChoiceSegmentedButtonRow(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    ) {
+                                        SegmentedButton(
+                                            selected = productivitySubTab == 0,
+                                            onClick = { productivitySubTab = 0 },
+                                            shape = SegmentedButtonDefaults.itemShape(0, 2)
+                                        ) { Text("To-Do List") }
+                                        SegmentedButton(
+                                            selected = productivitySubTab == 1,
+                                            onClick = { productivitySubTab = 1 },
+                                            shape = SegmentedButtonDefaults.itemShape(1, 2)
+                                        ) { Text("Quick Notes") }
+                                    }
+                                    if (productivitySubTab == 0) {
+                                        TodoScreen(
+                                            state = prodState,
+                                            onSelectSection = productivityViewModel::setTodoSection,
+                                            onSelectProject = productivityViewModel::setSelectedProject,
+                                            onToggleTodo = productivityViewModel::toggleTodo,
+                                            onToggleSubtask = productivityViewModel::toggleSubtask,
+                                            onEditTodo = { editingTodo = it }
+                                        )
+                                    } else {
+                                        NotesScreen(
+                                            state = prodState,
+                                            onSearchChange = productivityViewModel::setNoteSearchQuery,
+                                            onSelectFolder = productivityViewModel::setNoteFolderFilter,
+                                            onEditNote = { editingNote = it },
+                                            onTogglePin = productivityViewModel::toggleNotePin,
+                                            onConvertToTodo = productivityViewModel::convertNoteToTodo
+                                        )
+                                    }
+                                }
                                 3 -> Column(modifier = Modifier.fillMaxSize()) {
                                     SingleChoiceSegmentedButtonRow(
                                         modifier = Modifier
@@ -624,6 +784,18 @@ class MainActivity : ComponentActivity() {
                         },
                         onSave = productivityViewModel::saveTodo,
                         onDelete = productivityViewModel::deleteTodo
+                    )
+                }
+
+                if (showAddNoteSheet || editingNote != null) {
+                    NoteEditorSheet(
+                        existing = editingNote,
+                        onDismiss = {
+                            showAddNoteSheet = false
+                            editingNote = null
+                        },
+                        onSave = productivityViewModel::saveNote,
+                        onDelete = productivityViewModel::deleteNote
                     )
                 }
 
@@ -749,6 +921,9 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         intent.getStringExtra(AutoFinanceNotifier.EXTRA_EDIT_TX_ID)?.let {
             pendingEditTxId.value = it
+        }
+        intent.getStringExtra(LifeOsWidgetProvider.EXTRA_WIDGET_ACTION)?.let {
+            pendingWidgetAction.value = it
         }
         StravaSyncManager.extractCodeFromCallbackUri(intent.data)?.let {
             pendingStravaCode.value = it

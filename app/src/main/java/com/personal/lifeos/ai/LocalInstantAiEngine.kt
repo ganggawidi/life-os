@@ -47,12 +47,21 @@ object LocalInstantAiEngine {
             // 2. Perintah Cepat Lokal: Tambah To-Do (< 10 ms)
             tryFastAddTodo(app, clean, lower)?.let { return@withContext it }
 
+            // 2b. Perintah Cepat Lokal: Simpan Quick Note (< 10 ms)
+            tryFastAddNote(app, clean, lower)?.let { return@withContext it }
+
             // Jangan potong perintah tulis kompleks lainnya (misal reminder jam spesifik) agar ditangani tool Gemini
             val writeVerbs = listOf("catat", "tambah", "buat", "bikin", "ingatkan", "ingetin", "remind", "alarm", "jadwalkan")
-            if (writeVerbs.any { lower.contains(it) }) return@withContext null
+            if (writeVerbs.any { lower.contains(it) } && !lower.contains("cari catatan")) return@withContext null
 
             // 3. Pencarian & Tanya Data Lokal Instan (< 10 ms)
             when {
+                matchesAny(lower, "catatan", "notes", "note ") ->
+                    answerNotesSearch(app, clean, lower)
+
+                matchesAny(lower, "talangan", "piutang", "split bill", "belum bayar", "belum ganti") ->
+                    answerReceivables(app)
+
                 matchesAny(lower, "saldo", "dompet", "uang saya", "rekening") ->
                     answerWalletBalance(app, lower)
 
@@ -209,6 +218,66 @@ object LocalInstantAiEngine {
             replyText = "Tugas \"${saved.title}\" langsung ditambahkan ke daftar $whenLabel.",
             actionSummaries = listOf("To-Do: ${saved.title}")
         )
+    }
+
+    private suspend fun tryFastAddNote(
+        app: LifeOsApp,
+        clean: String,
+        lower: String
+    ): AiChatResult? {
+        val prefixes = listOf("catat note ", "buat catatan ", "simpan catatan ", "tambah catatan ")
+        val matched = prefixes.firstOrNull { lower.startsWith(it) } ?: return null
+        val body = clean.substring(matched.length).trim()
+        if (body.isBlank()) return null
+        val title = body.take(40)
+        val saved = app.productivityRepository.saveNote(
+            title = title,
+            content = body,
+            folder = if (lower.contains("rapat")) "Rapat" else "Pribadi"
+        )
+        return AiChatResult(
+            replyText = "Catatan tersimpan di folder ${saved.folder}: \"${saved.title}\".",
+            actionSummaries = listOf("Notes: ${saved.title}")
+        )
+    }
+
+    private suspend fun answerNotesSearch(app: LifeOsApp, clean: String, lower: String): AiChatResult {
+        val all = app.productivityRepository.notes.first()
+        var keyword = lower
+        listOf("cari catatan", "lihat catatan", "cek catatan", "daftar catatan", "daftar notes", "catatan", "notes", "tentang")
+            .forEach { keyword = keyword.replace(it, " ") }
+        val q = keyword.trim()
+        val matched = if (q.isEmpty()) all else all.filter {
+            it.title.lowercase().contains(q) || it.content.lowercase().contains(q) || it.folder.lowercase().contains(q)
+        }
+        val reply = if (matched.isEmpty()) {
+            if (q.isEmpty()) "Belum ada catatan tersimpan di modul Notes." else "Tidak ditemukan catatan dengan kata kunci \"$q\"."
+        } else {
+            buildString {
+                appendLine("Catatan Ditemukan (${matched.size}):")
+                matched.take(5).forEach { n ->
+                    val snippet = n.content.replace('\n', ' ').take(90)
+                    appendLine("• [${n.folder}] ${n.title}" + (if (snippet.isNotBlank()) " — $snippet" else ""))
+                }
+            }.trim()
+        }
+        return AiChatResult(replyText = reply, actionSummaries = emptyList())
+    }
+
+    private suspend fun answerReceivables(app: LifeOsApp): AiChatResult {
+        val active = app.repository.receivables.first().filter { !it.isSettled }
+        val reply = if (active.isEmpty()) {
+            "Tidak ada piutang talangan yang belum diganti saat ini."
+        } else {
+            val total = active.sumOf { it.amount }
+            buildString {
+                appendLine("Piutang Talangan Belum Lunas (Total ${Formatters.rupiah(total)}):")
+                active.forEach { r ->
+                    appendLine("• ${r.personName}: ${Formatters.rupiah(r.amount)} (${r.description})")
+                }
+            }.trim()
+        }
+        return AiChatResult(replyText = reply, actionSummaries = emptyList())
     }
 
     private suspend fun answerWalletBalance(app: LifeOsApp, lower: String): AiChatResult {

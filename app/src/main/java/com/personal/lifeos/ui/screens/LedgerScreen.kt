@@ -79,6 +79,7 @@ fun LedgerScreen(
                 TxType.EXPENSE to "Keluar",
                 TxType.INCOME to "Masuk",
                 TxType.TRANSFER to "Transfer",
+                TxType.RECEIVABLE to "Talangan",
                 "NOTIF_AUTO" to "Auto-Notif"
             )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

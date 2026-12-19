@@ -3,6 +3,7 @@ package com.personal.lifeos.data
 import com.personal.lifeos.data.local.CategoryEntity
 import com.personal.lifeos.data.local.FinanceDao
 import com.personal.lifeos.data.local.LifeOsDatabase
+import com.personal.lifeos.data.local.ReceivableEntity
 import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.TransactionEntity
 import com.personal.lifeos.data.local.TxSource
@@ -18,6 +19,7 @@ class FinanceRepository(private val dao: FinanceDao) {
     val categories: Flow<List<CategoryEntity>> = dao.observeCategories()
     val transactions: Flow<List<TransactionEntity>> = dao.observeTransactions()
     val skippedNotifications: Flow<List<SkippedNotificationEntity>> = dao.observeSkippedNotifications()
+    val receivables: Flow<List<ReceivableEntity>> = dao.observeReceivables()
 
     suspend fun ensureSeeded() {
         dao.insertWalletsIgnore(LifeOsDatabase.DEFAULT_WALLETS)
@@ -55,12 +57,40 @@ class FinanceRepository(private val dao: FinanceDao) {
             occurredAt = occurredAt
         )
         dao.recordTransactionAtomic(entity)
+        if (type == TxType.RECEIVABLE) {
+            dao.upsertReceivable(
+                ReceivableEntity(
+                    id = UUID.randomUUID().toString(),
+                    personName = merchant.ifBlank { "Teman / Kantor" },
+                    description = note.ifBlank { "Talangan / Split Bill" },
+                    amount = amount,
+                    sourceWalletId = walletId,
+                    linkedTransactionId = entity.id
+                )
+            )
+        }
         SyncTombstoneTracker.notifyMutation()
         return entity
     }
 
     suspend fun updateTransaction(entity: TransactionEntity) {
+        val prev = dao.getTransactionById(entity.id)
         dao.editTransactionAtomic(entity)
+        if (entity.type == TxType.RECEIVABLE && prev?.type != TxType.RECEIVABLE) {
+            val alreadyLinked = dao.getAllReceivablesSnapshot().any { it.linkedTransactionId == entity.id }
+            if (!alreadyLinked) {
+                dao.upsertReceivable(
+                    ReceivableEntity(
+                        id = UUID.randomUUID().toString(),
+                        personName = entity.merchant.ifBlank { "Teman / Kantor" },
+                        description = entity.note.ifBlank { "Ubah dari transaksi" },
+                        amount = entity.amount,
+                        sourceWalletId = entity.walletId,
+                        linkedTransactionId = entity.id
+                    )
+                )
+            }
+        }
         SyncTombstoneTracker.notifyMutation()
     }
 
@@ -203,5 +233,38 @@ class FinanceRepository(private val dao: FinanceDao) {
 
     suspend fun clearAllSkippedNotifications() {
         dao.clearAllSkippedNotifications()
+    }
+
+    suspend fun settleReceivable(receivableId: String, receivingWalletId: String) {
+        val r = dao.getReceivableById(receivableId) ?: return
+        if (r.isSettled) return
+        val now = System.currentTimeMillis()
+
+        val reimburseTx = TransactionEntity(
+            id = UUID.randomUUID().toString(),
+            walletId = receivingWalletId,
+            categoryId = "cat_other",
+            amount = r.amount,
+            type = TxType.REIMBURSE,
+            merchant = "Pelunasan: ${r.personName}",
+            note = r.description,
+            source = TxSource.MANUAL,
+            occurredAt = now
+        )
+        dao.recordTransactionAtomic(reimburseTx)
+        dao.upsertReceivable(
+            r.copy(
+                isSettled = true,
+                settledWalletId = receivingWalletId,
+                settledAtEpochMs = now,
+                isDirtyForSync = true
+            )
+        )
+        SyncTombstoneTracker.notifyMutation()
+    }
+
+    suspend fun deleteReceivableOnly(receivableId: String) {
+        dao.deleteReceivableById(receivableId)
+        SyncTombstoneTracker.recordDeletion("receivables", receivableId)
     }
 }

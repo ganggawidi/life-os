@@ -25,6 +25,8 @@
     transactions: [],
     receiptItems: [],
     todos: [],
+    notes: [],
+    receivables: [],
     reminders: [],
     workoutTemplates: [],
     workoutSessions: [],
@@ -41,6 +43,8 @@
     txWalletFilter: "ALL",
     txSearch: "",
     todoFilter: "ACTIVE",
+    noteFolderFilter: "ALL",
+    noteSearch: "",
     aiMessages: loadAiChat(),
     aiSending: false
   };
@@ -257,7 +261,9 @@
         goals,
         health,
         wearables,
-        prefs
+        prefs,
+        notes,
+        receivables
       ] = await Promise.all([
         sbFetch("/rest/v1/wallets?select=*&order=sort_order.asc,name.asc"),
         sbFetch("/rest/v1/categories?select=*&order=sort_order.asc,name.asc"),
@@ -272,7 +278,9 @@
         sbFetch("/rest/v1/gym_goals?select=*&is_deleted=eq.false&order=is_achieved.asc,created_at.desc"),
         sbFetch("/rest/v1/daily_health_summaries?select=*&order=date_iso.desc&limit=30"),
         sbFetch("/rest/v1/wearable_activities?select=*&order=started_at_epoch_ms.desc&limit=100"),
-        sbFetch("/rest/v1/user_preferences?select=*").catch(() => [])
+        sbFetch("/rest/v1/user_preferences?select=*").catch(() => []),
+        sbFetch("/rest/v1/notes?select=*&is_deleted=eq.false&order=is_pinned.desc,updated_at.desc").catch(() => []),
+        sbFetch("/rest/v1/receivables?select=*&is_deleted=eq.false&order=is_settled.asc,created_at_epoch_ms.desc").catch(() => [])
       ]);
 
       state.wallets = wallets || [];
@@ -280,6 +288,8 @@
       state.transactions = transactions || [];
       state.receiptItems = receiptItems || [];
       state.todos = todos || [];
+      state.notes = notes || [];
+      state.receivables = receivables || [];
       state.reminders = reminders || [];
       state.workoutTemplates = templates || [];
       state.workoutSessions = sessions || [];
@@ -317,9 +327,9 @@
   function computeWalletChangesForTx(tx, sign) {
     const map = {};
     const amt = Number(tx.amount || 0) * sign;
-    if (tx.type === "EXPENSE") {
+    if (tx.type === "EXPENSE" || tx.type === "RECEIVABLE") {
       map[tx.wallet_id] = (map[tx.wallet_id] || 0) - amt;
-    } else if (tx.type === "INCOME") {
+    } else if (tx.type === "INCOME" || tx.type === "REIMBURSE") {
       map[tx.wallet_id] = (map[tx.wallet_id] || 0) + amt;
     } else if (tx.type === "TRANSFER") {
       map[tx.wallet_id] = (map[tx.wallet_id] || 0) - amt;
@@ -718,8 +728,9 @@
 
     const titles = {
       overview: ["Ringkasan", "Saldo terkini, kontrol pengeluaran mingguan/bulanan, agenda & tugas aktif"],
-      finance: ["Keuangan", "Mutasi lengkap, 9 dompet, rekonsiliasi saldo & target pengeluaran"],
+      finance: ["Keuangan", "Mutasi lengkap, 9 dompet, talangan & target pengeluaran"],
       todos: ["To-Do List", "Tugas terstruktur, prioritas, sub-tugas & pengulangan"],
+      notes: ["Quick Notes", "Catatan rapat, ide, dan data penting yang tersinkron 2 arah dengan HP"],
       schedule: ["Jadwal & Bill Radar", "Pengingat, alarm penting, time-blocking & kecukupan saldo tagihan"],
       gym: ["Gym & Huawei Health", "Progres latihan, PR 1RM, berat badan & aktivitas Watch Fit 4"],
       ai: ["Personal AI", "Asisten Gemini cepat (streaming) terhubung langsung ke data Cloud Anda"],
@@ -751,6 +762,7 @@
     if (state.tab === "overview") renderOverview(container, actions);
     else if (state.tab === "finance") renderFinance(container, actions);
     else if (state.tab === "todos") renderTodos(container, actions);
+    else if (state.tab === "notes") renderNotes(container, actions);
     else if (state.tab === "schedule") renderSchedule(container, actions);
     else if (state.tab === "gym") renderGym(container, actions);
     else if (state.tab === "ai") renderAi(container, actions);
@@ -1178,6 +1190,114 @@
       row.querySelector(".td-check").addEventListener("change", () => toggleTodoWeb(td));
       row.querySelector(".btn-edit-td").addEventListener("click", () => openTodoModal(td));
       listEl.appendChild(row);
+    });
+  }
+
+  function openNoteModal(existing) {
+    const folders = ["Pribadi", "Kerjaan", "Rapat", "Ide", "Data Penting"];
+    openModal(existing ? "Edit Catatan" : "Tambah Catatan Baru", (body) => {
+      const folderOpts = folders
+        .map((f) => '<option value="' + esc(f) + '"' + (existing && existing.folder === f ? " selected" : "") + ">" + esc(f) + "</option>")
+        .join("");
+      body.innerHTML =
+        '<form id="noteForm" class="form-stack">' +
+          '<div><label class="field-label">Judul Catatan</label><input type="text" id="ntTitle" required value="' + esc(existing ? existing.title : "") + '" placeholder="Notulen Rapat / Ide / Nomor Dokumen" /></div>' +
+          '<div class="form-row">' +
+            '<div><label class="field-label">Folder</label><select id="ntFolder">' + folderOpts + '</select></div>' +
+            '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:20px"><input type="checkbox" id="ntPin" style="width:auto" ' + (existing && existing.is_pinned ? "checked" : "") + ' /> Sematkan di atas (Pin)</label>' +
+          '</div>' +
+          '<div><label class="field-label">Isi Catatan</label><textarea id="ntContent" rows="8" placeholder="Tulis catatan lengkap di sini...">' + esc(existing ? existing.content : "") + '</textarea></div>' +
+          '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+            (existing ? '<button type="button" id="btnDelNote" class="btn btn-danger" style="margin-right:auto">Hapus</button>' : '') +
+            '<button type="submit" class="btn btn-primary">Simpan Catatan</button>' +
+          '</div>' +
+        '</form>';
+
+      if (existing) {
+        body.querySelector("#btnDelNote").addEventListener("click", async () => {
+          closeModal();
+          await sbSoftDelete("notes", existing.id);
+          await refreshAllFromCloud(true);
+          showToast("Catatan dihapus.");
+        });
+      }
+
+      body.querySelector("#noteForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const now = Date.now();
+        const row = {
+          id: existing ? existing.id : uuid(),
+          title: body.querySelector("#ntTitle").value.trim(),
+          content: body.querySelector("#ntContent").value.trim(),
+          folder: body.querySelector("#ntFolder").value,
+          is_pinned: body.querySelector("#ntPin").checked,
+          created_at: existing ? existing.created_at : now,
+          updated_at: now,
+          is_deleted: false
+        };
+        closeModal();
+        await sbUpsert("notes", "id", row);
+        await refreshAllFromCloud(true);
+        showToast("Catatan disimpan.");
+      });
+    });
+  }
+
+  function renderNotes(container, actions) {
+    const btnAdd = document.createElement("button");
+    btnAdd.className = "btn btn-primary";
+    btnAdd.textContent = "+ Catatan Baru";
+    btnAdd.addEventListener("click", () => openNoteModal(null));
+    actions.appendChild(btnAdd);
+
+    const folders = ["ALL", "PINNED", "Pribadi", "Kerjaan", "Rapat", "Ide", "Data Penting"];
+    const filtered = state.notes.filter((n) => {
+      if (state.noteFolderFilter === "PINNED" && !n.is_pinned) return false;
+      if (state.noteFolderFilter !== "ALL" && state.noteFolderFilter !== "PINNED" && n.folder !== state.noteFolderFilter) return false;
+      if (state.noteSearch) {
+        const q = state.noteSearch.toLowerCase();
+        if (!(n.title + " " + n.content + " " + n.folder).toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+
+    const chips = folders
+      .map((f) => '<button class="chip ' + (state.noteFolderFilter === f ? "active" : "") + '" data-nf="' + esc(f) + '">' + (f === "ALL" ? "Semua" : f === "PINNED" ? "Dipin" : esc(f)) + '</button>')
+      .join("");
+
+    container.innerHTML =
+      '<div class="card">' +
+        '<div class="section-header">' +
+          '<span class="section-title">Catatan (' + filtered.length + ')</span>' +
+          '<input type="search" id="noteSearchInp" placeholder="Cari catatan..." value="' + esc(state.noteSearch) + '" style="max-width:240px" />' +
+        '</div>' +
+        '<div class="filter-bar">' + chips + '</div>' +
+        '<div class="grid-2" id="notesGrid"></div>' +
+      '</div>';
+
+    container.querySelectorAll("[data-nf]").forEach((b) => {
+      b.addEventListener("click", () => { state.noteFolderFilter = b.dataset.nf; render(); });
+    });
+    const sInp = container.querySelector("#noteSearchInp");
+    sInp.addEventListener("change", () => { state.noteSearch = sInp.value.trim(); render(); });
+
+    const grid = container.querySelector("#notesGrid");
+    if (filtered.length === 0) {
+      grid.innerHTML = '<p class="text-muted">Belum ada catatan pada filter ini.</p>';
+      return;
+    }
+    filtered.forEach((n) => {
+      const card = document.createElement("div");
+      card.className = "card card-clickable";
+      card.innerHTML =
+        '<div class="section-header" style="margin-bottom:6px">' +
+          '<span class="row-title">' + (n.is_pinned ? "[Pin] " : "") + esc(n.title) + '</span>' +
+          '<span class="badge">' + esc(n.folder) + '</span>' +
+        '</div>' +
+        '<p class="text-muted" style="white-space:pre-wrap; max-height:84px; overflow:hidden; margin-bottom:8px">' + esc(n.content || "-") + '</p>' +
+        '<div class="row-meta">' + fmtDateTime(n.updated_at) + '</div>';
+      card.addEventListener("click", () => openNoteModal(n));
+      grid.appendChild(card);
     });
   }
 

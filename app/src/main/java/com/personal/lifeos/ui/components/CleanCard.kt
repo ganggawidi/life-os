@@ -69,10 +69,11 @@ fun TransactionRowItem(
         else -> walletMap[tx.walletId] ?: tx.walletId
     }
 
-    val categoryLabel = if (tx.type == TxType.TRANSFER) {
-        "Transfer"
-    } else {
-        categoryMap[tx.categoryId] ?: "Lainnya"
+    val categoryLabel = when (tx.type) {
+        TxType.TRANSFER -> "Transfer"
+        TxType.RECEIVABLE -> "Talangan"
+        TxType.REIMBURSE -> "Pelunasan Talangan"
+        else -> categoryMap[tx.categoryId] ?: "Lainnya"
     }
 
     val sourceBadge = when (tx.source) {
@@ -82,13 +83,13 @@ fun TransactionRowItem(
     }
 
     val amountPrefix = when (tx.type) {
-        TxType.EXPENSE -> "-"
-        TxType.INCOME -> "+"
+        TxType.EXPENSE, TxType.RECEIVABLE -> "-"
+        TxType.INCOME, TxType.REIMBURSE -> "+"
         else -> ""
     }
     val amountColor: Color = when (tx.type) {
         TxType.EXPENSE -> negativeColor
-        TxType.INCOME -> positiveColor
+        TxType.INCOME, TxType.REIMBURSE -> positiveColor
         else -> MaterialTheme.colorScheme.onSurface
     }
 

@@ -23,9 +23,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DailyHealthSummaryEntity::class,
         WearableActivityEntity::class,
         ReceiptLineItemEntity::class,
-        AiMessageEntity::class
+        AiMessageEntity::class,
+        ReceivableEntity::class,
+        NoteEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class LifeOsDatabase : RoomDatabase() {
@@ -287,6 +289,50 @@ abstract class LifeOsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `receivables` (
+                        `id` TEXT NOT NULL,
+                        `personName` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `amount` INTEGER NOT NULL,
+                        `sourceWalletId` TEXT NOT NULL,
+                        `linkedTransactionId` TEXT,
+                        `isSettled` INTEGER NOT NULL,
+                        `settledWalletId` TEXT,
+                        `settledAtEpochMs` INTEGER,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `isDirtyForSync` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_receivables_isSettled` ON `receivables` (`isSettled`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_receivables_createdAtEpochMs` ON `receivables` (`createdAtEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `notes` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `folder` TEXT NOT NULL,
+                        `isPinned` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `isDirtyForSync` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notes_isPinned` ON `notes` (`isPinned`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notes_folder` ON `notes` (`folder`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notes_updatedAtEpochMs` ON `notes` (`updatedAtEpochMs`)")
+            }
+        }
+
         fun getInstance(context: Context): LifeOsDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -300,7 +346,8 @@ abstract class LifeOsDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build()
                     .also { INSTANCE = it }

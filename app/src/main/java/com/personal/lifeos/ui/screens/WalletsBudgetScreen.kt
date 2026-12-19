@@ -3,6 +3,8 @@ package com.personal.lifeos.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -31,23 +35,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.personal.lifeos.data.local.CategoryEntity
+import com.personal.lifeos.data.local.ReceivableEntity
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.data.local.WalletEntity
 import com.personal.lifeos.ui.FinanceUiState
 import com.personal.lifeos.ui.components.CleanCard
 import com.personal.lifeos.ui.util.Formatters
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WalletsBudgetScreen(
     state: FinanceUiState,
     onEditWalletBalance: (WalletEntity) -> Unit,
     onAddCustomWallet: (name: String, type: String, initialBalance: Long) -> Unit,
     onUpdateCategoryBudget: (CategoryEntity, Long) -> Unit,
-    onUpdateSavingsTarget: (Long) -> Unit
+    onUpdateSavingsTarget: (Long) -> Unit,
+    onSettleReceivable: (receivableId: String, receivingWalletId: String) -> Unit = { _, _ -> },
+    onDeleteReceivable: (receivableId: String) -> Unit = {}
 ) {
     var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var showAddWallet by remember { mutableStateOf(false) }
     var showEditSavings by remember { mutableStateOf(false) }
+    var settlingReceivable by remember { mutableStateOf<ReceivableEntity?>(null) }
 
     val expenseCategories = remember(state.categories) {
         state.categories.filter { it.type == TxType.EXPENSE }
@@ -96,6 +105,88 @@ fun WalletsBudgetScreen(
                     }
                     if (idx < state.wallets.lastIndex) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                }
+            }
+        }
+
+        // 1b. Talangan & Split Bill (Piutang Tracker)
+        item {
+            val activeReceivables = state.receivables.filter { !it.isSettled }
+            val settledRecent = state.receivables.filter { it.isSettled }.take(3)
+            val walletMap = state.wallets.associate { it.id to it.name }
+
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Talangan & Split Bill", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (activeReceivables.isEmpty()) {
+                                "Belum ada talangan aktif. Pilih tab 'Talangan' saat mencatat transaksi titipan."
+                            } else {
+                                "Total belum diganti: ${Formatters.rupiah(state.unsettledReceivableTotal, hide = state.hideBalances)}"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (activeReceivables.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    activeReceivables.forEachIndexed { idx, rec ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(rec.personName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                                Text(
+                                    text = "${Formatters.rupiah(rec.amount, hide = state.hideBalances)} · Dari ${walletMap[rec.sourceWalletId] ?: rec.sourceWalletId}" +
+                                        (if (rec.description.isNotBlank()) " · ${rec.description}" else ""),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Button(onClick = { settlingReceivable = rec }) {
+                                Text("Lunas")
+                            }
+                        }
+                        if (idx < activeReceivables.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+
+                if (settledRecent.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Sudah Lunas Terakhir:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    settledRecent.forEach { rec ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${rec.personName} · ${Formatters.rupiah(rec.amount, hide = state.hideBalances)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(onClick = { onDeleteReceivable(rec.id) }) {
+                                Text("Hapus")
+                            }
+                        }
                     }
                 }
             }
@@ -236,6 +327,47 @@ fun WalletsBudgetScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showAddWallet = false }) { Text("Batal") }
+            }
+        )
+    }
+
+    settlingReceivable?.let { rec ->
+        var chosenWalletId by remember(rec) {
+            mutableStateOf(
+                state.wallets.firstOrNull { it.id == rec.sourceWalletId }?.id
+                    ?: state.wallets.first().id
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { settlingReceivable = null },
+            title = { Text("Pelunasan Talangan") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Terima uang ganti dari ${rec.personName} sebesar ${Formatters.rupiah(rec.amount)}. Pilih dompet penerima:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        state.wallets.forEach { w ->
+                            FilterChip(
+                                selected = chosenWalletId == w.id,
+                                onClick = { chosenWalletId = w.id },
+                                label = { Text(w.name) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSettleReceivable(rec.id, chosenWalletId)
+                        settlingReceivable = null
+                    }
+                ) { Text("Tandai Lunas") }
+            },
+            dismissButton = {
+                TextButton(onClick = { settlingReceivable = null }) { Text("Batal") }
             }
         )
     }

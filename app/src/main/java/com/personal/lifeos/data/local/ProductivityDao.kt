@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -55,4 +56,26 @@ interface ProductivityDao {
 
     @Query("DELETE FROM reminders WHERE id = :id")
     suspend fun deleteReminderById(id: String)
+
+    // Quick Notes & Second Brain
+    @Query("SELECT * FROM notes ORDER BY isPinned DESC, updatedAtEpochMs DESC")
+    fun observeNotes(): Flow<List<NoteEntity>>
+
+    @Query("SELECT * FROM notes ORDER BY isPinned DESC, updatedAtEpochMs DESC")
+    suspend fun getAllNotesSnapshot(): List<NoteEntity>
+
+    @Query("SELECT * FROM notes WHERE id = :id LIMIT 1")
+    suspend fun getNoteById(id: String): NoteEntity?
+
+    @Query("SELECT * FROM notes WHERE isDirtyForSync = 1")
+    suspend fun getDirtyNotes(): List<NoteEntity>
+
+    @Query("UPDATE notes SET isDirtyForSync = 0 WHERE id IN (:ids)")
+    suspend fun markNotesSynced(ids: List<String>)
+
+    @Upsert
+    suspend fun upsertNote(note: NoteEntity)
+
+    @Query("DELETE FROM notes WHERE id = :id")
+    suspend fun deleteNoteById(id: String)
 }

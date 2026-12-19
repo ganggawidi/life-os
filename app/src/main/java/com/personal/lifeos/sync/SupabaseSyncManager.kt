@@ -6,7 +6,9 @@ import com.personal.lifeos.data.local.CategoryEntity
 import com.personal.lifeos.data.local.DailyHealthSummaryEntity
 import com.personal.lifeos.data.local.FinanceDao
 import com.personal.lifeos.data.local.GymGoalEntity
+import com.personal.lifeos.data.local.NoteEntity
 import com.personal.lifeos.data.local.ReceiptLineItemEntity
+import com.personal.lifeos.data.local.ReceivableEntity
 import com.personal.lifeos.data.local.ReminderEntity
 import com.personal.lifeos.data.local.TodoEntity
 import com.personal.lifeos.data.local.TransactionEntity
@@ -755,6 +757,106 @@ object SupabaseSyncManager {
                     )
                     runCatching {
                         upsertBatches(baseUrl, anonKey, bearerToken, "user_preferences", "key", prefsPayload)
+                    }
+
+                    // 3h. Quick Notes & Receivables (aman dengan runCatching jika SQL migrasi 002 belum dijalankan)
+                    runCatching {
+                        val remoteNotes = fetchRowsSince(baseUrl, anonKey, bearerToken, "notes", "updated_at", lastWatermark)
+                        for (i in 0 until remoteNotes.length()) {
+                            val obj = remoteNotes.getJSONObject(i)
+                            val id = obj.optString("id")
+                            if (id.isBlank()) continue
+                            val existing = prodDao.getNoteById(id)
+                            if (existing != null && existing.isDirtyForSync) continue
+                            if (obj.optBoolean("is_deleted", false)) {
+                                if (existing != null) prodDao.deleteNoteById(id)
+                                continue
+                            }
+                            prodDao.upsertNote(
+                                NoteEntity(
+                                    id = id,
+                                    title = obj.optString("title"),
+                                    content = obj.optString("content", ""),
+                                    folder = obj.optString("folder", "Pribadi"),
+                                    isPinned = obj.optBoolean("is_pinned", false),
+                                    updatedAtEpochMs = obj.optLong("updated_at", syncStartMs),
+                                    createdAtEpochMs = obj.optLong("created_at", syncStartMs),
+                                    isDirtyForSync = false
+                                )
+                            )
+                            pulledTotal++
+                        }
+
+                        val notesToPush = if (isFullUpload) prodDao.getAllNotesSnapshot() else prodDao.getDirtyNotes()
+                        if (notesToPush.isNotEmpty()) {
+                            val payload = notesToPush.map { n ->
+                                JSONObject()
+                                    .put("id", n.id)
+                                    .put("title", n.title)
+                                    .put("content", n.content)
+                                    .put("folder", n.folder)
+                                    .put("is_pinned", n.isPinned)
+                                    .put("created_at", n.createdAtEpochMs)
+                                    .put("updated_at", maxOf(n.updatedAtEpochMs, nowPushMs))
+                                    .put("is_deleted", false)
+                            }
+                            upsertBatches(baseUrl, anonKey, bearerToken, "notes", "id", payload)
+                            notesToPush.map { it.id }.chunked(300).forEach { prodDao.markNotesSynced(it) }
+                            pushedTotal += notesToPush.size
+                        }
+                    }
+
+                    runCatching {
+                        val remoteRecs = fetchRowsSince(baseUrl, anonKey, bearerToken, "receivables", "updated_at", lastWatermark)
+                        for (i in 0 until remoteRecs.length()) {
+                            val obj = remoteRecs.getJSONObject(i)
+                            val id = obj.optString("id")
+                            if (id.isBlank()) continue
+                            val existing = financeDao.getReceivableById(id)
+                            if (existing != null && existing.isDirtyForSync) continue
+                            if (obj.optBoolean("is_deleted", false)) {
+                                if (existing != null) financeDao.deleteReceivableById(id)
+                                continue
+                            }
+                            financeDao.upsertReceivable(
+                                ReceivableEntity(
+                                    id = id,
+                                    personName = obj.optString("person_name"),
+                                    description = obj.optString("description", ""),
+                                    amount = obj.optLong("amount", 0L),
+                                    sourceWalletId = obj.optString("source_wallet_id", "cash"),
+                                    linkedTransactionId = obj.optString("linked_transaction_id").takeIf { it.isNotBlank() && it != "null" },
+                                    isSettled = obj.optBoolean("is_settled", false),
+                                    settledWalletId = obj.optString("settled_wallet_id").takeIf { it.isNotBlank() && it != "null" },
+                                    settledAtEpochMs = obj.optLongOrNull("settled_at_epoch_ms"),
+                                    createdAtEpochMs = obj.optLong("created_at_epoch_ms", syncStartMs),
+                                    isDirtyForSync = false
+                                )
+                            )
+                            pulledTotal++
+                        }
+
+                        val recsToPush = if (isFullUpload) financeDao.getAllReceivablesSnapshot() else financeDao.getDirtyReceivables()
+                        if (recsToPush.isNotEmpty()) {
+                            val payload = recsToPush.map { r ->
+                                JSONObject()
+                                    .put("id", r.id)
+                                    .put("person_name", r.personName)
+                                    .put("description", r.description)
+                                    .put("amount", r.amount)
+                                    .put("source_wallet_id", r.sourceWalletId)
+                                    .put("linked_transaction_id", r.linkedTransactionId ?: JSONObject.NULL)
+                                    .put("is_settled", r.isSettled)
+                                    .put("settled_wallet_id", r.settledWalletId ?: JSONObject.NULL)
+                                    .put("settled_at_epoch_ms", r.settledAtEpochMs ?: JSONObject.NULL)
+                                    .put("created_at_epoch_ms", r.createdAtEpochMs)
+                                    .put("updated_at", nowPushMs)
+                                    .put("is_deleted", false)
+                            }
+                            upsertBatches(baseUrl, anonKey, bearerToken, "receivables", "id", payload)
+                            recsToPush.map { it.id }.chunked(300).forEach { financeDao.markReceivablesSynced(it) }
+                            pushedTotal += recsToPush.size
+                        }
                     }
 
                     val finishedAt = System.currentTimeMillis()

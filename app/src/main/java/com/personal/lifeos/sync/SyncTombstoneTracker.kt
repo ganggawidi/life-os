@@ -54,6 +54,7 @@ object SyncTombstoneTracker {
     private fun triggerBackgroundSync() {
         val ctx = appContext ?: return
         SupabaseSyncWorker.enqueueDebouncedOneShot(ctx)
+        com.personal.lifeos.widget.LifeOsWidgetProvider.refreshAll(ctx)
     }
 
     @Synchronized

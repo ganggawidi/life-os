@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeModePref { SYSTEM, LIGHT, DARK }
+enum class BiometricLockMode { OFF, FULL_APP, FINANCE_ONLY }
 
 class AppPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("life_os_prefs", Context.MODE_PRIVATE)
@@ -212,5 +213,35 @@ class AppPreferences(context: Context) {
         }
         editor.apply()
         _lastCloudSyncStatus.value = statusMessage
+    }
+
+    // Keamanan Biometrik Sidik Jari Samsung
+    private val _biometricLockMode = MutableStateFlow(
+        runCatching {
+            BiometricLockMode.valueOf(prefs.getString("biometric_lock_mode", "OFF") ?: "OFF")
+        }.getOrDefault(BiometricLockMode.OFF)
+    )
+    val biometricLockMode: StateFlow<BiometricLockMode> = _biometricLockMode.asStateFlow()
+
+    fun setBiometricLockMode(mode: BiometricLockMode) {
+        prefs.edit().putString("biometric_lock_mode", mode.name).apply()
+        _biometricLockMode.value = mode
+    }
+
+    // Smart Burn-Rate Alert Deduplication per Week (mencegah spam notifikasi)
+    private val _burnRateAlertsEnabled = MutableStateFlow(prefs.getBoolean("burn_rate_alerts", true))
+    val burnRateAlertsEnabled: StateFlow<Boolean> = _burnRateAlertsEnabled.asStateFlow()
+
+    fun setBurnRateAlertsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("burn_rate_alerts", enabled).apply()
+        _burnRateAlertsEnabled.value = enabled
+    }
+
+    fun hasSentBurnRateThreshold(weekStartIso: String, thresholdPct: Int): Boolean {
+        return prefs.getBoolean("burn_alert_${weekStartIso}_$thresholdPct", false)
+    }
+
+    fun markSentBurnRateThreshold(weekStartIso: String, thresholdPct: Int) {
+        prefs.edit().putBoolean("burn_alert_${weekStartIso}_$thresholdPct", true).apply()
     }
 }

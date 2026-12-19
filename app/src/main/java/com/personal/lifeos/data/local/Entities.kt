@@ -65,7 +65,27 @@ object TxType {
     const val EXPENSE = "EXPENSE"
     const val INCOME = "INCOME"
     const val TRANSFER = "TRANSFER"
+    const val RECEIVABLE = "RECEIVABLE" // Talangan / Split Bill (potong saldo dompet, bukan pengeluaran pribadi)
+    const val REIMBURSE = "REIMBURSE"   // Pelunasan talangan (tambah saldo dompet, bukan gaji/pemasukan pribadi)
 }
+
+@Entity(
+    tableName = "receivables",
+    indices = [Index("isSettled"), Index("createdAtEpochMs")]
+)
+data class ReceivableEntity(
+    @PrimaryKey val id: String,
+    val personName: String,
+    val description: String,
+    val amount: Long,
+    val sourceWalletId: String,
+    val linkedTransactionId: String? = null,
+    val isSettled: Boolean = false,
+    val settledWalletId: String? = null,
+    val settledAtEpochMs: Long? = null,
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val isDirtyForSync: Boolean = true
+)
 
 object TxSource {
     const val MANUAL = "MANUAL"

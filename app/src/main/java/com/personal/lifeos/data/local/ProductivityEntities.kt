@@ -92,3 +92,18 @@ object Recurrence {
         return next.toInstant().toEpochMilli()
     }
 }
+
+@Entity(
+    tableName = "notes",
+    indices = [Index("isPinned"), Index("folder"), Index("updatedAtEpochMs")]
+)
+data class NoteEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val content: String = "",
+    val folder: String = "Pribadi",
+    val isPinned: Boolean = false,
+    val updatedAtEpochMs: Long = System.currentTimeMillis(),
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val isDirtyForSync: Boolean = true
+)

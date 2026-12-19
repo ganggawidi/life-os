@@ -1,6 +1,7 @@
 package com.personal.lifeos.data
 
 import android.content.Context
+import com.personal.lifeos.data.local.NoteEntity
 import com.personal.lifeos.data.local.ProductivityDao
 import com.personal.lifeos.data.local.Recurrence
 import com.personal.lifeos.data.local.ReminderEntity
@@ -18,6 +19,7 @@ class ProductivityRepository(
 ) {
     val todos: Flow<List<TodoEntity>> = dao.observeTodos()
     val reminders: Flow<List<ReminderEntity>> = dao.observeReminders()
+    val notes: Flow<List<NoteEntity>> = dao.observeNotes()
 
     suspend fun saveTodo(
         existingId: String? = null,
@@ -167,5 +169,49 @@ class ProductivityRepository(
                 ReminderScheduler.schedule(appContext, r)
             }
         }
+    }
+
+    // Quick Notes & Second Brain
+    suspend fun saveNote(
+        existingId: String? = null,
+        title: String,
+        content: String,
+        folder: String = "Pribadi",
+        isPinned: Boolean = false
+    ): NoteEntity {
+        val now = System.currentTimeMillis()
+        val prev = existingId?.let { dao.getNoteById(it) }
+        val cleanTitle = title.trim().ifBlank {
+            content.lineSequence().firstOrNull { it.isNotBlank() }?.take(48)?.trim() ?: "Catatan Tanpa Judul"
+        }
+        val entity = NoteEntity(
+            id = prev?.id ?: UUID.randomUUID().toString(),
+            title = cleanTitle,
+            content = content.trim(),
+            folder = folder.trim().ifBlank { "Pribadi" },
+            isPinned = isPinned,
+            updatedAtEpochMs = now,
+            createdAtEpochMs = prev?.createdAtEpochMs ?: now,
+            isDirtyForSync = true
+        )
+        dao.upsertNote(entity)
+        SyncTombstoneTracker.notifyMutation()
+        return entity
+    }
+
+    suspend fun toggleNotePin(note: NoteEntity) {
+        dao.upsertNote(
+            note.copy(
+                isPinned = !note.isPinned,
+                updatedAtEpochMs = System.currentTimeMillis(),
+                isDirtyForSync = true
+            )
+        )
+        SyncTombstoneTracker.notifyMutation()
+    }
+
+    suspend fun deleteNote(id: String) {
+        dao.deleteNoteById(id)
+        SyncTombstoneTracker.recordDeletion("notes", id)
     }
 }
