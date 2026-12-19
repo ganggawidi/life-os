@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.ai.AiToolExecutor
 import com.personal.lifeos.ai.GeminiClient
+import com.personal.lifeos.ai.LocalInstantAiEngine
 import com.personal.lifeos.ai.ScannedReceiptItem
 import com.personal.lifeos.ai.SmartScanResult
 import com.personal.lifeos.data.local.AiMessageEntity
@@ -99,7 +100,26 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                     content = clean
                 )
             )
-            transient.value = transient.value.copy(isSending = true, streamingReply = "")
+
+            // Lapis 1: Jawab / eksekusi instan secara lokal (< 10 ms) tanpa menunggu jaringan!
+            val instantLocal = runCatching { LocalInstantAiEngine.tryResolveInstant(app, clean) }.getOrNull()
+            if (instantLocal != null) {
+                dao.insertMessage(
+                    AiMessageEntity(
+                        id = UUID.randomUUID().toString(),
+                        isUser = false,
+                        content = instantLocal.replyText,
+                        actionSummary = instantLocal.actionSummaries.joinToString(" · ")
+                    )
+                )
+                return@launch
+            }
+
+            // Lapis 2: Pertanyaan terbuka / analitis -> tampilkan balon respons seketika + smooth streaming Gemini
+            transient.value = transient.value.copy(
+                isSending = true,
+                streamingReply = "Menyusun jawaban..."
+            )
 
             val history = dao.getRecentMessagesSnapshot()
                 .reversed()
@@ -108,13 +128,19 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
 
             val apiKey = app.preferences.geminiApiKey.value
             val liveSnapshot = toolExecutor.buildLiveContextSnapshot()
+            var lastUiEmitMs = 0L
+
             val result = GeminiClient.chatWithTools(
                 apiKey = apiKey,
                 userMessage = clean,
                 liveContextSnapshot = liveSnapshot,
                 recentHistory = history,
                 onPartialText = { partial ->
-                    transient.value = transient.value.copy(streamingReply = partial)
+                    val now = System.currentTimeMillis()
+                    if (now - lastUiEmitMs >= 55L) {
+                        lastUiEmitMs = now
+                        transient.value = transient.value.copy(streamingReply = partial)
+                    }
                 },
                 toolExecutor = toolExecutor::execute
             )
@@ -217,6 +243,27 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                 source = "Huawei Health · AI Scan"
             )
             app.gymRepository.saveWearableActivities(listOf(entity))
+            clearScanState()
+        }
+    }
+
+    fun confirmSaveScannedHuaweiDashboard(dash: SmartScanResult.HuaweiDashboard) {
+        viewModelScope.launch {
+            app.gymRepository.updateTodayHuaweiHealthMetrics(
+                steps = dash.steps,
+                caloriesKcal = dash.caloriesKcal,
+                distanceKm = dash.distanceKm,
+                sleepMinutes = dash.sleepMinutes,
+                sleepScore = dash.sleepScore,
+                restingHrBpm = dash.restingHrBpm,
+                avgHrBpm = dash.avgHrBpm,
+                spo2Percent = dash.spo2Percent,
+                stressScore = dash.stressScore,
+                trustExactSteps = true
+            )
+            if (dash.weightKg != null && dash.weightKg > 20.0) {
+                app.gymRepository.logBodyMetric(dash.weightKg, null, "Huawei Health Scan")
+            }
             clearScanState()
         }
     }

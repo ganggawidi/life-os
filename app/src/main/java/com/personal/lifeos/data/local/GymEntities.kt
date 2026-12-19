@@ -163,6 +163,13 @@ data class DailyHealthSummaryEntity(
     val steps: Int,
     val caloriesKcal: Int,
     val goalPercent: Int = 0,
+    val distanceKm: Double = 0.0,
+    val sleepMinutes: Int = 0,
+    val sleepScore: Int = 0,
+    val restingHrBpm: Int = 0,
+    val avgHrBpm: Int = 0,
+    val spo2Percent: Int = 0,
+    val stressScore: Int = 0,
     val source: String = "Huawei Health",
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 )

@@ -40,7 +40,38 @@ sealed class SmartScanResult {
         val avgHeartRateBpm: Int?,
         val maxHeartRateBpm: Int?
     ) : SmartScanResult()
+
+    data class HuaweiDashboard(
+        val steps: Int?,
+        val caloriesKcal: Int?,
+        val distanceKm: Double?,
+        val sleepMinutes: Int?,
+        val sleepScore: Int?,
+        val restingHrBpm: Int?,
+        val avgHrBpm: Int?,
+        val spo2Percent: Int?,
+        val stressScore: Int?,
+        val weightKg: Double?
+    ) : SmartScanResult()
 }
+
+data class DynamicExercisePlan(
+    val name: String,
+    val sets: Int,
+    val targetReps: String,
+    val recommendedWeightKg: Double,
+    val restSeconds: Int,
+    val coachingCue: String
+)
+
+data class DynamicWorkoutPlan(
+    val routineTitle: String,
+    val coachSummary: String,
+    val estimatedMinutes: Int,
+    val defaultRestSeconds: Int,
+    val exercises: List<DynamicExercisePlan>,
+    val isAiGenerated: Boolean = true
+)
 
 data class AiChatResult(
     val replyText: String,
@@ -88,9 +119,10 @@ object GeminiClient {
             }
 
             val prompt = """
-                Analisis gambar ini. Ada 2 kemungkinan jenis gambar:
-                1. "RECEIPT" = struk belanja fisik (minimarket, restoran, kafe, apotek) ATAU bukti transfer/QRIS bank/e-wallet Indonesia (myBCA, BRImo, OVO, GoPay, DANA, Jago, SeaBank, wondr).
-                2. "HUAWEI_WORKOUT" = screenshot ringkasan olahraga/latihan dari Huawei Health / Watch Fit 4 / Strava.
+                Analisis gambar ini. Ada 3 kemungkinan jenis gambar:
+                1. "RECEIPT" = struk belanja fisik ATAU bukti transfer/QRIS bank/e-wallet Indonesia (myBCA, BRImo, OVO, GoPay, DANA, Jago, SeaBank, wondr).
+                2. "HUAWEI_WORKOUT" = screenshot ringkasan 1 sesi olahraga/latihan dari Huawei Health / Watch Fit 4.
+                3. "HUAWEI_DASHBOARD" = screenshot beranda/kartu kesehatan harian Huawei Health (berisi Langkah, Tidur/Sleep, Detak Jantung/HR, SpO2, Stres, Jarak, atau Berat Badan).
 
                 Kembalikan HANYA JSON valid dengan skema persis berikut:
                 Jika RECEIPT:
@@ -116,7 +148,21 @@ object GeminiClient {
                   "avg_hr_bpm": 135,
                   "max_hr_bpm": 168
                 }
-                Catatan: semua nominal uang dalam Rupiah bulat (integer tanpa titik/koma). Jika struk belanja punya rincian barang, WAJIB isi array "items" selengkap mungkin.
+                Jika HUAWEI_DASHBOARD:
+                {
+                  "kind": "HUAWEI_DASHBOARD",
+                  "steps": 6500,
+                  "calories_kcal": 240,
+                  "distance_km": 4.5,
+                  "sleep_minutes": 435,
+                  "sleep_score": 82,
+                  "resting_hr_bpm": 62,
+                  "avg_hr_bpm": 75,
+                  "spo2_percent": 98,
+                  "stress_score": 34,
+                  "weight_kg": 70.5
+                }
+                Catatan: isi 0 atau null pada field HUAWEI_DASHBOARD yang tidak terlihat di gambar. Untuk tidur "7 jam 15 mnt" konversi ke sleep_minutes = 435.
             """.trimIndent()
 
             val reqBody = JSONObject()
@@ -159,8 +205,8 @@ object GeminiClient {
         val obj = JSONObject(cleaned)
         val kind = obj.optString("kind", "RECEIPT").uppercase()
 
-        return if (kind == "HUAWEI_WORKOUT") {
-            SmartScanResult.HuaweiWorkout(
+        return when (kind) {
+            "HUAWEI_WORKOUT" -> SmartScanResult.HuaweiWorkout(
                 title = obj.optString("title", "Latihan Watch Fit 4").ifBlank { "Latihan Watch Fit 4" },
                 sportType = obj.optString("sport_type", "Workout"),
                 durationMinutes = obj.optInt("duration_minutes", 30).coerceAtLeast(1),
@@ -169,29 +215,141 @@ object GeminiClient {
                 avgHeartRateBpm = obj.optInt("avg_hr_bpm", 0).takeIf { it > 0 },
                 maxHeartRateBpm = obj.optInt("max_hr_bpm", 0).takeIf { it > 0 }
             )
-        } else {
-            val itemsArr = obj.optJSONArray("items") ?: JSONArray()
-            val items = buildList {
-                for (i in 0 until itemsArr.length()) {
-                    val itObj = itemsArr.optJSONObject(i) ?: continue
-                    val name = itObj.optString("name", "").trim()
-                    val sub = itObj.optLong("subtotal", 0L)
-                    if (name.isNotEmpty() && sub > 0L) {
-                        val qty = itObj.optInt("qty", 1).coerceAtLeast(1)
-                        val unit = itObj.optLong("unit_price", sub / qty)
-                        add(ScannedReceiptItem(name = name, quantity = qty, unitPrice = unit, subtotal = sub))
+            "HUAWEI_DASHBOARD" -> SmartScanResult.HuaweiDashboard(
+                steps = obj.optInt("steps", 0).takeIf { it > 0 },
+                caloriesKcal = obj.optInt("calories_kcal", 0).takeIf { it > 0 },
+                distanceKm = obj.optDouble("distance_km", 0.0).takeIf { !it.isNaN() && it > 0.0 },
+                sleepMinutes = obj.optInt("sleep_minutes", 0).takeIf { it > 0 },
+                sleepScore = obj.optInt("sleep_score", 0).takeIf { it in 1..100 },
+                restingHrBpm = obj.optInt("resting_hr_bpm", 0).takeIf { it > 0 },
+                avgHrBpm = obj.optInt("avg_hr_bpm", 0).takeIf { it > 0 },
+                spo2Percent = obj.optInt("spo2_percent", 0).takeIf { it in 70..100 },
+                stressScore = obj.optInt("stress_score", 0).takeIf { it in 1..99 },
+                weightKg = obj.optDouble("weight_kg", 0.0).takeIf { !it.isNaN() && it > 20.0 }
+            )
+            else -> {
+                val itemsArr = obj.optJSONArray("items") ?: JSONArray()
+                val items = buildList {
+                    for (i in 0 until itemsArr.length()) {
+                        val itObj = itemsArr.optJSONObject(i) ?: continue
+                        val name = itObj.optString("name", "").trim()
+                        val sub = itObj.optLong("subtotal", 0L)
+                        if (name.isNotEmpty() && sub > 0L) {
+                            val qty = itObj.optInt("qty", 1).coerceAtLeast(1)
+                            val unit = itObj.optLong("unit_price", sub / qty)
+                            add(ScannedReceiptItem(name = name, quantity = qty, unitPrice = unit, subtotal = sub))
+                        }
                     }
                 }
+                val parsedTotal = obj.optLong("total_amount", 0L)
+                val finalTotal = if (parsedTotal > 0L) parsedTotal else items.sumOf { it.subtotal }
+                SmartScanResult.Receipt(
+                    merchant = obj.optString("merchant", "Transaksi Struk").ifBlank { "Transaksi Struk" },
+                    totalAmount = finalTotal,
+                    walletId = obj.optString("wallet_id", "cash").ifBlank { "cash" },
+                    categoryId = obj.optString("category_id", "cat_other").ifBlank { "cat_other" },
+                    note = obj.optString("note", "").trim(),
+                    items = items
+                )
             }
-            val parsedTotal = obj.optLong("total_amount", 0L)
-            val finalTotal = if (parsedTotal > 0L) parsedTotal else items.sumOf { it.subtotal }
-            SmartScanResult.Receipt(
-                merchant = obj.optString("merchant", "Transaksi Struk").ifBlank { "Transaksi Struk" },
-                totalAmount = finalTotal,
-                walletId = obj.optString("wallet_id", "cash").ifBlank { "cash" },
-                categoryId = obj.optString("category_id", "cat_other").ifBlank { "cat_other" },
-                note = obj.optString("note", "").trim(),
-                items = items
+        }
+    }
+
+    suspend fun generateDynamicWorkout(
+        apiKey: String,
+        focus: String,
+        durationMinutes: Int,
+        equipment: String,
+        conditionNote: String,
+        athleteHistoryContext: String
+    ): Result<DynamicWorkoutPlan> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (apiKey.isBlank()) {
+                throw IllegalStateException("API Key kosong")
+            }
+            val prompt = """
+                Kamu adalah Pelatih Strength & Conditioning pribadi. Susun materi latihan gym DINAMIS untuk hari ini berdasarkan data nyata pengguna:
+                - Fokus permintaan: $focus
+                - Durasi target: $durationMinutes menit
+                - Peralatan tersedia: $equipment
+                - Catatan kondisi fisik hari ini: ${conditionNote.ifBlank { "Normal / siap latihan" }}
+                $athleteHistoryContext
+
+                Aturan pelatih:
+                1. Pilih variasi gerakan yang segar, efektif, dan sesuai peralatan ($equipment). Hindari mengulang persis sesi kemarin kecuali diminta.
+                2. Terapkan Progressive Overload dari histori beban pengguna (naikkan 1.25-2.5 kg atau tambah 1-2 repetisi jika sesi lalu kuat; turunkan 10% jika kurang tidur / stres tinggi / ada keluhan pegal). Untuk latihan bodyweight isi recommended_weight_kg = 0.
+                3. Jumlah gerakan sesuaikan durasi (30 mnt = 3-4 gerakan, 45 mnt = 4-5 gerakan, 60 mnt = 5-6 gerakan).
+
+                Kembalikan HANYA JSON valid:
+                {
+                  "routine_title": "Judul Sesi Dinamis",
+                  "coach_summary": "1-2 kalimat alasan pemilihan menu & penyesuaian recovery hari ini",
+                  "estimated_minutes": $durationMinutes,
+                  "default_rest_seconds": 90,
+                  "exercises": [
+                    {
+                      "name": "Nama Gerakan",
+                      "sets": 3,
+                      "target_reps": "8-10",
+                      "recommended_weight_kg": 42.5,
+                      "rest_seconds": 90,
+                      "coaching_cue": "Tips teknik singkat 1 baris"
+                    }
+                  ]
+                }
+            """.trimIndent()
+
+            val reqBody = JSONObject()
+                .put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject().put("role", "user").put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", prompt))
+                        )
+                    )
+                )
+                .put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("responseMimeType", "application/json")
+                        .put("maxOutputTokens", 768)
+                )
+
+            val resp = postGenerateContent(apiKey, reqBody)
+            val raw = extractFirstText(resp)
+                .trim()
+                .removePrefix("```json")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            val obj = JSONObject(raw)
+            val arr = obj.optJSONArray("exercises") ?: JSONArray()
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val ex = arr.optJSONObject(i) ?: continue
+                    val name = ex.optString("name").trim()
+                    if (name.isEmpty()) continue
+                    add(
+                        DynamicExercisePlan(
+                            name = name,
+                            sets = ex.optInt("sets", 3).coerceIn(1, 8),
+                            targetReps = ex.optString("target_reps", "8-12").ifBlank { "8-12" },
+                            recommendedWeightKg = ex.optDouble("recommended_weight_kg", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it },
+                            restSeconds = ex.optInt("rest_seconds", 90).coerceIn(30, 240),
+                            coachingCue = ex.optString("coaching_cue", "").trim()
+                        )
+                    )
+                }
+            }
+            if (list.isEmpty()) throw IllegalStateException("Daftar gerakan kosong.")
+            DynamicWorkoutPlan(
+                routineTitle = obj.optString("routine_title", "Sesi AI ($focus)").ifBlank { "Sesi AI ($focus)" },
+                coachSummary = obj.optString("coach_summary", "Disusun dinamis mengikuti riwayat beban & kondisi Anda."),
+                estimatedMinutes = obj.optInt("estimated_minutes", durationMinutes),
+                defaultRestSeconds = obj.optInt("default_rest_seconds", 90).coerceIn(30, 240),
+                exercises = list,
+                isAiGenerated = true
             )
         }
     }

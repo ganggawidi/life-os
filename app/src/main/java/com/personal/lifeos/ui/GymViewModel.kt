@@ -9,6 +9,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.personal.lifeos.LifeOsApp
+import com.personal.lifeos.ai.DynamicWorkoutCoach
+import com.personal.lifeos.ai.DynamicWorkoutPlan
+import com.personal.lifeos.ai.GeminiClient
 import com.personal.lifeos.data.CompletedSetInput
 import com.personal.lifeos.data.GymRepository
 import com.personal.lifeos.data.local.AppPreferences
@@ -88,12 +91,18 @@ data class GymUiState(
     val selectedExerciseForChart: String = "",
     val selectedExercisePoints: List<ExerciseProgressPoint> = emptyList(),
     val activeWorkout: ActiveWorkoutState? = null,
+    val dynamicPlan: DynamicWorkoutPlan? = null,
+    val isGeneratingDynamicPlan: Boolean = false,
+    val lastDynamicEquipment: String = "Full Gym",
     val feedbackMessage: String? = null
 )
 
 private data class GymLocalState(
     val selectedExercise: String = "",
     val activeWorkout: ActiveWorkoutState? = null,
+    val dynamicPlan: DynamicWorkoutPlan? = null,
+    val generatingDynamic: Boolean = false,
+    val lastEquipment: String = "Full Gym",
     val syncingStrava: Boolean = false,
     val feedback: String? = null
 )
@@ -214,6 +223,9 @@ class GymViewModel(
             selectedExerciseForChart = chosenEx,
             selectedExercisePoints = chartPoints,
             activeWorkout = loc.activeWorkout,
+            dynamicPlan = loc.dynamicPlan,
+            isGeneratingDynamicPlan = loc.generatingDynamic,
+            lastDynamicEquipment = loc.lastEquipment,
             feedbackMessage = loc.feedback
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GymUiState())
@@ -489,6 +501,142 @@ class GymViewModel(
     fun disconnectStrava() {
         prefs.disconnectStrava()
         local.value = local.value.copy(feedback = "Koneksi Strava diputuskan.")
+    }
+
+    fun rescanHuaweiHealthNotification() {
+        val triggered = com.personal.lifeos.notification.BankNotificationListenerService.rescanActiveNow(appContext)
+        local.value = local.value.copy(
+            feedback = if (triggered) {
+                "Memindai ulang bar notifikasi aktif Huawei Health..."
+            } else {
+                "Menyambungkan ulang pendeteksi notifikasi. Pastikan notifikasi langkah Huawei Health aktif."
+            }
+        )
+    }
+
+    fun saveManualHuaweiMetrics(
+        steps: Int?,
+        caloriesKcal: Int?,
+        distanceKm: Double?,
+        sleepMinutes: Int?,
+        sleepScore: Int?,
+        restingHrBpm: Int?,
+        spo2Percent: Int?,
+        stressScore: Int?
+    ) {
+        viewModelScope.launch {
+            repository.updateTodayHuaweiHealthMetrics(
+                steps = steps,
+                caloriesKcal = caloriesKcal,
+                distanceKm = distanceKm,
+                sleepMinutes = sleepMinutes,
+                sleepScore = sleepScore,
+                restingHrBpm = restingHrBpm,
+                spo2Percent = spo2Percent,
+                stressScore = stressScore,
+                trustExactSteps = true
+            )
+            local.value = local.value.copy(feedback = "Data kesehatan Huawei Health diperbarui.")
+        }
+    }
+
+    fun generateDynamicWorkoutPlan(
+        focus: String,
+        durationMinutes: Int,
+        equipment: String,
+        conditionNote: String
+    ) {
+        if (local.value.generatingDynamic) return
+        local.value = local.value.copy(generatingDynamic = true, lastEquipment = equipment)
+
+        viewModelScope.launch {
+            val st = uiState.value
+            val apiKey = prefs.geminiApiKey.value
+            val contextStr = DynamicWorkoutCoach.buildAthleteContext(
+                recentSessions = st.sessions,
+                allSets = st.allSets,
+                todayHealth = st.todayHealth,
+                latestBody = st.bodyMetrics.firstOrNull()
+            )
+
+            val aiAttempt = if (apiKey.isNotBlank()) {
+                GeminiClient.generateDynamicWorkout(
+                    apiKey = apiKey,
+                    focus = focus,
+                    durationMinutes = durationMinutes,
+                    equipment = equipment,
+                    conditionNote = conditionNote,
+                    athleteHistoryContext = contextStr
+                )
+            } else {
+                Result.failure(IllegalStateException("Offline / tanpa API Key"))
+            }
+
+            val plan = aiAttempt.getOrElse {
+                DynamicWorkoutCoach.buildLocalSmartPlan(
+                    requestedFocus = focus,
+                    durationMinutes = durationMinutes,
+                    equipment = equipment,
+                    conditionNote = conditionNote,
+                    recentSessions = st.sessions,
+                    allSets = st.allSets,
+                    todayHealth = st.todayHealth
+                )
+            }
+
+            local.value = local.value.copy(
+                generatingDynamic = false,
+                dynamicPlan = plan,
+                feedback = if (plan.isAiGenerated) {
+                    "Materi latihan dinamis selesai disusun oleh AI Coach."
+                } else {
+                    "Materi latihan dinamis disusun otomatis dari histori & recovery lokal."
+                }
+            )
+        }
+    }
+
+    fun swapDynamicExerciseAt(index: Int) {
+        val plan = local.value.dynamicPlan ?: return
+        if (index !in plan.exercises.indices) return
+        val existingNames = plan.exercises.map { it.name }.toSet()
+        val replacement = DynamicWorkoutCoach.swapSingleExercise(
+            currentName = plan.exercises[index].name,
+            equipment = local.value.lastEquipment,
+            existingNames = existingNames
+        ) ?: return
+        val updated = plan.exercises.toMutableList()
+        updated[index] = replacement
+        local.value = local.value.copy(dynamicPlan = plan.copy(exercises = updated))
+    }
+
+    fun startWorkoutFromDynamicPlan(plan: DynamicWorkoutPlan) {
+        val historical = uiState.value.allSets
+        val drafts = plan.exercises.map { ex ->
+            val base = buildExerciseDraft(ex.name, ex.sets, ex.targetReps, historical)
+            val recWeightStr = if (ex.recommendedWeightKg > 0.0) formatKg(ex.recommendedWeightKg) else null
+            val cueHint = buildString {
+                if (ex.coachingCue.isNotBlank()) append(ex.coachingCue).append(" · ")
+                append(base.previousHint)
+            }
+            base.copy(
+                previousHint = cueHint,
+                sets = if (recWeightStr != null) {
+                    base.sets.map { it.copy(weightText = recWeightStr) }
+                } else base.sets
+            )
+        }
+
+        local.value = local.value.copy(
+            activeWorkout = ActiveWorkoutState(
+                templateId = null,
+                routineName = plan.routineTitle,
+                startedAtMs = System.currentTimeMillis(),
+                defaultRestSeconds = plan.defaultRestSeconds,
+                exercises = drafts
+            )
+        )
+        ensureWorkoutTickerRunning()
     }
 
     private fun buildExerciseDraft(

@@ -65,7 +65,8 @@ fun SmartScannerSheet(
         note: String,
         items: List<ScannedReceiptItem>
     ) -> Unit,
-    onSaveHuaweiWorkout: (SmartScanResult.HuaweiWorkout) -> Unit
+    onSaveHuaweiWorkout: (SmartScanResult.HuaweiWorkout) -> Unit,
+    onSaveHuaweiDashboard: (SmartScanResult.HuaweiDashboard) -> Unit = {}
 ) {
     val context = LocalContext.current
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -129,7 +130,7 @@ fun SmartScannerSheet(
             when (val res = aiState.pendingScanResult) {
                 null -> {
                     Text(
-                        text = "Foto struk belanja fisik (bisa pecah per item), bukti transfer bank, atau pilih screenshot ringkasan olahraga dari Huawei Health.",
+                        text = "Foto struk belanja fisik (pecah per item), bukti transfer bank, atau pilih screenshot Beranda / Olahraga Huawei Health (Langkah, Tidur, HR, SpO2, Stres).",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -278,6 +279,44 @@ fun SmartScannerSheet(
                             modifier = Modifier.weight(1.5f)
                         ) {
                             Text("Simpan ke Gym")
+                        }
+                    }
+                }
+
+                is SmartScanResult.HuaweiDashboard -> {
+                    Text("Hasil Scan Kesehatan Harian (Huawei Health)", style = MaterialTheme.typography.titleMedium)
+                    CleanCard(modifier = Modifier.fillMaxWidth()) {
+                        val lines = buildList {
+                            res.steps?.let { add("Langkah: ${"%,d".format(java.util.Locale("id", "ID"), it)}") }
+                            res.caloriesKcal?.let { add("Kalori Aktif: $it kkal") }
+                            res.distanceKm?.let { add("Jarak: ${"%.2f".format(java.util.Locale.US, it)} km") }
+                            res.sleepMinutes?.let {
+                                val h = it / 60
+                                val m = it % 60
+                                val sc = res.sleepScore?.let { s -> " (Skor $s)" }.orEmpty()
+                                add("Tidur: ${h}j ${m}m$sc")
+                            }
+                            res.restingHrBpm?.let { add("Resting HR: $it bpm") }
+                            res.avgHrBpm?.let { add("Detak Jantung: $it bpm") }
+                            res.spo2Percent?.let { add("SpO2 (Oksigen): $it%") }
+                            res.stressScore?.let { add("Tingkat Stres: $it") }
+                            res.weightKg?.let { add("Berat Badan: $it kg") }
+                        }
+                        Text(
+                            text = if (lines.isEmpty()) "Tidak ada angka kesehatan yang terbaca jelas." else lines.joinToString("\n"),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Batal") }
+                        Button(
+                            onClick = {
+                                onSaveHuaweiDashboard(res)
+                                onDismiss()
+                            },
+                            modifier = Modifier.weight(1.5f)
+                        ) {
+                            Text("Sinkronkan ke Kesehatan")
                         }
                     }
                 }

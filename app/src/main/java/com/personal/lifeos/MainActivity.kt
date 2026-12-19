@@ -194,6 +194,7 @@ class MainActivity : ComponentActivity() {
                             isNotifListenerActive = BankNotificationListenerService.isEnabled(this@MainActivity)
                             isPostNotifGranted = checkPostNotifGranted()
                             canScheduleExactAlarms = ReminderScheduler.canScheduleExact(this@MainActivity)
+                            BankNotificationListenerService.rescanActiveNow(this@MainActivity)
                             productivityViewModel.refreshCalendarEvents()
                             val appRef = application as LifeOsApp
                             if (appRef.preferences.supabaseConfigured.value && appRef.preferences.autoCloudSyncEnabled.value) {
@@ -593,7 +594,8 @@ class MainActivity : ComponentActivity() {
                         },
                         onAnalyzeUri = { uri -> aiViewModel.analyzeImageUri(this@MainActivity, uri) },
                         onSaveReceipt = aiViewModel::confirmSaveScannedReceipt,
-                        onSaveHuaweiWorkout = aiViewModel::confirmSaveScannedHuaweiWorkout
+                        onSaveHuaweiWorkout = aiViewModel::confirmSaveScannedHuaweiWorkout,
+                        onSaveHuaweiDashboard = aiViewModel::confirmSaveScannedHuaweiDashboard
                     )
                 }
 

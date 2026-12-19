@@ -6,6 +6,11 @@ import android.content.Context
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.RemoteViews
+import android.widget.TextView
 import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.TxSource
@@ -16,6 +21,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -25,12 +34,14 @@ class BankNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        activeInstance = WeakReference(this)
         _isConnectedInMemory.value = true
         appendLog("Servis terhubung ke sistem Android.")
         scanCurrentActiveNotifications()
     }
 
     override fun onListenerDisconnected() {
+        activeInstance = null
         _isConnectedInMemory.value = false
         appendLog("Servis terputus dari sistem Android.")
         super.onListenerDisconnected()
@@ -64,16 +75,45 @@ class BankNotificationListenerService : NotificationListenerService() {
 
         val body = bigText ?: linesText ?: normalText.orEmpty()
 
-        // A. Huawei Health (Watch Fit 4) Real-Time Langkah & Kalori Harian
+        // A. Huawei Health (Watch Fit 4) Real-Time Multi-Metrik (Langkah, Kalori, Jarak, Tidur, HR, SpO2, Stres)
         if (HuaweiHealthNotificationParser.isHuaweiHealthPackage(pkg)) {
-            val stepSummary = HuaweiHealthNotificationParser.parseStepSummary(pkg, title, body)
-            if (stepSummary != null) {
+            val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+            val summaryText = extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()?.trim().orEmpty()
+            val ticker = notif.tickerText?.toString()?.trim().orEmpty()
+            val remoteViewsText = extractRemoteViewsText(notif)
+            val fullBody = listOf(body, subText, summaryText, ticker, remoteViewsText)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+
+            val metrics = HuaweiHealthNotificationParser.parseMetrics(pkg, title, fullBody)
+            if (metrics != null) {
+                val zone = ZoneId.systemDefault()
+                val today = LocalDate.now(zone)
+                val notifTimeMs = notif.`when`.takeIf { it > 0L }
+                    ?: statusNotif.postTime.takeIf { it > 0L }
+                    ?: System.currentTimeMillis()
+                val notifDate = Instant.ofEpochMilli(notifTimeMs).atZone(zone).toLocalDate()
+
+                // Cegah notifikasi langkah kemarin yang belum di-reset pada tengah malam mengotori angka hari ini
+                if (notifDate.isBefore(today) && LocalDate.now(zone) == today && java.time.LocalTime.now(zone).hour < 4) {
+                    val prevSteps = metrics.steps ?: 0
+                    if (prevSteps > 1500) return
+                }
+
                 val app = applicationContext as? LifeOsApp ?: return
                 app.appScope.launch {
-                    app.gymRepository.updateTodayHuaweiHealthSteps(
-                        steps = stepSummary.steps,
-                        caloriesKcal = stepSummary.caloriesKcal,
-                        goalPercent = stepSummary.goalPercent
+                    app.gymRepository.updateTodayHuaweiHealthMetrics(
+                        steps = metrics.steps,
+                        caloriesKcal = metrics.caloriesKcal,
+                        goalPercent = metrics.goalPercent,
+                        distanceKm = metrics.distanceKm,
+                        sleepMinutes = metrics.sleepMinutes,
+                        sleepScore = metrics.sleepScore,
+                        restingHrBpm = metrics.restingHrBpm,
+                        avgHrBpm = metrics.avgHrBpm,
+                        spo2Percent = metrics.spo2Percent,
+                        stressScore = metrics.stressScore,
+                        trustExactSteps = true
                     )
                 }
             }
@@ -195,7 +235,38 @@ class BankNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    private fun extractRemoteViewsText(notif: Notification): String {
+        val sb = StringBuilder()
+        fun collectFromView(view: View?) {
+            if (view == null) return
+            if (view is TextView) {
+                val t = view.text?.toString()?.trim()
+                if (!t.isNullOrBlank()) sb.append(t).append(' ')
+            } else if (view is ViewGroup) {
+                for (i in 0 until view.childCount) {
+                    collectFromView(view.getChildAt(i))
+                }
+            }
+        }
+        fun tryApply(rv: RemoteViews?) {
+            if (rv == null) return
+            runCatching {
+                val container = FrameLayout(applicationContext)
+                val inflated = rv.apply(applicationContext, container)
+                collectFromView(inflated)
+            }
+        }
+        @Suppress("DEPRECATION")
+        tryApply(notif.bigContentView)
+        @Suppress("DEPRECATION")
+        if (sb.isEmpty()) tryApply(notif.contentView)
+        return sb.toString().trim()
+    }
+
     companion object {
+        @Volatile
+        private var activeInstance: WeakReference<BankNotificationListenerService>? = null
+
         private val _isConnectedInMemory = MutableStateFlow(false)
         val isConnectedInMemory: StateFlow<Boolean> = _isConnectedInMemory.asStateFlow()
 
@@ -223,6 +294,20 @@ class BankNotificationListenerService : NotificationListenerService() {
                         ComponentName(context, BankNotificationListenerService::class.java)
                     )
                 }
+            }
+        }
+
+        /**
+         * Memindai ulang seluruh notifikasi aktif saat ini (termasuk bar langkah/kesehatan Huawei Health).
+         */
+        fun rescanActiveNow(context: Context): Boolean {
+            val svc = activeInstance?.get()
+            return if (svc != null) {
+                runCatching { svc.scanCurrentActiveNotifications() }
+                true
+            } else {
+                requestRebindIfEnabled(context)
+                false
             }
         }
     }

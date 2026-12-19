@@ -256,6 +256,7 @@ fun GymScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorkoutSubScreen(
     state: GymUiState,
@@ -275,6 +276,138 @@ private fun WorkoutSubScreen(
         return
     }
 
+    var showEditHealthDialog by remember { mutableStateOf(false) }
+    var aiFocus by rememberSaveable { mutableStateOf("Auto (Rotasi & Recovery)") }
+    var aiDuration by rememberSaveable { mutableIntStateOf(45) }
+    var aiEquipment by rememberSaveable { mutableStateOf("Full Gym") }
+    var aiConditionNote by rememberSaveable { mutableStateOf("") }
+
+    if (showEditHealthDialog) {
+        val h = state.todayHealth
+        var stepsStr by remember { mutableStateOf(h?.steps?.takeIf { it > 0 }?.toString().orEmpty()) }
+        var calStr by remember { mutableStateOf(h?.caloriesKcal?.takeIf { it > 0 }?.toString().orEmpty()) }
+        var distStr by remember { mutableStateOf(h?.distanceKm?.takeIf { it > 0.0 }?.toString().orEmpty()) }
+        var sleepHStr by remember { mutableStateOf(h?.sleepMinutes?.takeIf { it > 0 }?.let { (it / 60).toString() }.orEmpty()) }
+        var sleepMStr by remember { mutableStateOf(h?.sleepMinutes?.takeIf { it > 0 }?.let { (it % 60).toString() }.orEmpty()) }
+        var sleepScoreStr by remember { mutableStateOf(h?.sleepScore?.takeIf { it > 0 }?.toString().orEmpty()) }
+        var restHrStr by remember { mutableStateOf(h?.restingHrBpm?.takeIf { it > 0 }?.toString().orEmpty()) }
+        var spo2Str by remember { mutableStateOf(h?.spo2Percent?.takeIf { it > 0 }?.toString().orEmpty()) }
+        var stressStr by remember { mutableStateOf(h?.stressScore?.takeIf { it > 0 }?.toString().orEmpty()) }
+
+        AlertDialog(
+            onDismissRequest = { showEditHealthDialog = false },
+            title = { Text("Data Huawei Health Hari Ini") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = stepsStr,
+                            onValueChange = { stepsStr = it.filter(Char::isDigit) },
+                            label = { Text("Langkah") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = calStr,
+                            onValueChange = { calStr = it.filter(Char::isDigit) },
+                            label = { Text("Kalori (kkal)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = sleepHStr,
+                            onValueChange = { sleepHStr = it.filter(Char::isDigit) },
+                            label = { Text("Tidur (Jam)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = sleepMStr,
+                            onValueChange = { sleepMStr = it.filter(Char::isDigit) },
+                            label = { Text("Tidur (Mnt)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = sleepScoreStr,
+                            onValueChange = { sleepScoreStr = it.filter(Char::isDigit) },
+                            label = { Text("Skor") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(0.9f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = restHrStr,
+                            onValueChange = { restHrStr = it.filter(Char::isDigit) },
+                            label = { Text("HR (bpm)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = spo2Str,
+                            onValueChange = { spo2Str = it.filter(Char::isDigit) },
+                            label = { Text("SpO2 (%)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = stressStr,
+                            onValueChange = { stressStr = it.filter(Char::isDigit) },
+                            label = { Text("Stres") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = distStr,
+                        onValueChange = { distStr = it.filter { c -> c.isDigit() || c == '.' || c == ',' } },
+                        label = { Text("Jarak (km)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val sh = sleepHStr.toIntOrNull() ?: 0
+                        val sm = sleepMStr.toIntOrNull() ?: 0
+                        val totalSleep = (sh * 60 + sm).takeIf { it > 0 }
+                        viewModel.saveManualHuaweiMetrics(
+                            steps = stepsStr.toIntOrNull(),
+                            caloriesKcal = calStr.toIntOrNull(),
+                            distanceKm = distStr.replace(',', '.').toDoubleOrNull(),
+                            sleepMinutes = totalSleep,
+                            sleepScore = sleepScoreStr.toIntOrNull(),
+                            restingHrBpm = restHrStr.toIntOrNull(),
+                            spo2Percent = spo2Str.toIntOrNull(),
+                            stressScore = stressStr.toIntOrNull()
+                        )
+                        showEditHealthDialog = false
+                    }
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditHealthDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+
     val dayNames = mapOf(1 to "Sen", 2 to "Sel", 3 to "Rab", 4 to "Kam", 5 to "Jum", 6 to "Sab", 7 to "Min")
 
     LazyColumn(
@@ -282,8 +415,9 @@ private fun WorkoutSubScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 0. Kartu Huawei Watch Fit 4 & Huawei Health (Langkah, Kalori, Sinkron Strava)
+        // 0. Kartu Multi-Metrik Huawei Health & Watch Fit 4 (Langkah, Kalori, Tidur, HR, SpO2, Stres)
         item {
+            val h = state.todayHealth
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -292,25 +426,230 @@ private fun WorkoutSubScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Huawei Watch Fit 4",
+                            text = "Huawei Health & Watch Fit 4",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                         )
-                        val stepVal = state.todayHealth?.steps ?: 0
-                        val calVal = state.todayHealth?.caloriesKcal ?: 0
-                        val pctVal = state.todayHealth?.goalPercent ?: 0
+                        val stepVal = h?.steps ?: 0
+                        val calVal = h?.caloriesKcal ?: 0
+                        val distPart = if ((h?.distanceKm ?: 0.0) > 0.0) {
+                            " · ${"%.2f".format(java.util.Locale.US, h!!.distanceKm)} km"
+                        } else ""
                         Text(
-                            text = if (state.todayHealth != null) {
-                                "Hari ini: ${"%,d".format(java.util.Locale("id", "ID"), stepVal)} langkah · $calVal kkal" +
-                                    if (pctVal > 0) " ($pctVal%)" else ""
+                            text = if (h != null) {
+                                "${"%,d".format(java.util.Locale("id", "ID"), stepVal)} langkah · $calVal kkal$distPart"
                             } else {
-                                "Langkah harian otomatis terbaca saat notifikasi Huawei Health muncul"
+                                "Ketuk 'Sinkron' untuk baca bar notifikasi aktif atau 'Scan' screenshot Huawei Health"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    OutlinedButton(onClick = onOpenHuaweiScan) {
-                        Text("Scan Huawei")
+                    TextButton(onClick = { showEditHealthDialog = true }) {
+                        Text("Edit")
+                    }
+                }
+
+                // Grid metrik kesehatan tambahan (Tidur, HR, SpO2, Stres)
+                if (h != null && (h.sleepMinutes > 0 || h.restingHrBpm > 0 || h.avgHrBpm > 0 || h.spo2Percent > 0 || h.stressScore > 0)) {
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (h.sleepMinutes > 0) {
+                            val scoreTxt = if (h.sleepScore > 0) " (${h.sleepScore})" else ""
+                            Text(
+                                text = "Tidur: ${h.sleepMinutes / 60}j ${h.sleepMinutes % 60}m$scoreTxt",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        val hrVal = if (h.restingHrBpm > 0) h.restingHrBpm else h.avgHrBpm
+                        if (hrVal > 0) {
+                            Text(
+                                text = "HR: $hrVal bpm",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        if (h.spo2Percent > 0) {
+                            Text(
+                                text = "SpO2: ${h.spo2Percent}%",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        if (h.stressScore > 0) {
+                            Text(
+                                text = "Stres: ${h.stressScore}",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { viewModel.rescanHuaweiHealthNotification() },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Sinkron Notif")
+                    }
+                    Button(
+                        onClick = onOpenHuaweiScan,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Scan Screenshot")
+                    }
+                }
+            }
+        }
+
+        // 0b. Materi Latihan Dinamis Berbasis AI & Recovery
+        item {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Materi Latihan Dinamis (AI Coach)",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Menyusun variasi gerakan & target beban otomatis mengikuti histori sesi terakhir serta recovery Huawei Health Anda.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+
+                val focusOptions = listOf(
+                    "Auto (Rotasi & Recovery)",
+                    "Push",
+                    "Pull",
+                    "Legs & Core",
+                    "Upper Body",
+                    "Full Body"
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(focusOptions) { opt ->
+                        FilterChip(
+                            selected = aiFocus == opt,
+                            onClick = { aiFocus = opt },
+                            label = { Text(opt) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf(30, 45, 60)) { mins ->
+                        FilterChip(
+                            selected = aiDuration == mins,
+                            onClick = { aiDuration = mins },
+                            label = { Text("$mins mnt") }
+                        )
+                    }
+                    items(listOf("Full Gym", "Dumbbell", "Bodyweight")) { eq ->
+                        FilterChip(
+                            selected = aiEquipment == eq,
+                            onClick = { aiEquipment = eq },
+                            label = { Text(eq) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = aiConditionNote,
+                    onValueChange = { aiConditionNote = it },
+                    label = { Text("Kondisi / request khusus hari ini (opsional)") },
+                    placeholder = { Text("Misal: bahu agak pegal / fokus dada atas") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    enabled = !state.isGeneratingDynamicPlan,
+                    onClick = {
+                        viewModel.generateDynamicWorkoutPlan(
+                            focus = aiFocus,
+                            durationMinutes = aiDuration,
+                            equipment = aiEquipment,
+                            conditionNote = aiConditionNote
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (state.isGeneratingDynamicPlan) {
+                            "Menyusun Materi Dinamis..."
+                        } else if (state.dynamicPlan == null) {
+                            "Susun Materi Hari Ini (AI)"
+                        } else {
+                            "Acak / Susun Variasi Baru"
+                        }
+                    )
+                }
+
+                if (state.isGeneratingDynamicPlan) {
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                val plan = state.dynamicPlan
+                if (plan != null && !state.isGeneratingDynamicPlan) {
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(10.dp))
+
+                    Text(
+                        text = plan.routineTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = plan.coachSummary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+
+                    plan.exercises.forEachIndexed { idx, ex ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                val wTxt = if (ex.recommendedWeightKg > 0.0) {
+                                    " · Target ${GymViewModel.formatKg(ex.recommendedWeightKg)} kg"
+                                } else ""
+                                Text(
+                                    text = "${idx + 1}. ${ex.name}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                                Text(
+                                    text = "${ex.sets} set × ${ex.targetReps} reps$wTxt",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                if (ex.coachingCue.isNotBlank()) {
+                                    Text(
+                                        text = ex.coachingCue,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            TextButton(onClick = { viewModel.swapDynamicExerciseAt(idx) }) {
+                                Text("Tukar")
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { viewModel.startWorkoutFromDynamicPlan(plan) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Mulai Sesi Dinamis Ini")
                     }
                 }
             }

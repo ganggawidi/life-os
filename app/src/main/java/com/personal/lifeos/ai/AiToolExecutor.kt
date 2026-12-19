@@ -57,8 +57,10 @@ class AiToolExecutor(private val app: LifeOsApp) {
         }
 
         sb.appendLine(
-            "- Gym & Watch Fit 4: ${gym.optInt("workouts_this_week")} sesi minggu ini, " +
-                "Langkah hari ini ${gym.optInt("today_steps_watch")}, Kalori ${gym.optInt("today_calories_watch")} kkal."
+            "- Gym & Huawei Health: ${gym.optInt("workouts_this_week")} sesi minggu ini, " +
+                "Langkah hari ini ${gym.optInt("today_steps_watch")}, Kalori ${gym.optInt("today_calories_watch")} kkal, " +
+                "Tidur ${gym.optInt("today_sleep_minutes")} menit (skor ${gym.optInt("today_sleep_score")}), " +
+                "Resting HR ${gym.optInt("today_resting_hr")} bpm, SpO2 ${gym.optInt("today_spo2")}%, Stres ${gym.optInt("today_stress")}."
         )
         return sb.toString().trim()
     }
@@ -271,6 +273,11 @@ class AiToolExecutor(private val app: LifeOsApp) {
             .put("workouts_this_week", weekSessions)
             .put("today_steps_watch", todayHealth?.steps ?: 0)
             .put("today_calories_watch", todayHealth?.caloriesKcal ?: 0)
+            .put("today_sleep_minutes", todayHealth?.sleepMinutes ?: 0)
+            .put("today_sleep_score", todayHealth?.sleepScore ?: 0)
+            .put("today_resting_hr", todayHealth?.restingHrBpm ?: 0)
+            .put("today_spo2", todayHealth?.spo2Percent ?: 0)
+            .put("today_stress", todayHealth?.stressScore ?: 0)
             .put("goals", goalsArr)
     }
 }

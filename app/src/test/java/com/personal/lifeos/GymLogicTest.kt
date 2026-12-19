@@ -1,5 +1,7 @@
 package com.personal.lifeos
 
+import com.personal.lifeos.ai.DynamicWorkoutCoach
+import com.personal.lifeos.data.local.DailyHealthSummaryEntity
 import com.personal.lifeos.data.local.GymCalculator
 import com.personal.lifeos.data.local.TemplateExerciseCodec
 import com.personal.lifeos.data.local.TemplateExerciseItem
@@ -62,5 +64,43 @@ class GymLogicTest {
         assertEquals(2278, parsed!!.steps)
         assertEquals(96, parsed.caloriesKcal)
         assertEquals(23, parsed.goalPercent)
+    }
+
+    @Test
+    fun parsesHuaweiHealthMultiMetricsSleepHrSpo2Stress() {
+        val parsed = HuaweiHealthNotificationParser.parseMetrics(
+            packageName = "com.huawei.health",
+            title = "Laporan Tidur & Kesehatan",
+            body = "Tidur 7 jam 15 mnt, Skor tidur 84, Istirahat 61 bpm, SpO2 98%, Stres 32, 3,45 km"
+        )
+        assertNotNull(parsed)
+        assertEquals(435, parsed!!.sleepMinutes)
+        assertEquals(84, parsed.sleepScore)
+        assertEquals(61, parsed.restingHrBpm)
+        assertEquals(98, parsed.spo2Percent)
+        assertEquals(32, parsed.stressScore)
+        assertEquals(3.45, parsed.distanceKm ?: 0.0, 0.01)
+    }
+
+    @Test
+    fun dynamicWorkoutCoachGeneratesAdaptiveRoutine() {
+        val lowSleepHealth = DailyHealthSummaryEntity(
+            dateIso = "2026-12-19",
+            steps = 3100,
+            caloriesKcal = 120,
+            sleepMinutes = 290, // < 5.5 hours -> triggers auto-deload
+            stressScore = 74
+        )
+        val plan = DynamicWorkoutCoach.buildLocalSmartPlan(
+            requestedFocus = "Auto (Rotasi & Recovery)",
+            durationMinutes = 45,
+            equipment = "Dumbbell",
+            conditionNote = "",
+            recentSessions = emptyList(),
+            allSets = emptyList(),
+            todayHealth = lowSleepHealth
+        )
+        assertTrue(plan.exercises.isNotEmpty())
+        assertEquals(105, plan.defaultRestSeconds)
     }
 }

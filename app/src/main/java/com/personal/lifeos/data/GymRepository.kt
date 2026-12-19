@@ -226,22 +226,67 @@ class GymRepository(private val dao: GymDao) {
         caloriesKcal: Int,
         goalPercent: Int
     ) {
+        updateTodayHuaweiHealthMetrics(
+            steps = steps,
+            caloriesKcal = caloriesKcal,
+            goalPercent = goalPercent,
+            trustExactSteps = true
+        )
+    }
+
+    suspend fun updateTodayHuaweiHealthMetrics(
+        steps: Int? = null,
+        caloriesKcal: Int? = null,
+        goalPercent: Int? = null,
+        distanceKm: Double? = null,
+        sleepMinutes: Int? = null,
+        sleepScore: Int? = null,
+        restingHrBpm: Int? = null,
+        avgHrBpm: Int? = null,
+        spo2Percent: Int? = null,
+        stressScore: Int? = null,
+        trustExactSteps: Boolean = true
+    ) {
         val todayIso = LocalDate.now(ZoneId.systemDefault()).toString()
         val prev = dao.getDailyHealthByDate(todayIso)
-        val mergedSteps = maxOf(prev?.steps ?: 0, steps)
-        val mergedCal = maxOf(prev?.caloriesKcal ?: 0, caloriesKcal)
-        val mergedPct = maxOf(prev?.goalPercent ?: 0, goalPercent)
+
+        val resolvedSteps = when {
+            steps == null -> prev?.steps ?: 0
+            trustExactSteps -> steps
+            else -> maxOf(prev?.steps ?: 0, steps)
+        }
+        val resolvedCal = when {
+            caloriesKcal == null || (caloriesKcal == 0 && (prev?.caloriesKcal ?: 0) > 0 && !trustExactSteps) -> prev?.caloriesKcal ?: 0
+            caloriesKcal > 0 || prev == null -> caloriesKcal
+            else -> prev.caloriesKcal
+        }
+        val resolvedPct = goalPercent?.takeIf { it > 0 } ?: (prev?.goalPercent ?: 0)
+        val resolvedDist = distanceKm?.takeIf { it > 0.0 } ?: (prev?.distanceKm ?: 0.0)
+        val resolvedSleepMin = sleepMinutes?.takeIf { it > 0 } ?: (prev?.sleepMinutes ?: 0)
+        val resolvedSleepScore = sleepScore?.takeIf { it > 0 } ?: (prev?.sleepScore ?: 0)
+        val resolvedRestHr = restingHrBpm?.takeIf { it > 0 } ?: (prev?.restingHrBpm ?: 0)
+        val resolvedAvgHr = avgHrBpm?.takeIf { it > 0 } ?: (prev?.avgHrBpm ?: 0)
+        val resolvedSpo2 = spo2Percent?.takeIf { it > 0 } ?: (prev?.spo2Percent ?: 0)
+        val resolvedStress = stressScore?.takeIf { it > 0 } ?: (prev?.stressScore ?: 0)
 
         dao.upsertDailyHealthSummary(
             DailyHealthSummaryEntity(
                 dateIso = todayIso,
-                steps = mergedSteps,
-                caloriesKcal = mergedCal,
-                goalPercent = mergedPct,
+                steps = resolvedSteps,
+                caloriesKcal = resolvedCal,
+                goalPercent = resolvedPct,
+                distanceKm = resolvedDist,
+                sleepMinutes = resolvedSleepMin,
+                sleepScore = resolvedSleepScore,
+                restingHrBpm = resolvedRestHr,
+                avgHrBpm = resolvedAvgHr,
+                spo2Percent = resolvedSpo2,
+                stressScore = resolvedStress,
                 source = "Huawei Health",
                 updatedAtEpochMs = System.currentTimeMillis()
             )
         )
+        SyncTombstoneTracker.notifyMutation()
     }
 
     suspend fun saveWearableActivities(items: List<WearableActivityEntity>) {

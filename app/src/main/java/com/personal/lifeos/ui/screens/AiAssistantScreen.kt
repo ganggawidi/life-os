@@ -78,10 +78,18 @@ fun AiAssistantScreen(
         }
     }
 
-    LaunchedEffect(state.messages.size, state.streamingReply.length) {
+    // Hindari animateScrollToItem berulang saat streaming agar UI 120Hz tetap mulus tanpa patah-patah
+    LaunchedEffect(state.messages.size) {
         val totalItems = state.messages.size + if (state.streamingReply.isNotBlank()) 1 else 0
         if (totalItems > 0) {
             listState.animateScrollToItem(totalItems - 1)
+        }
+    }
+
+    LaunchedEffect(state.streamingReply) {
+        if (state.streamingReply.isNotBlank()) {
+            val totalItems = state.messages.size + 1
+            listState.scrollToItem(totalItems - 1)
         }
     }
 
