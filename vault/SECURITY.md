@@ -50,3 +50,18 @@ Uji pengisian pada aplikasi native yang mendukung autofill, pembatalan prompt,
 penguncian perangkat, form ambigu, WebView, paket yang mirip, dan pergantian
 sertifikat dengan paket tetap. Android dan aplikasi klien perlu diuji langsung
 untuk memverifikasi daur hidup prompt dan hasil pengisian. Gunakan akun contoh.
+
+## Pusat Keamanan dan autentikator (uji)
+
+Peringatan sandi dihitung lokal saat Vault terbuka. Pemeriksaan mencakup
+panjang kurang dari 15 karakter, daftar kecil sandi umum, dan pemakaian
+ulang dengan perbandingan persis. Pemeriksaan ini bukan estimasi entropi
+atau deteksi kebocoran.
+
+TOTP menerima kunci Base32 secara manual untuk akun yang memakai HMAC-SHA1,
+enam digit, dan periode 30 detik sesuai RFC 6238. Kunci ikut terenkripsi
+dalam berkas Vault dan cadangan, dan tidak disertakan dalam hasil autofill.
+Kode bergantung pada jam perangkat. Pengguna yang memerlukan faktor
+terpisah dapat menyimpan autentikator di perangkat atau aplikasi lain.
+Tes memeriksa vektor RFC 6238, peringatan sandi, dan pemulihan kunci TOTP
+dari cadangan. UI dan perangkat tetap perlu diuji sebelum rilis.

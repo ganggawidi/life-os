@@ -32,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -45,6 +46,8 @@ class VaultActivity : ComponentActivity() {
     private var items by mutableStateOf<List<Login>?>(null)
     private var selected by mutableStateOf<Int?>(null)
     private var draft by mutableStateOf<Login?>(null)
+    private var showSecurity by mutableStateOf(false)
+    private var showTotp by mutableStateOf(false)
     private var targetPackage by mutableStateOf("")
     private var reveal by mutableStateOf(false)
     private var confirmDelete by mutableStateOf(false)
@@ -114,7 +117,7 @@ class VaultActivity : ComponentActivity() {
                     ) {
                         Text("Life OS Vault", style = MaterialTheme.typography.headlineMedium)
                         Text("Versi uji. Gunakan akun contoh.")
-                        if (entries != null && entry == null) {
+                        if (entries != null && entry == null && !showSecurity) {
                             TextButton(onClick = {
                                 startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE,
                                     android.net.Uri.parse("package:" + packageName)))
@@ -161,7 +164,33 @@ class VaultActivity : ComponentActivity() {
                             }) { Text("Pulihkan cadangan") }
                         } else {
                             TextButton(onClick = { lock() }) { Text("Kunci") }
-                            if (entry == null) {
+                            if (entry == null && showSecurity) {
+                                val warnings = remember(entries) { checkPasswords(entries) }
+                                Text("Pusat Keamanan", style = MaterialTheme.typography.titleLarge)
+                                Text("Pemeriksaan lokal. Hasil ini tidak mencakup kebocoran data.")
+                                if (warnings.none { it.isNotEmpty() }) {
+                                    Text(if (entries.isEmpty()) "Belum ada login." else "Tidak ada temuan dari pemeriksaan ini.")
+                                }
+                                entries.forEachIndexed { index, login ->
+                                    val findings = warnings[index]
+                                    if (findings.isNotEmpty()) {
+                                        TextButton(onClick = {
+                                            selected = index
+                                            draft = login
+                                            targetPackage = login.androidTarget?.packageName.orEmpty()
+                                        }) { Text(login.label) }
+                                        Text(findings.joinToString(" · ") {
+                                            when (it) {
+                                                PasswordWarning.SHORT -> "Kurang dari 15 karakter"
+                                                PasswordWarning.COMMON -> "Sandi umum"
+                                                PasswordWarning.REUSED -> "Dipakai ulang"
+                                            }
+                                        })
+                                    }
+                                }
+                                TextButton(onClick = { showSecurity = false }) { Text("Kembali ke Vault") }
+                            } else if (entry == null) {
+                                TextButton(onClick = { showSecurity = true }) { Text("Pusat Keamanan") }
                                 TextButton(enabled = entries.isNotEmpty(), onClick = {
                                     authenticate { backup = exportBackup(entries) }
                                 }) { Text("Buat cadangan terenkripsi") }
@@ -185,6 +214,28 @@ class VaultActivity : ComponentActivity() {
                                     TextButton(onClick = { reveal = !reveal }) { Text(if (reveal) "Sembunyikan" else "Tampilkan") }
                                     TextButton(onClick = { draft = entry.copy(password = generatePassword()); reveal = false }) {
                                         Text("Buat sandi")
+                                    }
+                                }
+                                OutlinedTextField(entry.totpSeed.orEmpty(), { draft = entry.copy(totpSeed = it.take(256)); showTotp = false },
+                                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                    label = { Text("Kunci autentikator Base32 (opsional)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                    visualTransformation = PasswordVisualTransformation())
+                                val savedSeed = selected?.let { entries[it].totpSeed }
+                                if (savedSeed != null && savedSeed == entry.totpSeed) {
+                                    TextButton(onClick = { showTotp = !showTotp }) {
+                                        Text(if (showTotp) "Sembunyikan kode" else "Tampilkan kode autentikator")
+                                    }
+                                    if (showTotp) {
+                                        var now by remember(savedSeed) { mutableStateOf(System.currentTimeMillis() / 1000) }
+                                        LaunchedEffect(savedSeed) {
+                                            while (true) {
+                                                delay(250)
+                                                now = System.currentTimeMillis() / 1000
+                                            }
+                                        }
+                                        val code = remember(savedSeed, now / TOTP_PERIOD) { totp(savedSeed, now) }
+                                        Text("$code · ${TOTP_PERIOD - now % TOTP_PERIOD} detik")
                                     }
                                 }
                                 OutlinedTextField(targetPackage, { targetPackage = it.take(255) },
@@ -211,8 +262,14 @@ class VaultActivity : ComponentActivity() {
                                         }
                                         entry.copy(androidTarget = target)
                                     }
+                                    val seed = normalizeTotpSeed(entry.totpSeed.orEmpty())
+                                    if (seed == null) {
+                                        message = "Masukkan kunci Base32 autentikator yang valid."
+                                        return@Button
+                                    }
+                                    val updated = saved.copy(totpSeed = seed.takeIf(String::isNotEmpty))
                                     persist(entries.toMutableList().apply {
-                                        if (index == null) add(saved) else set(index, saved)
+                                        if (index == null) add(updated) else set(index, updated)
                                     })
                                 }) { Text("Simpan") }
                                 TextButton(onClick = { clearEditor() }) { Text("Batal") }
@@ -283,6 +340,7 @@ class VaultActivity : ComponentActivity() {
         targetPackage = ""
         selected = null
         reveal = false
+        showTotp = false
         confirmDelete = false
     }
 
@@ -292,6 +350,7 @@ class VaultActivity : ComponentActivity() {
         authenticatedAction = null
         signal?.cancel()
         items = null
+        showSecurity = false
         backup = null
         pendingImport = null
         recoveryCode = ""
