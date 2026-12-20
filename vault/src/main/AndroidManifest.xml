@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <application android:allowBackup="false" android:label="Life OS Vault (Uji)">
+        <activity android:name=".VaultActivity" android:exported="true"
+            android:launchMode="singleTask" android:enableOnBackInvokedCallback="true" android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

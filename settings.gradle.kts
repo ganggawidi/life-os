@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "LifeOS"
 include(":app")
+include(":vault")

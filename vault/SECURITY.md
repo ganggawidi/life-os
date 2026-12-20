@@ -1,0 +1,32 @@
+# Tinjauan keamanan Life OS Vault Preview
+
+Gunakan akun contoh sampai pemeriksaan perangkat dan audit independen selesai.
+APK uji memiliki ID aplikasi terpisah dan tidak memiliki izin jaringan. Android
+memberi Vault direktori privat dan ruang nama Keystore yang berbeda dari Life OS.
+Data Vault berada di noBackupFilesDir. APK rilis Life OS tidak menyertakan modul ini.
+
+Tinjauan statis mencakup AES-256-GCM dari Android Keystore dengan IV yang dibuat
+provider, autentikasi format file, operasi tulis via AtomicFile, dan pemeriksaan
+ukuran file. Kunci dikaitkan dengan biometrik kuat atau kunci layar. Pembukaan
+dan penulisan meminta autentikasi sistem. Sesi UI berakhir setelah 60 detik atau
+ketika Activity berhenti. Isi Vault tidak dicatat, dikirim, atau disalin ke clipboard.
+
+Batasan preview mencakup hilangnya akses jika perangkat atau kuncinya hilang.
+String di memori JVM tidak dapat dihapus secara terjamin. Keyboard pihak ketiga,
+layanan aksesibilitas, perangkat yang dikompromikan, dan penyalinan versi file
+terenkripsi terdahulu perlu dipertimbangkan dalam model ancaman. Belum tersedia
+sandi utama, backup dan pemulihan, autofill, sinkronisasi, passkey, atau ML-KEM.
+
+## Pemeriksaan perangkat sebelum rilis
+
+- Instal berdampingan dengan Life OS produksi. Cocokkan saldo dan riwayat sebelum
+  dan setelah pemasangan. Gunakan kredensial contoh dalam seluruh pengujian.
+- Uji Android 11 dan versi yang lebih baru, dengan biometrik kuat dan perangkat
+  yang hanya memiliki PIN. Cek pembatalan autentikasi, kunci saat layar mati,
+  rotasi, batas sesi, dan pembukaan kembali setelah menghentikan proses.
+- Uji tambah, ubah, hapus, dan pemulihan setelah interupsi tulis. Pastikan file rusak
+  atau kunci hilang menghasilkan pesan kesalahan tanpa membuat vault kosong.
+- Pastikan tangkapan layar, preview recent apps, backup Android, dan akses dari
+  aplikasi biasa tidak mengungkap isi Vault.
+- Uji pemulihan setelah kehilangan perangkat sebelum mengizinkan data sungguhan.
+  Tinjau ulang autentikasi tujuan sebelum mengaktifkan pengisian lintas aplikasi.
