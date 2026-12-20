@@ -14,6 +14,7 @@ import android.widget.TextView
 import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.TxSource
+import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.health.HuaweiHealthNotificationParser
 import com.personal.lifeos.health.StravaSyncManager
 import com.personal.lifeos.ui.util.Formatters
