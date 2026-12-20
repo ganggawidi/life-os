@@ -91,6 +91,23 @@ fun SettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            item {
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Text("Password Manager", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Vault versi uji. Gunakan akun contoh.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(onClick = {
+                        context.startActivity(android.content.Intent(context, com.personal.lifeos.vault.VaultActivity::class.java))
+                    }) { Text("Buka Vault") }
+                }
+            }
+        }
+
         // 0. In-App OTA Self-Update (Tanpa Kabel ADB)
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {

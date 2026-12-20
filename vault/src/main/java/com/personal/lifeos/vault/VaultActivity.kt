@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
+@androidx.annotation.RequiresApi(30)
 class VaultActivity : ComponentActivity() {
     private val store by lazy { VaultStore(applicationContext) }
     private var items by mutableStateOf<List<Login>?>(null)
@@ -100,6 +101,7 @@ class VaultActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        window.decorView.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {

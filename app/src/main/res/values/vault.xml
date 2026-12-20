@@ -1,0 +1,4 @@
+<resources>
+    <bool name="vault_available">false</bool>
+    <string name="vault_preview_label">Life OS Vault (Uji)</string>
+</resources>

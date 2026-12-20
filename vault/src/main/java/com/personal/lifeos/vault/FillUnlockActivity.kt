@@ -16,6 +16,7 @@ import android.view.autofill.AutofillValue
 import androidx.activity.ComponentActivity
 
 @Suppress("DEPRECATION")
+@androidx.annotation.RequiresApi(30)
 class FillUnlockActivity : ComponentActivity() {
     private var cancellation: CancellationSignal? = null
     private var chooser: AlertDialog? = null

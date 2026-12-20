@@ -16,6 +16,7 @@ import org.json.JSONObject
 
 internal data class Login(val label: String, val username: String, val password: String, val androidTarget: AndroidTarget? = null, val totpSeed: String? = null)
 
+@androidx.annotation.RequiresApi(30)
 internal class VaultStore(context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "logins.v1"))
     private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

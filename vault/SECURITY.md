@@ -91,3 +91,13 @@ perangkat Android yang kompatibel sebelum penggunaan kredensial asli.
 
 Tes interoperabilitas unit memakai distribusi Tink JVM dengan Conscrypt JCE.
 APK tetap memakai Tink Android. Perbedaan provider tersebut perlu diuji di HP.
+
+## Integrasi Life OS
+
+Rilis Life OS menampilkan pintasan Vault di Sistem & Pembaruan pada Android 11
+atau lebih baru. Database bisnis dan migrasi utama tidak berubah. Vault di rilis
+Life OS menyimpan berkas dalam noBackupFilesDir dan memakai alias Keystore
+tersendiri, tetapi berbagi identitas aplikasi dan izin proses dengan Life OS.
+Pemisahan tersebut tidak memberikan batas keamanan antar-UID. APK preview
+terpisah masih memiliki identitas berbeda. Pindahkan data contoh melalui
+cadangan terenkripsi bila perlu. Vault di rilis utama tetap berlabel uji.

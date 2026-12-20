@@ -11,6 +11,13 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name=".LifeOsApp"
         android:allowBackup="true"
@@ -47,6 +54,26 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+
+        <activity android:name="com.personal.lifeos.vault.VaultActivity"
+            android:enabled="@bool/vault_available" android:exported="false"
+            android:excludeFromRecents="true" android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.personal.lifeos.vault.FillUnlockActivity"
+            android:enabled="@bool/vault_available" android:exported="false"
+            android:excludeFromRecents="true" />
+        <activity android:name="com.personal.lifeos.vault.DeviceTransferActivity"
+            android:enabled="@bool/vault_available" android:exported="false"
+            android:excludeFromRecents="true" />
+        <service android:name="com.personal.lifeos.vault.VaultAutofillService"
+            android:enabled="@bool/vault_available" android:exported="true"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE"
+            android:label="@string/vault_preview_label">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data android:name="android.autofill" android:resource="@xml/vault_autofill" />
+        </service>
 
         <!-- Auto-Notification Listener untuk 8 Bank & E-Wallet Indonesia -->
         <service

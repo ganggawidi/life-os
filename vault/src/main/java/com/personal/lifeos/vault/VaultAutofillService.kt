@@ -63,6 +63,7 @@ internal fun parseNativeLogin(structure: AssistStructure): LoginFields? {
 }
 
 @Suppress("DEPRECATION")
+@androidx.annotation.RequiresApi(30)
 class VaultAutofillService : AutofillService() {
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         val response = try {

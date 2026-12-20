@@ -7,6 +7,7 @@ import java.security.MessageDigest
 internal data class AndroidTarget(val packageName: String, val signingSha256: String)
 
 @Suppress("DEPRECATION")
+@androidx.annotation.RequiresApi(28)
 internal fun Context.installedTarget(packageName: String): AndroidTarget? {
     if (packageName == this.packageName || !packageName.matches(Regex("[a-zA-Z][a-zA-Z0-9_.]{1,254}"))) {
         return null

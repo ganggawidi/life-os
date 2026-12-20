@@ -35,6 +35,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@androidx.annotation.RequiresApi(30)
 class DeviceTransferActivity : ComponentActivity() {
     private var receiver by mutableStateOf<TransferReceiver?>(null)
     private var request by mutableStateOf<ByteArray?>(null)
@@ -79,6 +80,7 @@ class DeviceTransferActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        window.decorView.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
