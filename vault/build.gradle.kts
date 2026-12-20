@@ -36,3 +36,15 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
+
+configurations.matching { it.name == "debugUnitTestRuntimeClasspath" }.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        substitute(module("com.google.crypto.tink:tink-android"))
+            .using(module("com.google.crypto.tink:tink:1.24.0"))
+            .because("JVM tests require the JVM implementation of Conscrypt HPKE")
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+}

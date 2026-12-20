@@ -88,3 +88,6 @@ Vault kosong. Pengiriman berkas memakai pemilih dokumen Android. Modul
 Vault tetap tanpa izin jaringan. Sinkronisasi otomatis, Supabase, pencabutan
 perangkat, dan audit eksternal belum tersedia. Uji interoperabilitas di dua
 perangkat Android yang kompatibel sebelum penggunaan kredensial asli.
+
+Tes interoperabilitas unit memakai distribusi Tink JVM dengan Conscrypt JCE.
+APK tetap memakai Tink Android. Perbedaan provider tersebut perlu diuji di HP.
