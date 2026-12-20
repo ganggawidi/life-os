@@ -1,11 +1,22 @@
 package com.personal.lifeos.vault
 
 import java.security.GeneralSecurityException
+import java.security.Security
+import org.conscrypt.Conscrypt
+import org.junit.BeforeClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class DeviceTransferTest {
+    companion object {
+        @BeforeClass
+        @JvmStatic
+        fun installTestProvider() {
+            Security.addProvider(Conscrypt.newProvider())
+        }
+    }
+
     private val logins = listOf(Login("Uji", "contoh", "sandi contoh"))
 
     @Test fun packageRoundTripsToIntendedDevice() {

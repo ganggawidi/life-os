@@ -32,7 +32,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("com.google.crypto.tink:tink-android:1.24.0")
-    testRuntimeOnly("org.conscrypt:conscrypt-openjdk-uber:2.7.0")
+    testImplementation("org.conscrypt:conscrypt-openjdk-uber:2.7.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
