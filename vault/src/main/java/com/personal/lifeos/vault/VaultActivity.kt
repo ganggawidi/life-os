@@ -117,6 +117,11 @@ class VaultActivity : ComponentActivity() {
                     ) {
                         Text("Life OS Vault", style = MaterialTheme.typography.headlineMedium)
                         Text("Versi uji. Gunakan akun contoh.")
+                        if (entry == null && !showSecurity && backup == null && pendingImport == null) {
+                            TextButton(onClick = {
+                                startActivity(android.content.Intent(this@VaultActivity, DeviceTransferActivity::class.java))
+                            }) { Text("Transfer antarperangkat") }
+                        }
                         if (entries != null && entry == null && !showSecurity) {
                             TextButton(onClick = {
                                 startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE,

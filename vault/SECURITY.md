@@ -65,3 +65,26 @@ Kode bergantung pada jam perangkat. Pengguna yang memerlukan faktor
 terpisah dapat menyimpan autentikator di perangkat atau aplikasi lain.
 Tes memeriksa vektor RFC 6238, peringatan sandi, dan pemulihan kunci TOTP
 dari cadangan. UI dan perangkat tetap perlu diuji sebelum rilis.
+
+## Transfer antarperangkat X-Wing (uji)
+
+Tink Android 1.24.0 menjalankan HPKE dengan X-Wing (ML-KEM-768 + X25519),
+HKDF-SHA-256 dan ChaCha20-Poly1305. Vault menerima hanya satu kunci publik
+dengan parameter transfer yang ditentukan. Vault tidak beralih ke algoritma
+lain jika X-Wing tidak tersedia. Dukungan Android memerlukan perangkat
+yang kompatibel dengan persyaratan Conscrypt di dokumentasi Tink.
+
+Penerima membuat permintaan berisi kunci publik. Pengirim harus mencocokkan
+kode berkas permintaan dari layar penerima sebelum membuat paket. Penerima
+harus mencocokkan kode berkas paket dari layar pengirim sebelum memulihkan.
+Kode adalah 128 bit pertama dari SHA-256 atas berkas yang bersangkutan.
+Bandingkan lewat layar perangkat lain atau saluran tepercaya yang terpisah
+dari pengiriman berkas. HPKE sendiri tidak membuktikan identitas pengirim.
+Kunci privat penerima hanya ada di memori sesi dan tidak dipulihkan setelah
+proses berhenti atau layar Transfer dibuat ulang. Sesi berakhir setelah 10 menit.
+
+Transfer memerlukan autentikasi perangkat dan hanya dapat dipulihkan ke
+Vault kosong. Pengiriman berkas memakai pemilih dokumen Android. Modul
+Vault tetap tanpa izin jaringan. Sinkronisasi otomatis, Supabase, pencabutan
+perangkat, dan audit eksternal belum tersedia. Uji interoperabilitas di dua
+perangkat Android yang kompatibel sebelum penggunaan kredensial asli.
