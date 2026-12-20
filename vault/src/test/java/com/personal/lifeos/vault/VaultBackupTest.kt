@@ -7,7 +7,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class VaultBackupTest {
-    private val sample = listOf(Login("Akun uji", "pengguna", "sandi palsu"))
+    private val sample = listOf(Login("Akun uji", "pengguna", "sandi palsu", AndroidTarget("com.example.login", "a".repeat(64))))
 
     @Test fun roundTripPreservesLogins() {
         val backup = exportBackup(sample)

@@ -15,7 +15,7 @@ Cadangan portabel mengenkripsi semua login dengan AES-256-GCM dan kunci acak 256
 String di memori JVM tidak dapat dihapus secara terjamin. Keyboard pihak ketiga,
 layanan aksesibilitas, perangkat yang dikompromikan, dan penyalinan versi file
 terenkripsi terdahulu perlu dipertimbangkan dalam model ancaman. Belum tersedia
-sandi utama, autofill, sinkronisasi, passkey, atau ML-KEM.
+sandi utama, autofill browser, simpan otomatis, sinkronisasi, passkey, atau ML-KEM.
 
 ## Pemeriksaan perangkat sebelum rilis
 
@@ -30,3 +30,23 @@ sandi utama, autofill, sinkronisasi, passkey, atau ML-KEM.
   aplikasi biasa tidak mengungkap isi Vault.
 - Uji ekspor ke penyedia berkas dan pulihkan pada perangkat lain. Pastikan penolakan kode salah, berkas rusak, dan target yang berisi login.
   Tinjau ulang autentikasi tujuan sebelum mengaktifkan pengisian lintas aplikasi.
+
+## Autofill native (uji)
+
+Aktifkan penyedia melalui pengaturan Android, lalu kaitkan login secara eksplisit
+ke paket aplikasi terpasang dari editor Vault. Paket dan sidik jari sertifikat
+penandatangan saat ini tersimpan bersama login terenkripsi. Jika penandatangan
+berubah, Vault meminta pengguna melepas tautan sebelum mengaitkan ulang.
+
+Layanan hanya menerima satu pasangan kolom dengan petunjuk username/password
+yang eksplisit dan ID resource dari paket peminta. Form ambigu, beberapa window,
+dan struktur yang melaporkan WebView atau domain web ditolak. Respons awal
+berisi label layanan generik dan tidak membaca nilai kolom. Activity autentikasi
+tidak diekspor dan memeriksa ulang paket, sertifikat, kolom, serta masa berlaku
+sebelum mengembalikan dataset. Aplikasi tujuan menerima sandi yang dipilih
+pengguna dan bertanggung jawab atas penanganannya.
+
+Uji pengisian pada aplikasi native yang mendukung autofill, pembatalan prompt,
+penguncian perangkat, form ambigu, WebView, paket yang mirip, dan pergantian
+sertifikat dengan paket tetap. Android dan aplikasi klien perlu diuji langsung
+untuk memverifikasi daur hidup prompt dan hasil pengisian. Gunakan akun contoh.

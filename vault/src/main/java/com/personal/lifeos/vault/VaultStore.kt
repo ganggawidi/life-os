@@ -14,7 +14,7 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class Login(val label: String, val username: String, val password: String)
+internal data class Login(val label: String, val username: String, val password: String, val androidTarget: AndroidTarget? = null)
 
 internal class VaultStore(context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "logins.v1"))
@@ -107,7 +107,12 @@ internal fun generatePassword(): String {
 internal fun encodeLogins(items: List<Login>): ByteArray {
     val json = JSONArray()
     items.forEach {
-        json.put(JSONObject().put("label", it.label).put("username", it.username).put("password", it.password))
+        val item = JSONObject().put("label", it.label).put("username", it.username).put("password", it.password)
+        it.androidTarget?.let { target ->
+            item.put("package", target.packageName)
+            item.put("signingSha256", target.signingSha256)
+        }
+        json.put(item)
     }
     return json.toString().toByteArray(Charsets.UTF_8)
 }
@@ -117,6 +122,9 @@ internal fun decodeLogins(plain: ByteArray): List<Login> {
     require(items.length() <= VaultStore.MAX_ITEMS)
     return List(items.length()) { index ->
         val item = items.getJSONObject(index)
-        Login(item.getString("label"), item.getString("username"), item.getString("password"))
+        val target = if (item.has("package") && item.has("signingSha256")) {
+            AndroidTarget(item.getString("package"), item.getString("signingSha256"))
+        } else null
+        Login(item.getString("label"), item.getString("username"), item.getString("password"), target)
     }
 }

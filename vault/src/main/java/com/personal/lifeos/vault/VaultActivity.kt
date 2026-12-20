@@ -45,6 +45,7 @@ class VaultActivity : ComponentActivity() {
     private var items by mutableStateOf<List<Login>?>(null)
     private var selected by mutableStateOf<Int?>(null)
     private var draft by mutableStateOf<Login?>(null)
+    private var targetPackage by mutableStateOf("")
     private var reveal by mutableStateOf(false)
     private var confirmDelete by mutableStateOf(false)
     private var message by mutableStateOf("")
@@ -113,6 +114,12 @@ class VaultActivity : ComponentActivity() {
                     ) {
                         Text("Life OS Vault", style = MaterialTheme.typography.headlineMedium)
                         Text("Versi uji. Gunakan akun contoh.")
+                        if (entries != null && entry == null) {
+                            TextButton(onClick = {
+                                startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE,
+                                    android.net.Uri.parse("package:" + packageName)))
+                            }) { Text("Aktifkan autofill Android") }
+                        }
                         if (message.isNotEmpty()) Text(message)
                         val preparedBackup = backup
                         val chosenBackup = pendingImport
@@ -163,7 +170,7 @@ class VaultActivity : ComponentActivity() {
                                 }) { Text("Tambah login") }
                                 if (entries.isEmpty()) Text("Belum ada login.")
                                 entries.forEachIndexed { index, login ->
-                                    TextButton(onClick = { selected = index; draft = login }) { Text(login.label) }
+                                    TextButton(onClick = { selected = index; draft = login; targetPackage = login.androidTarget?.packageName.orEmpty() }) { Text(login.label) }
                                 }
                             } else {
                                 OutlinedTextField(entry.label, { draft = entry.copy(label = it.take(120)) },
@@ -180,10 +187,32 @@ class VaultActivity : ComponentActivity() {
                                         Text("Buat sandi")
                                     }
                                 }
+                                OutlinedTextField(targetPackage, { targetPackage = it.take(255) },
+                                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                    label = { Text("Paket Android untuk autofill (opsional)") },
+                                    supportingText = { Text("Contoh com.contoh.app. Isi hanya untuk aplikasi yang Anda kenal.") })
+                                entry.androidTarget?.let { target ->
+                                    Text("Sertifikat tersimpan: …" + target.signingSha256.takeLast(12))
+                                }
                                 Button(enabled = entry.label.isNotBlank() && entry.password.isNotEmpty(), onClick = {
                                     val index = selected
+                                    val targetName = targetPackage.trim()
+                                    val saved = if (targetName.isEmpty()) {
+                                        entry.copy(androidTarget = null)
+                                    } else {
+                                        val target = installedTarget(targetName)
+                                        if (target == null) {
+                                            message = "Paket tidak ditemukan atau identitasnya tidak dapat diperiksa."
+                                            return@Button
+                                        }
+                                        if (entry.androidTarget?.packageName == targetName && entry.androidTarget != target) {
+                                            message = "Sertifikat berubah. Lepas tautan terlebih dahulu jika ingin menautkan ulang."
+                                            return@Button
+                                        }
+                                        entry.copy(androidTarget = target)
+                                    }
                                     persist(entries.toMutableList().apply {
-                                        if (index == null) add(entry) else set(index, entry)
+                                        if (index == null) add(saved) else set(index, saved)
                                     })
                                 }) { Text("Simpan") }
                                 TextButton(onClick = { clearEditor() }) { Text("Batal") }
@@ -251,6 +280,7 @@ class VaultActivity : ComponentActivity() {
 
     private fun clearEditor() {
         draft = null
+        targetPackage = ""
         selected = null
         reveal = false
         confirmDelete = false
