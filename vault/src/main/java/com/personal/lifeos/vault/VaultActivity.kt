@@ -7,6 +7,12 @@ import android.os.CancellationSignal
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,6 +51,48 @@ class VaultActivity : ComponentActivity() {
     private var pending: CancellationSignal? = null
     private var authenticatedAction: (() -> Unit)? = null
 
+    private var backup by mutableStateOf<EncryptedBackup?>(null)
+    private var pendingExport: ByteArray? = null
+    private var pendingImport by mutableStateOf<ByteArray?>(null)
+    private var recoveryCode by mutableStateOf("")
+    private var transferring by mutableStateOf(false)
+
+    private val createBackupFile = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val bytes = pendingExport
+        pendingExport = null
+        if (uri != null && bytes != null) transfer("Cadangan terenkripsi disimpan.") {
+            val stream = contentResolver.openOutputStream(uri, "wt")
+                ?: error("Backup output unavailable")
+            stream.use { it.write(bytes) }
+        }
+    }
+
+    private val openBackupFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) transfer("") {
+            val stream = contentResolver.openInputStream(uri) ?: error("Backup input unavailable")
+            val bytes = stream.use(::readBackup)
+            withContext(Dispatchers.Main) { pendingImport = bytes }
+        }
+    }
+
+    private fun transfer(successMessage: String, operation: suspend () -> Unit) {
+        transferring = true
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { operation() }
+                message = successMessage
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                message = "Berkas cadangan tidak dapat diproses."
+            } finally {
+                transferring = false
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -66,11 +114,50 @@ class VaultActivity : ComponentActivity() {
                         Text("Life OS Vault", style = MaterialTheme.typography.headlineMedium)
                         Text("Versi uji. Gunakan akun contoh.")
                         if (message.isNotEmpty()) Text(message)
-                        if (entries == null) {
-                            Button(onClick = { authenticate { items = store.read() } }) { Text("Buka Vault") }
+                        val preparedBackup = backup
+                        val chosenBackup = pendingImport
+                        if (preparedBackup != null) {
+                            Text("Catat kode pemulihan dan simpan terpisah dari berkas cadangan.")
+                            Text(preparedBackup.recoveryCode)
+                            Button(onClick = {
+                                pendingExport = preparedBackup.file
+                                lock()
+                                createBackupFile.launch("life-os-vault.lov")
+                            }) { Text("Kode sudah dicatat, simpan berkas") }
+                            TextButton(onClick = { backup = null }) { Text("Batal") }
+                        } else if (chosenBackup != null) {
+                            Text("Pemulihan hanya tersedia untuk Vault kosong.")
+                            OutlinedTextField(recoveryCode, { recoveryCode = it.take(64) },
+                                label = { Text("Kode pemulihan") }, singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                visualTransformation = PasswordVisualTransformation())
+                            Button(enabled = recoveryCode.trim().length == 43, onClick = {
+                                authenticate {
+                                    try {
+                                        val restored = importBackup(chosenBackup, recoveryCode)
+                                        store.restore(restored)
+                                        lock()
+                                        message = "Cadangan dipulihkan. Buka Vault untuk melihat login."
+                                    } catch (_: Exception) {
+                                        recoveryCode = ""
+                                        message = "Pemulihan gagal. Pastikan Vault kosong, berkas utuh, dan kode benar."
+                                    }
+                                }
+                            }) { Text("Pulihkan") }
+                            TextButton(onClick = { lock() }) { Text("Batal") }
+                        } else if (entries == null) {
+                            Button(enabled = !transferring, onClick = {
+                                authenticate { items = store.read() }
+                            }) { Text("Buka Vault") }
+                            TextButton(enabled = !transferring, onClick = {
+                                openBackupFile.launch(arrayOf("application/octet-stream", "application/*"))
+                            }) { Text("Pulihkan cadangan") }
                         } else {
                             TextButton(onClick = { lock() }) { Text("Kunci") }
                             if (entry == null) {
+                                TextButton(enabled = entries.isNotEmpty(), onClick = {
+                                    authenticate { backup = exportBackup(entries) }
+                                }) { Text("Buat cadangan terenkripsi") }
                                 Button(enabled = entries.size < VaultStore.MAX_ITEMS, onClick = {
                                     draft = Login("", "", "")
                                 }) { Text("Tambah login") }
@@ -175,6 +262,9 @@ class VaultActivity : ComponentActivity() {
         authenticatedAction = null
         signal?.cancel()
         items = null
+        backup = null
+        pendingImport = null
+        recoveryCode = ""
         clearEditor()
         message = ""
     }

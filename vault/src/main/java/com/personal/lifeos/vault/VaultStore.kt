@@ -38,15 +38,15 @@ internal class VaultStore(context: Context) {
         cipher.updateAAD(byteArrayOf(FORMAT))
         val plain = cipher.doFinal(bytes, 13, bytes.size - 13)
         return try {
-            val items = JSONArray(plain.toString(Charsets.UTF_8))
-            require(items.length() <= MAX_ITEMS)
-            List(items.length()) { index ->
-                val item = items.getJSONObject(index)
-                Login(item.getString("label"), item.getString("username"), item.getString("password"))
-            }
+            decodeLogins(plain)
         } finally {
             plain.fill(0)
         }
+    }
+
+    fun restore(items: List<Login>) {
+        check(read().isEmpty())
+        write(items)
     }
 
     fun write(items: List<Login>) {
@@ -70,11 +70,7 @@ internal class VaultStore(context: Context) {
         cipher.init(Cipher.ENCRYPT_MODE, key)
         check(cipher.iv.size == 12)
         cipher.updateAAD(byteArrayOf(FORMAT))
-        val json = JSONArray()
-        items.forEach {
-            json.put(JSONObject().put("label", it.label).put("username", it.username).put("password", it.password))
-        }
-        val plain = json.toString().toByteArray(Charsets.UTF_8)
+        val plain = encodeLogins(items)
         val encrypted = try {
             require(plain.size <= MAX_FILE_BYTES - 29)
             cipher.doFinal(plain)
@@ -106,4 +102,21 @@ internal fun generatePassword(): String {
     val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#%_-"
     val random = SecureRandom()
     return buildString(24) { repeat(24) { append(alphabet[random.nextInt(alphabet.length)]) } }
+}
+
+internal fun encodeLogins(items: List<Login>): ByteArray {
+    val json = JSONArray()
+    items.forEach {
+        json.put(JSONObject().put("label", it.label).put("username", it.username).put("password", it.password))
+    }
+    return json.toString().toByteArray(Charsets.UTF_8)
+}
+
+internal fun decodeLogins(plain: ByteArray): List<Login> {
+    val items = JSONArray(plain.toString(Charsets.UTF_8))
+    require(items.length() <= VaultStore.MAX_ITEMS)
+    return List(items.length()) { index ->
+        val item = items.getJSONObject(index)
+        Login(item.getString("label"), item.getString("username"), item.getString("password"))
+    }
 }

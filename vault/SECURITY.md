@@ -11,11 +11,11 @@ ukuran file. Kunci dikaitkan dengan biometrik kuat atau kunci layar. Pembukaan
 dan penulisan meminta autentikasi sistem. Sesi UI berakhir setelah 60 detik atau
 ketika Activity berhenti. Isi Vault tidak dicatat, dikirim, atau disalin ke clipboard.
 
-Batasan preview mencakup hilangnya akses jika perangkat atau kuncinya hilang.
+Cadangan portabel mengenkripsi semua login dengan AES-256-GCM dan kunci acak 256 bit yang ditampilkan sebagai kode pemulihan. Simpan kode terpisah dari berkas. Kehilangan keduanya membuat pemulihan tidak mungkin.
 String di memori JVM tidak dapat dihapus secara terjamin. Keyboard pihak ketiga,
 layanan aksesibilitas, perangkat yang dikompromikan, dan penyalinan versi file
 terenkripsi terdahulu perlu dipertimbangkan dalam model ancaman. Belum tersedia
-sandi utama, backup dan pemulihan, autofill, sinkronisasi, passkey, atau ML-KEM.
+sandi utama, autofill, sinkronisasi, passkey, atau ML-KEM.
 
 ## Pemeriksaan perangkat sebelum rilis
 
@@ -28,5 +28,5 @@ sandi utama, backup dan pemulihan, autofill, sinkronisasi, passkey, atau ML-KEM.
   atau kunci hilang menghasilkan pesan kesalahan tanpa membuat vault kosong.
 - Pastikan tangkapan layar, preview recent apps, backup Android, dan akses dari
   aplikasi biasa tidak mengungkap isi Vault.
-- Uji pemulihan setelah kehilangan perangkat sebelum mengizinkan data sungguhan.
+- Uji ekspor ke penyedia berkas dan pulihkan pada perangkat lain. Pastikan penolakan kode salah, berkas rusak, dan target yang berisi login.
   Tinjau ulang autentikasi tujuan sebelum mengaktifkan pengisian lintas aplikasi.
