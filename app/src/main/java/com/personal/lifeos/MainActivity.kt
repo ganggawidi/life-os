@@ -476,18 +476,14 @@ class MainActivity : ComponentActivity() {
                                         0, 1 -> showAddTxSheet = true
                                         2 -> if (productivitySubTab == 0) {
                                             showAddTodoSheet = true
-                                        } else if (showVpnPage) {
-                            QuantumVpnScreen()
-                        } else {
+                                        } else {
                                             showAddNoteSheet = true
                                         }
                                         3 -> {
                                             if (scheduleSubTab == 0) {
                                                 if (GoogleCalendarBridge.hasWritePermission(this@MainActivity)) {
                                                     showAddCalendarSheet = true
-                                                } else if (showVpnPage) {
-                            QuantumVpnScreen()
-                        } else {
+                                                } else {
                                                     calendarPermLauncher.launch(
                                                         arrayOf(
                                                             Manifest.permission.READ_CALENDAR,
@@ -495,9 +491,7 @@ class MainActivity : ComponentActivity() {
                                                         )
                                                     )
                                                 }
-                                            } else if (showVpnPage) {
-                            QuantumVpnScreen()
-                        } else {
+                                            } else {
                                                 showAddReminderSheet = true
                                             }
                                         }
