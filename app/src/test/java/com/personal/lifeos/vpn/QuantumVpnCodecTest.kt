@@ -90,6 +90,7 @@ class QuantumVpnCodecTest {
             loc=ID
             tls=TLSv1.3
             http=http/2
+            warp=on
             colo=CGK
             kex=X25519MLKEM768
         """.trimIndent()
@@ -98,7 +99,52 @@ class QuantumVpnCodecTest {
         assertEquals("CGK", res.colo)
         assertEquals("ID", res.country)
         assertEquals("TLSv1.3", res.tls)
+        assertEquals("on", res.warp)
         assertEquals("X25519MLKEM768", res.kex)
         assertEquals(18L, res.latencyMs)
+    }
+
+    @Test
+    fun parsesCloudflareWarpRegistrationAndWireGuardConf() {
+        val keys = GeneratedTunnelKeys(
+            privateKeyB64 = "cHJpdmF0ZWtleXByaXZhdGVrZXlwcml2YXRla2V5MTI=",
+            publicKeyB64 = "cHVibGlja2V5cHVibGlja2V5cHVibGlja2V5MTIzNDU=",
+            pqcPskB64 = ""
+        )
+        val regJson = """
+            {
+              "config": {
+                "interface": {
+                  "addresses": { "v4": "172.16.0.2", "v6": "2606:4700:110::2" }
+                },
+                "peers": [
+                  {
+                    "public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+                    "endpoint": { "v4": "162.159.192.1:0", "ports": [2408] }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val prof = CloudflareWarpProvisioner.parseRegistrationJson(regJson, keys)
+        assertEquals("172.16.0.2", prof.addressV4)
+        assertEquals("162.159.192.1", prof.endpointHost)
+        assertEquals(2408, prof.endpointPort)
+        assertEquals("bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", prof.peerPublicKeyB64)
+
+        val sampleConf = """
+            [Interface]
+            PrivateKey = cHJpdmF0ZWtleXByaXZhdGVrZXlwcml2YXRla2V5MTI=
+            Address = 172.16.0.2/32, 2606:4700:110::2/128
+            DNS = 1.1.1.2
+
+            [Peer]
+            PublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
+            Endpoint = 162.159.193.1:4500
+        """.trimIndent()
+        val customProf = CloudflareWarpProvisioner.parseWireGuardConf(sampleConf).getOrThrow()
+        assertEquals("172.16.0.2", customProf.addressV4)
+        assertEquals("162.159.193.1", customProf.endpointHost)
+        assertEquals(4500, customProf.endpointPort)
     }
 }

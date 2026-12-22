@@ -32,6 +32,7 @@ internal object CloudflarePqcClient {
             tls = map["tls"].orEmpty(),
             kex = map["kex"].orEmpty(),
             http = map["http"].orEmpty(),
+            warp = map["warp"].orEmpty(),
             latencyMs = latencyMs
         )
     }

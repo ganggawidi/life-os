@@ -53,7 +53,7 @@ class LifeOsVpnTileService : TileService() {
         tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = "Quantum Shield"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = if (active) VpnStateHolder.state.value.mode.label else "Nonaktif"
+            tile.subtitle = if (active) VpnStateHolder.state.value.activeKind.shortBadge else "Nonaktif"
         }
         tile.updateTile()
     }

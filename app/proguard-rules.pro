@@ -9,3 +9,6 @@
 -dontwarn android.crypto.hpke.Message
 -keep,allowobfuscation class com.google.crypto.tink.hybrid.internal.XWingHpkeConscryptDecrypt$AndroidXWingHpkeDecryptImpl { *; }
 -keep,allowobfuscation class com.google.crypto.tink.hybrid.internal.XWingHpkeConscryptEncrypt$AndroidXWingHpkeEncryptImpl { *; }
+
+# Keep JNI bridge methods for Rust Quantum Shield native library (libzt_pqc.so)
+-keep class com.personal.lifeos.vpn.QuantumNativeBridge { *; }

@@ -6,3 +6,5 @@ local.properties
 *.iml
 *.keystore
 *.jks
+vpn-rust/target/
+app/src/main/jniLibs/
