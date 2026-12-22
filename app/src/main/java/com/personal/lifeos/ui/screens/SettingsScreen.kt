@@ -94,16 +94,28 @@ fun SettingsScreen(
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             item {
                 CleanCard(modifier = Modifier.fillMaxWidth()) {
-                    Text("Password Manager", style = MaterialTheme.typography.titleMedium)
+                    Text("Password Manager (Life OS Vault)", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Vault versi uji. Gunakan akun contoh.",
+                        text = "Brankas sandi lokal terenkripsi AES-256-GCM, TOTP 2FA, Autofill Android & cadangan .lov. Juga bisa diakses langsung lewat ikon Kunci di bar atas.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedButton(onClick = {
-                        context.startActivity(android.content.Intent(context, com.personal.lifeos.vault.VaultActivity::class.java))
-                    }) { Text("Buka Vault") }
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            context.startActivity(
+                                Intent(context, com.personal.lifeos.vault.VaultActivity::class.java)
+                                    .putExtra(
+                                        com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE,
+                                        state.themeMode.name
+                                    )
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Buka Password Manager")
+                    }
                 }
             }
         }

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -401,6 +402,21 @@ class MainActivity : ComponentActivity() {
                                         Icon(Icons.Outlined.DeleteSweep, contentDescription = "Bersihkan Chat")
                                     }
                                 } else if (!showSettingsPage) {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                        IconButton(
+                                            onClick = {
+                                                startActivity(
+                                                    Intent(this@MainActivity, com.personal.lifeos.vault.VaultActivity::class.java)
+                                                        .putExtra(
+                                                            com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE,
+                                                            finState.themeMode.name
+                                                        )
+                                                )
+                                            }
+                                        ) {
+                                            Icon(Icons.Outlined.Key, contentDescription = "Password Manager")
+                                        }
+                                    }
                                     IconButton(
                                         onClick = {
                                             aiViewModel.clearScanState()
