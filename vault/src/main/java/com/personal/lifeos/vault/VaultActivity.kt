@@ -304,9 +304,22 @@ class VaultActivity : ComponentActivity() {
                 val entries = items
                 val entry = draft
                 val snackbarHostState = remember { SnackbarHostState() }
+                var prefillCardConsumed by remember { mutableStateOf(false) }
 
                 LaunchedEffect(entries != null) {
                     if (entries != null) {
+                        val prefillLabel = intent?.getStringExtra(EXTRA_PREFILL_CARD_LABEL).orEmpty()
+                        if (!prefillCardConsumed && prefillLabel.isNotBlank() && draft == null) {
+                            prefillCardConsumed = true
+                            draft = Login(
+                                label = prefillLabel,
+                                username = intent?.getStringExtra(EXTRA_PREFILL_CARD_NUMBER).orEmpty(),
+                                password = intent?.getStringExtra(EXTRA_PREFILL_CARD_EXPIRY).orEmpty(),
+                                notes = intent?.getStringExtra(EXTRA_PREFILL_CARD_NOTES).orEmpty(),
+                                itemType = VaultItemType.CARD,
+                                folder = "Kartu"
+                            )
+                        }
                         delay(120_000)
                         lock()
                     }
@@ -1144,6 +1157,10 @@ class VaultActivity : ComponentActivity() {
         const val EXTRA_CLOUD_ANON_KEY = "extra_vault_cloud_anon_key"
         const val EXTRA_CLOUD_EMAIL = "extra_vault_cloud_email"
         const val EXTRA_CLOUD_PASSWORD = "extra_vault_cloud_password"
+        const val EXTRA_PREFILL_CARD_LABEL = "extra_vault_prefill_card_label"
+        const val EXTRA_PREFILL_CARD_NUMBER = "extra_vault_prefill_card_number"
+        const val EXTRA_PREFILL_CARD_EXPIRY = "extra_vault_prefill_card_expiry"
+        const val EXTRA_PREFILL_CARD_NOTES = "extra_vault_prefill_card_notes"
     }
 }
 

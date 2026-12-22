@@ -54,7 +54,8 @@ fun WalletsBudgetScreen(
     onSettleReceivable: (receivableId: String, receivingWalletId: String) -> Unit = { _, _ -> },
     onDeleteReceivable: (receivableId: String) -> Unit = {},
     onSaveSavingGoal: (existingId: String?, title: String, targetAmount: Long, allocatedAmount: Long, walletId: String) -> Unit = { _, _, _, _, _ -> },
-    onDeleteSavingGoal: (String) -> Unit = {}
+    onDeleteSavingGoal: (String) -> Unit = {},
+    onOpenNfcCardReader: () -> Unit = {}
 ) {
     var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var showAddWallet by remember { mutableStateOf(false) }
@@ -81,8 +82,13 @@ fun WalletsBudgetScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Daftar Dompet (${state.wallets.size})", style = MaterialTheme.typography.titleMedium)
-                    OutlinedButton(onClick = { showAddWallet = true }) {
-                        Text("+ Dompet")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onOpenNfcCardReader) {
+                            Text("Tap NFC")
+                        }
+                        OutlinedButton(onClick = { showAddWallet = true }) {
+                            Text("+ Dompet")
+                        }
                     }
                 }
                 Spacer(Modifier.height(8.dp))

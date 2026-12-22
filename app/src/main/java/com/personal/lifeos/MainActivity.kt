@@ -114,6 +114,7 @@ import com.personal.lifeos.ui.screens.TodoEditorSheet
 import com.personal.lifeos.ui.screens.TodoScreen
 import com.personal.lifeos.ui.screens.WalletsBudgetScreen
 import com.personal.lifeos.ui.theme.LifeOsTheme
+import com.personal.lifeos.nfc.ui.NfcCardScreen
 import com.personal.lifeos.ui.util.Formatters
 import com.personal.lifeos.vpn.LifeOsVpnService
 import com.personal.lifeos.vpn.VpnStateHolder
@@ -184,6 +185,7 @@ class MainActivity : ComponentActivity() {
                 var showVpnPage by rememberSaveable {
                     mutableStateOf(intent?.getBooleanExtra(LifeOsVpnService.EXTRA_OPEN_QUANTUM_VPN, false) == true)
                 }
+                var showNfcPage by rememberSaveable { mutableStateOf(false) }
                 val vpnRuntime by VpnStateHolder.state.collectAsStateWithLifecycle()
                 var showScannerSheet by remember { mutableStateOf(false) }
                 var isBiometricUnlocked by rememberSaveable { mutableStateOf(false) }
@@ -208,10 +210,11 @@ class MainActivity : ComponentActivity() {
 
                 val snackbarHostState = remember { SnackbarHostState() }
 
-                BackHandler(enabled = showSettingsPage || showAiPage || showVpnPage) {
+                BackHandler(enabled = showSettingsPage || showAiPage || showVpnPage || showNfcPage) {
                     showSettingsPage = false
                     showAiPage = false
                     showVpnPage = false
+                    showNfcPage = false
                 }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -389,18 +392,20 @@ class MainActivity : ComponentActivity() {
                                         showSettingsPage -> "Sistem & Pembaruan"
                                         showAiPage -> "Personal AI"
                                         showVpnPage -> "Quantum Shield"
+                                        showNfcPage -> "NFC Kartu & e-Money"
                                         else -> tabTitles[selectedTab]
                                     },
                                     style = MaterialTheme.typography.titleLarge
                                 )
                             },
                             navigationIcon = {
-                                if (showSettingsPage || showAiPage || showVpnPage) {
+                                if (showSettingsPage || showAiPage || showVpnPage || showNfcPage) {
                                     IconButton(
                                         onClick = {
                                             showSettingsPage = false
                                             showAiPage = false
                                             showVpnPage = false
+                                            showNfcPage = false
                                         }
                                     ) {
                                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
@@ -412,7 +417,7 @@ class MainActivity : ComponentActivity() {
                                     IconButton(onClick = aiViewModel::clearChat) {
                                         Icon(Icons.Outlined.DeleteSweep, contentDescription = "Bersihkan Chat")
                                     }
-                                } else if (!showSettingsPage && !showVpnPage) {
+                                } else if (!showSettingsPage && !showVpnPage && !showNfcPage) {
                                     IconButton(onClick = { showVpnPage = true }) {
                                         Icon(
                                             imageVector = Icons.Outlined.Shield,
@@ -467,6 +472,7 @@ class MainActivity : ComponentActivity() {
                         val showFab = !showSettingsPage &&
                             !showAiPage &&
                             !showVpnPage &&
+                            !showNfcPage &&
                             !(selectedTab == 1 && financeSubTab != 0) &&
                             selectedTab != 4
                         if (showFab) {
@@ -505,7 +511,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     bottomBar = {
-                        if (!showSettingsPage && !showAiPage && !showVpnPage) {
+                        if (!showSettingsPage && !showAiPage && !showVpnPage && !showNfcPage) {
                             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                                 NavigationBarItem(
                                     selected = selectedTab == 0,
@@ -581,6 +587,31 @@ class MainActivity : ComponentActivity() {
                             )
                         } else if (showVpnPage) {
                             QuantumVpnScreen()
+                        } else if (showNfcPage) {
+                            NfcCardScreen(
+                                wallets = finState.wallets,
+                                onUpdateWalletBalance = financeViewModel::setExactWalletBalance,
+                                onCreateEmoneyWallet = { name, bal ->
+                                    financeViewModel.addCustomWallet(name, "EWALLET", bal)
+                                },
+                                onSaveCardToVault = { label, number, expiry, notes ->
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                        val p = appInstance.preferences
+                                        startActivity(
+                                            Intent(this@MainActivity, com.personal.lifeos.vault.VaultActivity::class.java)
+                                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, finState.themeMode.name)
+                                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p.getSupabaseUrl())
+                                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p.getSupabaseAnonKey())
+                                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p.getSupabaseEmail())
+                                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p.getSupabasePassword())
+                                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_CARD_LABEL, label)
+                                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_CARD_NUMBER, number)
+                                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_CARD_EXPIRY, expiry)
+                                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_CARD_NOTES, notes)
+                                        )
+                                    }
+                                }
+                            )
                         } else {
                             when (selectedTab) {
                                 0 -> OverviewScreen(
@@ -682,7 +713,8 @@ class MainActivity : ComponentActivity() {
                                             onSettleReceivable = financeViewModel::settleReceivable,
                                             onDeleteReceivable = financeViewModel::deleteReceivable,
                                             onSaveSavingGoal = financeViewModel::saveSavingGoal,
-                                            onDeleteSavingGoal = financeViewModel::deleteSavingGoal
+                                            onDeleteSavingGoal = financeViewModel::deleteSavingGoal,
+                                            onOpenNfcCardReader = { showNfcPage = true }
                                         )
                                         else -> FinanceAnalyticsScreen(
                                             state = finState,
@@ -720,9 +752,7 @@ class MainActivity : ComponentActivity() {
                                             onStartFocus = { title -> productivityViewModel.startFocusTimer(title) },
                                             onStopFocus = productivityViewModel::stopFocusTimer
                                         )
-                                    } else if (showVpnPage) {
-                            QuantumVpnScreen()
-                        } else {
+                                    } else {
                                         NotesScreen(
                                             state = prodState,
                                             onSearchChange = productivityViewModel::setNoteSearchQuery,
@@ -775,9 +805,7 @@ class MainActivity : ComponentActivity() {
                                             onDeleteCalendarEvent = productivityViewModel::deleteGoogleCalendarEvent,
                                             onUpdateCalendarEvent = productivityViewModel::updateGoogleCalendarEvent
                                         )
-                                    } else if (showVpnPage) {
-                            QuantumVpnScreen()
-                        } else {
+                                    } else {
                                         ReminderScreen(
                                             state = prodState,
                                             wallets = finState.wallets,
