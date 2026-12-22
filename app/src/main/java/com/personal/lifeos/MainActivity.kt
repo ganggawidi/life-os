@@ -643,6 +643,7 @@ class MainActivity : ComponentActivity() {
                                             onSearchChange = financeViewModel::setSearchQuery,
                                             onTypeFilterChange = financeViewModel::setTypeFilter,
                                             onWalletFilterChange = financeViewModel::setWalletFilter,
+                                            onCategoryFilterChange = financeViewModel::setCategoryFilter,
                                             onEditTransaction = { editingTx = it }
                                         )
                                         1 -> WalletsBudgetScreen(
@@ -656,7 +657,10 @@ class MainActivity : ComponentActivity() {
                                             onSaveSavingGoal = financeViewModel::saveSavingGoal,
                                             onDeleteSavingGoal = financeViewModel::deleteSavingGoal
                                         )
-                                        else -> FinanceAnalyticsScreen(state = finState)
+                                        else -> FinanceAnalyticsScreen(
+                                            state = finState,
+                                            onEditTransaction = { editingTx = it }
+                                        )
                                     }
                                 }
                                 2 -> Column(modifier = Modifier.fillMaxSize()) {

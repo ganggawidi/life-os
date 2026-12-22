@@ -261,7 +261,12 @@ object BankNotificationParser {
         return when {
             listOf("makanan", "minuman", "food", "kopi", "coffee", "fore", "kenangan", "janji jiwa", "resto", "makan", "gofood", "grabfood", "shopeefood", "kfc", "mcd", "hokben", "warteg", "cafe", "bakery", "roti", "mie").any { lower.contains(it) } -> "cat_food"
             listOf("transport", "goride", "gocar", "grab", "maxim", "bluebird", "pertamina", "mypertamina", "shell", "spbu", "bensin", "parkir", "tol", "flazz", "emoney", "krl", "mrt", "kai", "whoosh").any { lower.contains(it) } -> "cat_transport"
+            listOf("kos", "kost", "kontrakan", "sewa rumah", "sewa kamar", "apartemen", "ipl", "iuran rt").any { lower.contains(it) } -> "cat_housing"
             listOf("tagihan", "utilitas", "pln", "listrik", "token listrik", "pdam", "telkomsel", "indosat", "xl", "by.u", "indihome", "biznet", "first media", "pulsa", "paket data", "kuota", "bpjs", "pajak").any { lower.contains(it) } -> "cat_bills"
+            listOf("chatgpt", "openai", "claude", "google one", "icloud", "apple.com", "github", "canva", "notion", "microsoft", "adobe", "langganan", "subscription", "domain").any { lower.contains(it) } -> "cat_subscription"
+            listOf("udemy", "coursera", "gramedia", "buku", "kursus", "seminar", "sertifikasi", "atk", "fotokopi", "print", "kampus", "pendidikan").any { lower.contains(it) } -> "cat_education"
+            listOf("donasi", "kitabisa", "zakat", "sedekah", "infaq", "kondangan", "hadiah", "kado", "sumbangan", "traktir").any { lower.contains(it) } -> "cat_social"
+            listOf("bibit", "ajaib", "stockbit", "bareksa", "pluang", "reksadana", "saham", "emas", "pegadaian", "investasi", "deposito").any { lower.contains(it) } -> "cat_investment"
             listOf("belanja", "shopping", "indomaret", "alfamart", "alfamidi", "superindo", "hypermart", "transmart", "tokopedia", "shopee", "lazada", "tiktok", "blibli", "ikea", "uniqlo", "miniso").any { lower.contains(it) } -> "cat_shopping"
             listOf("laundry", "wash", "dry clean", "kebersihan").any { lower.contains(it) } -> "cat_laundry"
             listOf("barber", "cukur", "salon", "potong rambut", "skincare", "perawatan").any { lower.contains(it) } -> "cat_personal_care"

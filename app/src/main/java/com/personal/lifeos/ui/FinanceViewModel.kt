@@ -56,6 +56,7 @@ data class FinanceUiState(
     val searchQuery: String = "",
     val typeFilter: String = "ALL", // ALL, EXPENSE, INCOME, TRANSFER, NOTIF_AUTO
     val walletFilter: String = "ALL",
+    val categoryFilter: String = "ALL",
     val totalBalance: Long = 0L,
     val todayExpense: Long = 0L,
     val weekExpense: Long = 0L,
@@ -82,6 +83,7 @@ private data class FilterState(
     val query: String = "",
     val typeFilter: String = "ALL",
     val walletFilter: String = "ALL",
+    val categoryFilter: String = "ALL",
     val message: String? = null,
     val csvPreview: PendingCsvPreview? = null
 )
@@ -206,7 +208,8 @@ class FinanceViewModel(
             val matchesWallet = f.walletFilter == "ALL" ||
                 tx.walletId == f.walletFilter ||
                 tx.targetWalletId == f.walletFilter
-            matchesQuery && matchesType && matchesWallet
+            val matchesCategory = f.categoryFilter == "ALL" || tx.categoryId == f.categoryFilter
+            matchesQuery && matchesType && matchesWallet && matchesCategory
         }
 
         FinanceUiState(
@@ -222,6 +225,7 @@ class FinanceViewModel(
             searchQuery = f.query,
             typeFilter = f.typeFilter,
             walletFilter = f.walletFilter,
+            categoryFilter = f.categoryFilter,
             totalBalance = totalBal,
             todayExpense = dExpense,
             weekExpense = wExpense,
@@ -292,6 +296,10 @@ class FinanceViewModel(
 
     fun setWalletFilter(walletId: String) {
         filters.value = filters.value.copy(walletFilter = walletId)
+    }
+
+    fun setCategoryFilter(categoryId: String) {
+        filters.value = filters.value.copy(categoryFilter = categoryId)
     }
 
     fun clearMessage() {

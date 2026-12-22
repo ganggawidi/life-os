@@ -42,6 +42,7 @@ fun LedgerScreen(
     onSearchChange: (String) -> Unit,
     onTypeFilterChange: (String) -> Unit,
     onWalletFilterChange: (String) -> Unit,
+    onCategoryFilterChange: (String) -> Unit = {},
     onEditTransaction: (TransactionEntity) -> Unit
 ) {
     val walletMap = remember(state.wallets) { state.wallets.associate { it.id to it.name } }
@@ -105,6 +106,24 @@ fun LedgerScreen(
                         selected = state.walletFilter == w.id,
                         onClick = { onWalletFilterChange(w.id) },
                         label = { Text(w.name) }
+                    )
+                }
+            }
+
+            val expenseCats = remember(state.categories) { state.categories.filter { it.type == TxType.EXPENSE } }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = state.categoryFilter == "ALL",
+                        onClick = { onCategoryFilterChange("ALL") },
+                        label = { Text("Semua Kategori") }
+                    )
+                }
+                items(expenseCats, key = { it.id }) { cat ->
+                    FilterChip(
+                        selected = state.categoryFilter == cat.id,
+                        onClick = { onCategoryFilterChange(cat.id) },
+                        label = { Text(cat.name) }
                     )
                 }
             }
