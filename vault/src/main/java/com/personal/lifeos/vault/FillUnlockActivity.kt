@@ -34,7 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -154,8 +154,8 @@ class FillUnlockActivity : ComponentActivity() {
         } else {
             loginsForTarget(allLoginItems, request.second)
         }
-        val matchedIds = exactMatches.map { it.id }.toSet()
-        val otherLogins = allLoginItems.filterNot { it.id in matchedIds }
+        val matchedSet = exactMatches.toSet()
+        val otherLogins = allLoginItems.filterNot { it in matchedSet }
         val targetLabel = webDomain ?: request.second.packageName
 
         setContent {
@@ -386,7 +386,7 @@ private fun AutofillPickerSheet(
                                     modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
                                 )
                             }
-                            items(filteredExact, key = { "exact_${it.id}" }) { login ->
+                            itemsIndexed(filteredExact, key = { i, it -> "exact_${i}_${it.label}_${it.username}" }) { _, login ->
                                 AutofillAccountRow(login = login, highlighted = true, onClick = { onSelect(login) })
                             }
                         }
@@ -406,7 +406,7 @@ private fun AutofillPickerSheet(
                                     modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
                                 )
                             }
-                            items(filteredOther, key = { "other_${it.id}" }) { login ->
+                            itemsIndexed(filteredOther, key = { i, it -> "other_${i}_${it.label}_${it.username}" }) { _, login ->
                                 AutofillAccountRow(login = login, highlighted = false, onClick = { onSelect(login) })
                             }
                         }
