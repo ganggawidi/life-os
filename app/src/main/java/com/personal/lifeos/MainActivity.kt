@@ -405,12 +405,14 @@ class MainActivity : ComponentActivity() {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                         IconButton(
                                             onClick = {
+                                                val p = appInstance.preferences
                                                 startActivity(
                                                     Intent(this@MainActivity, com.personal.lifeos.vault.VaultActivity::class.java)
-                                                        .putExtra(
-                                                            com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE,
-                                                            finState.themeMode.name
-                                                        )
+                                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, finState.themeMode.name)
+                                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p.getSupabaseUrl())
+                                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p.getSupabaseAnonKey())
+                                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p.getSupabaseEmail())
+                                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p.getSupabasePassword())
                                                 )
                                             }
                                         ) {

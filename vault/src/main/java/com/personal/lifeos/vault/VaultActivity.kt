@@ -50,6 +50,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
@@ -145,6 +146,7 @@ class VaultActivity : ComponentActivity() {
     private var restoreSecretKey by mutableStateOf("")
     private var showEmergencyKitSetup by mutableStateOf(false)
     private var emergencyKitResult by mutableStateOf<EmergencyKitBackup?>(null)
+    private var showCloudSyncDialog by mutableStateOf<String?>(null) // "PUSH" or "PULL"
     private var pendingKitTextExport: String? = null
     private var breachCounts by mutableStateOf<Map<Int, Int>>(emptyMap())
     private var breachChecked by mutableStateOf(false)
@@ -281,6 +283,12 @@ class VaultActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         val themeMode = intent?.getStringExtra(EXTRA_THEME_MODE)
+        val cloudConfig = VaultCloudConfig(
+            url = intent?.getStringExtra(EXTRA_CLOUD_URL).orEmpty(),
+            anonKey = intent?.getStringExtra(EXTRA_CLOUD_ANON_KEY).orEmpty(),
+            email = intent?.getStringExtra(EXTRA_CLOUD_EMAIL).orEmpty(),
+            password = intent?.getStringExtra(EXTRA_CLOUD_PASSWORD).orEmpty()
+        )
 
         setContent {
             VaultTheme(themeMode = themeMode) {
@@ -507,7 +515,10 @@ class VaultActivity : ComponentActivity() {
                                     )
                                     else -> VaultSettingsTab(
                                         itemCount = entries.size,
+                                        cloudConfigured = cloudConfig.isConfigured,
                                         transferring = transferring,
+                                        onOpenCloudPush = { showCloudSyncDialog = "PUSH" },
+                                        onOpenCloudPull = { showCloudSyncDialog = "PULL" },
                                         onOpenMigrationImport = {
                                             openMigrationFile.launch(arrayOf("application/json", "text/*", "application/octet-stream", "*/*"))
                                         },
@@ -717,6 +728,108 @@ class VaultActivity : ComponentActivity() {
                         },
                         dismissButton = {
                             TextButton(onClick = { backup = null }) { Text("Batal") }
+                        }
+                    )
+                }
+
+                // Dialog Sinkronisasi Cloud Zero-Knowledge (HP <-> Web Vault via Supabase E2EE)
+                showCloudSyncDialog?.let { mode ->
+                    val currentItems = entries.orEmpty()
+                    var mp by remember(mode) { mutableStateOf("") }
+                    var sk by remember(mode) { mutableStateOf("") }
+                    val isPush = mode == "PUSH"
+                    AlertDialog(
+                        onDismissRequest = { showCloudSyncDialog = null },
+                        title = {
+                            Text(if (isPush) "Unggah Vault Terenkripsi (E2EE)" else "Tarik Vault dari Cloud (E2EE)")
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = if (isPush) {
+                                        "Seluruh ${currentItems.size} item akan dienkripsi lokal (.lov2 PBKDF2 + AES-256-GCM) sebelum diunggah ke Supabase. Gunakan Master Password & Secret Key yang sama saat membuka Web Vault di laptop."
+                                    } else {
+                                        "Masukkan Master Password & Secret Key yang Anda pakai saat mengunggah untuk mendekripsi & menggabungkan data dari Cloud."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = mp,
+                                    onValueChange = { mp = it.take(128) },
+                                    label = { Text("Master Password (min 8 kar)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = sk,
+                                    onValueChange = { sk = it.take(80) },
+                                    label = { Text("Secret Key (LO-XXXXXX-...)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (isPush) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { sk = VaultRecoveryKit.generateSecretKey() },
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Buat Key Baru") }
+                                        if (sk.isNotBlank()) {
+                                            OutlinedButton(
+                                                onClick = { copyToClipboard("Secret Key", sk, true) },
+                                                modifier = Modifier.weight(1f)
+                                            ) { Text("Salin Key") }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                enabled = !transferring && mp.length >= 8 && sk.trim().length >= 32,
+                                onClick = {
+                                    val chosenMp = mp
+                                    val chosenSk = sk.trim()
+                                    showCloudSyncDialog = null
+                                    transferring = true
+                                    lifecycleScope.launch {
+                                        try {
+                                            if (isPush) {
+                                                withContext(Dispatchers.IO) {
+                                                    VaultCloudSync.pushEncryptedVault(cloudConfig, currentItems, chosenMp, chosenSk)
+                                                }
+                                                message = "Vault terenkripsi (${currentItems.size} item) berhasil diunggah ke Cloud (Zero-Knowledge)."
+                                            } else {
+                                                val pulled = withContext(Dispatchers.IO) {
+                                                    VaultCloudSync.pullEncryptedVault(cloudConfig, chosenMp, chosenSk)
+                                                }
+                                                val merged = VaultImporter.mergeImportedLogins(currentItems, pulled.items)
+                                                if (merged.addedCount > 0) {
+                                                    persist(
+                                                        entries = merged.merged,
+                                                        customMessage = "Berhasil menarik ${merged.addedCount} item baru dari Cloud (${merged.duplicateCount} sudah ada)."
+                                                    )
+                                                } else {
+                                                    message = "Vault sudah sinkron dengan Cloud (${pulled.items.size} item)."
+                                                }
+                                            }
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (err: Exception) {
+                                            message = err.message ?: "Sinkronisasi Cloud gagal. Periksa Master Password, Secret Key, & koneksi."
+                                        } finally {
+                                            transferring = false
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text(if (isPush) "Unggah E2EE" else "Tarik & Gabung")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showCloudSyncDialog = null }) { Text("Batal") }
                         }
                     )
                 }
@@ -1013,6 +1126,7 @@ class VaultActivity : ComponentActivity() {
         restoreSecretKey = ""
         showEmergencyKitSetup = false
         emergencyKitResult = null
+        showCloudSyncDialog = null
         breachCounts = emptyMap()
         breachChecked = false
         checkingBreach = false
@@ -1026,6 +1140,10 @@ class VaultActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_THEME_MODE = EXTRA_VAULT_THEME_MODE
+        const val EXTRA_CLOUD_URL = "extra_vault_cloud_url"
+        const val EXTRA_CLOUD_ANON_KEY = "extra_vault_cloud_anon_key"
+        const val EXTRA_CLOUD_EMAIL = "extra_vault_cloud_email"
+        const val EXTRA_CLOUD_PASSWORD = "extra_vault_cloud_password"
     }
 }
 
@@ -1455,7 +1573,10 @@ private fun VaultSecurityTab(
 @Composable
 private fun VaultSettingsTab(
     itemCount: Int,
+    cloudConfigured: Boolean,
     transferring: Boolean,
+    onOpenCloudPush: () -> Unit,
+    onOpenCloudPull: () -> Unit,
     onOpenMigrationImport: () -> Unit,
     onOpenEmergencyKit: () -> Unit,
     onOpenAutofillSettings: () -> Unit,
@@ -1467,6 +1588,40 @@ private fun VaultSettingsTab(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Sinkronisasi Cloud Zero-Knowledge (HP ↔ Web)", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (cloudConfigured) {
+                        "Unggah atau tarik brankas terenkripsi (.lov2 AES-256-GCM + Secret Key 256-bit) lewat Supabase agar bisa diakses aman dari Web Vault di laptop."
+                    } else {
+                        "Hubungkan akun Supabase terlebih dahulu di menu Sistem & Pembaruan Life OS untuk mengaktifkan sinkronisasi Zero-Knowledge ke Web Vault."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        enabled = cloudConfigured && itemCount > 0 && !transferring,
+                        onClick = onOpenCloudPush,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Unggah Cloud")
+                    }
+                    OutlinedButton(
+                        enabled = cloudConfigured && !transferring,
+                        onClick = onOpenCloudPull,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Tarik Cloud")
+                    }
+                }
+            }
+        }
         item {
             VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
                 Text("Migrasi dari Bitwarden / Chrome / 1Password", style = MaterialTheme.typography.titleMedium)

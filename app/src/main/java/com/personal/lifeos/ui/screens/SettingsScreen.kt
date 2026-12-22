@@ -104,12 +104,14 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = {
+                            val p = (context.applicationContext as? LifeOsApp)?.preferences
                             context.startActivity(
                                 Intent(context, com.personal.lifeos.vault.VaultActivity::class.java)
-                                    .putExtra(
-                                        com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE,
-                                        state.themeMode.name
-                                    )
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, state.themeMode.name)
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p?.getSupabaseUrl().orEmpty())
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p?.getSupabaseAnonKey().orEmpty())
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p?.getSupabaseEmail().orEmpty())
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p?.getSupabasePassword().orEmpty())
                             )
                         },
                         modifier = Modifier.fillMaxWidth()
