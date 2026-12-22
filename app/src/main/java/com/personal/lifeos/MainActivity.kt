@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -114,6 +115,9 @@ import com.personal.lifeos.ui.screens.TodoScreen
 import com.personal.lifeos.ui.screens.WalletsBudgetScreen
 import com.personal.lifeos.ui.theme.LifeOsTheme
 import com.personal.lifeos.ui.util.Formatters
+import com.personal.lifeos.vpn.LifeOsVpnService
+import com.personal.lifeos.vpn.VpnStateHolder
+import com.personal.lifeos.vpn.ui.QuantumVpnScreen
 import com.personal.lifeos.widget.LifeOsWidgetProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -177,6 +181,10 @@ class MainActivity : ComponentActivity() {
                 var scheduleSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Kalender, 1 = Reminder & Bill Radar
                 var showSettingsPage by rememberSaveable { mutableStateOf(false) }
                 var showAiPage by rememberSaveable { mutableStateOf(false) }
+                var showVpnPage by rememberSaveable {
+                    mutableStateOf(intent?.getBooleanExtra(LifeOsVpnService.EXTRA_OPEN_QUANTUM_VPN, false) == true)
+                }
+                val vpnRuntime by VpnStateHolder.state.collectAsStateWithLifecycle()
                 var showScannerSheet by remember { mutableStateOf(false) }
                 var isBiometricUnlocked by rememberSaveable { mutableStateOf(false) }
                 var lastPausedAtMs by rememberSaveable { mutableLongStateOf(0L) }
@@ -200,9 +208,10 @@ class MainActivity : ComponentActivity() {
 
                 val snackbarHostState = remember { SnackbarHostState() }
 
-                BackHandler(enabled = showSettingsPage || showAiPage) {
+                BackHandler(enabled = showSettingsPage || showAiPage || showVpnPage) {
                     showSettingsPage = false
                     showAiPage = false
+                    showVpnPage = false
                 }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -379,17 +388,19 @@ class MainActivity : ComponentActivity() {
                                     text = when {
                                         showSettingsPage -> "Sistem & Pembaruan"
                                         showAiPage -> "Personal AI"
+                                        showVpnPage -> "Quantum Shield"
                                         else -> tabTitles[selectedTab]
                                     },
                                     style = MaterialTheme.typography.titleLarge
                                 )
                             },
                             navigationIcon = {
-                                if (showSettingsPage || showAiPage) {
+                                if (showSettingsPage || showAiPage || showVpnPage) {
                                     IconButton(
                                         onClick = {
                                             showSettingsPage = false
                                             showAiPage = false
+                                            showVpnPage = false
                                         }
                                     ) {
                                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
@@ -401,7 +412,18 @@ class MainActivity : ComponentActivity() {
                                     IconButton(onClick = aiViewModel::clearChat) {
                                         Icon(Icons.Outlined.DeleteSweep, contentDescription = "Bersihkan Chat")
                                     }
-                                } else if (!showSettingsPage) {
+                                } else if (!showSettingsPage && !showVpnPage) {
+                                    IconButton(onClick = { showVpnPage = true }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Shield,
+                                            contentDescription = "Quantum Shield VPN",
+                                            tint = if (vpnRuntime.isRunning) {
+                                                androidx.compose.ui.graphics.Color(0xFF059669)
+                                            } else {
+                                                MaterialTheme.colorScheme.onBackground
+                                            }
+                                        )
+                                    }
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                         IconButton(
                                             onClick = {
@@ -444,6 +466,7 @@ class MainActivity : ComponentActivity() {
                     floatingActionButton = {
                         val showFab = !showSettingsPage &&
                             !showAiPage &&
+                            !showVpnPage &&
                             !(selectedTab == 1 && financeSubTab != 0) &&
                             selectedTab != 4
                         if (showFab) {
@@ -453,14 +476,18 @@ class MainActivity : ComponentActivity() {
                                         0, 1 -> showAddTxSheet = true
                                         2 -> if (productivitySubTab == 0) {
                                             showAddTodoSheet = true
-                                        } else {
+                                        } else if (showVpnPage) {
+                            QuantumVpnScreen()
+                        } else {
                                             showAddNoteSheet = true
                                         }
                                         3 -> {
                                             if (scheduleSubTab == 0) {
                                                 if (GoogleCalendarBridge.hasWritePermission(this@MainActivity)) {
                                                     showAddCalendarSheet = true
-                                                } else {
+                                                } else if (showVpnPage) {
+                            QuantumVpnScreen()
+                        } else {
                                                     calendarPermLauncher.launch(
                                                         arrayOf(
                                                             Manifest.permission.READ_CALENDAR,
@@ -468,7 +495,9 @@ class MainActivity : ComponentActivity() {
                                                         )
                                                     )
                                                 }
-                                            } else {
+                                            } else if (showVpnPage) {
+                            QuantumVpnScreen()
+                        } else {
                                                 showAddReminderSheet = true
                                             }
                                         }
@@ -482,7 +511,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     bottomBar = {
-                        if (!showSettingsPage && !showAiPage) {
+                        if (!showSettingsPage && !showAiPage && !showVpnPage) {
                             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                                 NavigationBarItem(
                                     selected = selectedTab == 0,
@@ -556,6 +585,8 @@ class MainActivity : ComponentActivity() {
                                     showSettingsPage = true
                                 }
                             )
+                        } else if (showVpnPage) {
+                            QuantumVpnScreen()
                         } else {
                             when (selectedTab) {
                                 0 -> OverviewScreen(
@@ -695,7 +726,9 @@ class MainActivity : ComponentActivity() {
                                             onStartFocus = { title -> productivityViewModel.startFocusTimer(title) },
                                             onStopFocus = productivityViewModel::stopFocusTimer
                                         )
-                                    } else {
+                                    } else if (showVpnPage) {
+                            QuantumVpnScreen()
+                        } else {
                                         NotesScreen(
                                             state = prodState,
                                             onSearchChange = productivityViewModel::setNoteSearchQuery,
@@ -748,7 +781,9 @@ class MainActivity : ComponentActivity() {
                                             onDeleteCalendarEvent = productivityViewModel::deleteGoogleCalendarEvent,
                                             onUpdateCalendarEvent = productivityViewModel::updateGoogleCalendarEvent
                                         )
-                                    } else {
+                                    } else if (showVpnPage) {
+                            QuantumVpnScreen()
+                        } else {
                                         ReminderScreen(
                                             state = prodState,
                                             wallets = finState.wallets,
