@@ -62,11 +62,12 @@ private fun allNodeLabelHintsLower(node: AssistStructure.ViewNode): String {
         append(node.hint.orEmpty()).append(' ')
         append(node.idEntry.orEmpty()).append(' ')
         append(node.contentDescription?.toString().orEmpty()).append(' ')
-        node.htmlInfo?.attributes?.forEach { (k, v) ->
+        node.htmlInfo?.attributes?.forEach { attr ->
+            val k = attr.first.orEmpty()
             if (k.equals("name", true) || k.equals("id", true) || k.equals("placeholder", true) ||
                 k.equals("autocomplete", true) || k.equals("aria-label", true)
             ) {
-                append(v.orEmpty()).append(' ')
+                append(attr.second.orEmpty()).append(' ')
             }
         }
     }.lowercase()
