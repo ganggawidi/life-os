@@ -24,6 +24,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,6 +47,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -53,12 +57,15 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -75,6 +82,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -106,6 +114,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private val DEFAULT_VAULT_FOLDERS = listOf("Pribadi", "Kerja", "Keuangan", "Sosial Media", "Belanja")
+
 @androidx.annotation.RequiresApi(30)
 class VaultActivity : ComponentActivity() {
     private val store by lazy { VaultStore(applicationContext) }
@@ -114,6 +124,8 @@ class VaultActivity : ComponentActivity() {
     private var draft by mutableStateOf<Login?>(null)
     private var activeTab by mutableIntStateOf(0) // 0=Brankas, 1=Keamanan, 2=Pengaturan
     private var searchQuery by mutableStateOf("")
+    private var typeFilter by mutableStateOf("ALL") // ALL, FAVORITE, LOGIN, CARD, NOTE, IDENTITY, WIFI
+    private var folderFilter by mutableStateOf("ALL")
     private var showTotp by mutableStateOf(false)
     private var targetPackage by mutableStateOf("")
     private var reveal by mutableStateOf(false)
@@ -125,6 +137,7 @@ class VaultActivity : ComponentActivity() {
     private var backup by mutableStateOf<EncryptedBackup?>(null)
     private var pendingExport: ByteArray? = null
     private var pendingImport by mutableStateOf<ByteArray?>(null)
+    private var pendingMigrationPreview by mutableStateOf<VaultImportParseResult?>(null)
     private var recoveryCode by mutableStateOf("")
     private var transferring by mutableStateOf(false)
 
@@ -145,6 +158,34 @@ class VaultActivity : ComponentActivity() {
             val stream = contentResolver.openInputStream(uri) ?: error("Backup input unavailable")
             val bytes = stream.use(::readBackup)
             withContext(Dispatchers.Main) { pendingImport = bytes }
+        }
+    }
+
+    private val openMigrationFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            transferring = true
+            lifecycleScope.launch {
+                try {
+                    val parsed = withContext(Dispatchers.IO) {
+                        val rawBytes = contentResolver.openInputStream(uri)?.use(::readBackup)
+                            ?: error("Berkas tidak dapat dibuka.")
+                        val text = rawBytes.toString(Charsets.UTF_8)
+                        rawBytes.fill(0)
+                        VaultImporter.parseExportText(text)
+                    }
+                    if (parsed.items.isEmpty()) {
+                        message = "Tidak ada item valid ditemukan di berkas tersebut."
+                    } else {
+                        pendingMigrationPreview = parsed
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (err: Exception) {
+                    message = err.message ?: "Berkas ekspor tidak dikenali. Gunakan Bitwarden JSON/CSV, Chrome CSV, atau 1Password CSV."
+                } finally {
+                    transferring = false
+                }
+            }
         }
     }
 
@@ -201,7 +242,7 @@ class VaultActivity : ComponentActivity() {
 
                 LaunchedEffect(entries != null) {
                     if (entries != null) {
-                        delay(60_000)
+                        delay(120_000)
                         lock()
                     }
                 }
@@ -261,7 +302,7 @@ class VaultActivity : ComponentActivity() {
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ) {
-                                Icon(Icons.Outlined.Add, contentDescription = "Tambah Login")
+                                Icon(Icons.Outlined.Add, contentDescription = "Tambah Item")
                             }
                         }
                     }
@@ -321,7 +362,11 @@ class VaultActivity : ComponentActivity() {
                                         entries = entries,
                                         warnings = warnings,
                                         searchQuery = searchQuery,
+                                        typeFilter = typeFilter,
+                                        folderFilter = folderFilter,
                                         onSearchChange = { searchQuery = it },
+                                        onTypeFilterChange = { typeFilter = it },
+                                        onFolderFilterChange = { folderFilter = it },
                                         warningColor = warningColor,
                                         positiveColor = positiveColor,
                                         onOpenEntry = { index, login ->
@@ -332,13 +377,33 @@ class VaultActivity : ComponentActivity() {
                                             showTotp = false
                                             confirmDelete = false
                                         },
-                                        onCopyUsername = { login ->
+                                        onToggleFavorite = { index, login ->
+                                            val updatedList = entries.toMutableList().apply {
+                                                set(index, login.copy(isFavorite = !login.isFavorite))
+                                            }
+                                            persist(updatedList)
+                                        },
+                                        onCopyPrimary = { login ->
                                             if (login.username.isNotBlank()) {
-                                                copyToClipboard("Username", login.username, sensitive = false)
+                                                val lbl = when (login.itemType) {
+                                                    VaultItemType.CARD -> "Nomor Kartu"
+                                                    VaultItemType.IDENTITY -> "Nomor Identitas"
+                                                    else -> "Username"
+                                                }
+                                                copyToClipboard(lbl, login.username, sensitive = login.itemType == VaultItemType.CARD)
                                             }
                                         },
-                                        onCopyPassword = { login ->
-                                            copyToClipboard("Sandi", login.password, sensitive = true)
+                                        onCopySecret = { login ->
+                                            val secretVal = if (login.itemType == VaultItemType.NOTE) login.notes else login.password
+                                            if (secretVal.isNotBlank()) {
+                                                val lbl = when (login.itemType) {
+                                                    VaultItemType.CARD -> "CVV / PIN"
+                                                    VaultItemType.NOTE -> "Catatan Rahasia"
+                                                    VaultItemType.WIFI -> "Sandi Wi-Fi"
+                                                    else -> "Sandi"
+                                                }
+                                                copyToClipboard(lbl, secretVal, sensitive = true)
+                                            }
                                         }
                                     )
                                     1 -> VaultSecurityTab(
@@ -357,7 +422,11 @@ class VaultActivity : ComponentActivity() {
                                         }
                                     )
                                     else -> VaultSettingsTab(
-                                        hasEntries = entries.isNotEmpty(),
+                                        itemCount = entries.size,
+                                        transferring = transferring,
+                                        onOpenMigrationImport = {
+                                            openMigrationFile.launch(arrayOf("application/json", "text/*", "application/octet-stream", "*/*"))
+                                        },
                                         onOpenAutofillSettings = {
                                             startActivity(
                                                 Intent(
@@ -382,12 +451,17 @@ class VaultActivity : ComponentActivity() {
                     }
                 }
 
-                // Bottom Sheet Editor Login (konsisten dengan TransactionEditorSheet / NoteEditorSheet)
+                // Bottom Sheet Editor Item Multi-Tipe (Login, Kartu, Catatan Rahasia, Identitas, Wi-Fi)
                 if (entries != null && entry != null) {
-                    val savedSeed = selected?.let { entries.getOrNull(it)?.totpSeed }
+                    val origEntry = selected?.let { entries.getOrNull(it) }
+                    val savedSeed = origEntry?.totpSeed
+                    val allFolders = remember(entries) {
+                        (DEFAULT_VAULT_FOLDERS + entries.map { it.folder }.filter { it.isNotBlank() }).distinct()
+                    }
                     LoginEditorSheet(
                         entry = entry,
                         isEditing = selected != null,
+                        availableFolders = allFolders,
                         targetPackage = targetPackage,
                         revealPassword = reveal,
                         showTotpCode = showTotp,
@@ -396,8 +470,8 @@ class VaultActivity : ComponentActivity() {
                         onEntryChange = { draft = it },
                         onTargetPackageChange = { targetPackage = it },
                         onToggleReveal = { reveal = !reveal },
-                        onGeneratePassword = {
-                            draft = entry.copy(password = generatePassword())
+                        onApplyGeneratedPassword = { generated ->
+                            draft = entry.copy(password = generated)
                             reveal = true
                         },
                         onCopyField = { label, value, sensitive ->
@@ -415,7 +489,7 @@ class VaultActivity : ComponentActivity() {
                         onSave = {
                             val index = selected
                             val targetName = targetPackage.trim()
-                            val saved = if (targetName.isEmpty()) {
+                            val saved = if (entry.itemType != VaultItemType.LOGIN || targetName.isEmpty()) {
                                 entry.copy(androidTarget = null)
                             } else {
                                 val target = installedTarget(targetName)
@@ -429,15 +503,77 @@ class VaultActivity : ComponentActivity() {
                                 }
                                 entry.copy(androidTarget = target)
                             }
-                            val seed = normalizeTotpSeed(entry.totpSeed.orEmpty())
+                            val seed = if (entry.itemType == VaultItemType.LOGIN) {
+                                normalizeTotpSeed(entry.totpSeed.orEmpty())
+                            } else ""
                             if (seed == null) {
                                 message = "Masukkan kunci Base32 autentikator yang valid."
                                 return@LoginEditorSheet
                             }
-                            val updated = saved.copy(totpSeed = seed.takeIf(String::isNotEmpty))
+                            // Simpan riwayat sandi lama otomatis jika sandi berubah
+                            val prevPw = origEntry?.password.orEmpty()
+                            val nextHistory = if (prevPw.isNotEmpty() && prevPw != saved.password) {
+                                (listOf(prevPw) + saved.passwordHistory).distinct().take(5)
+                            } else {
+                                saved.passwordHistory
+                            }
+                            val updated = saved.copy(
+                                totpSeed = seed.takeIf(String::isNotEmpty),
+                                folder = saved.folder.trim().ifBlank { "Pribadi" },
+                                passwordHistory = nextHistory
+                            )
                             persist(entries.toMutableList().apply {
                                 if (index == null) add(updated) else set(index, updated)
                             })
+                        }
+                    )
+                }
+
+                // Dialog Konfirmasi Migrasi dari Bitwarden / Chrome / 1Password
+                pendingMigrationPreview?.let { preview ->
+                    val currentItems = entries.orEmpty()
+                    val sim = remember(preview, currentItems) {
+                        VaultImporter.mergeImportedLogins(currentItems, preview.items)
+                    }
+                    AlertDialog(
+                        onDismissRequest = { pendingMigrationPreview = null },
+                        title = { Text("Impor ${preview.sourceFormat}") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Ditemukan ${preview.items.size} item valid (${sim.addedCount} item baru, ${sim.duplicateCount} duplikat dilewati).",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                if (sim.truncatedCount > 0) {
+                                    Text(
+                                        text = "${sim.truncatedCount} item melewati batas maksimum ${VaultStore.MAX_ITEMS} item.",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = warningColor
+                                    )
+                                }
+                                Text(
+                                    text = "Seluruh data langsung dienkripsi lokal AES-256-GCM ke Android Keystore. Demi keamanan, segera hapus berkas ekspor .json/.csv dari penyimpanan HP setelah impor selesai.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                enabled = sim.addedCount > 0,
+                                onClick = {
+                                    pendingMigrationPreview = null
+                                    persist(
+                                        entries = sim.merged,
+                                        customMessage = "Berhasil mengimpor ${sim.addedCount} item dari ${preview.sourceFormat}."
+                                    )
+                                }
+                            ) {
+                                Text("Impor ${sim.addedCount} Item")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { pendingMigrationPreview = null }) { Text("Batal") }
                         }
                     )
                 }
@@ -549,12 +685,12 @@ class VaultActivity : ComponentActivity() {
         }
     }
 
-    private fun persist(entries: List<Login>) {
+    private fun persist(entries: List<Login>, customMessage: String = "Perubahan brankas tersimpan.") {
         authenticate {
             store.write(entries)
             items = entries
             clearEditor()
-            message = "Perubahan brankas tersimpan."
+            message = customMessage
         }
     }
 
@@ -615,8 +751,11 @@ class VaultActivity : ComponentActivity() {
         items = null
         activeTab = 0
         searchQuery = ""
+        typeFilter = "ALL"
+        folderFilter = "ALL"
         backup = null
         pendingImport = null
+        pendingMigrationPreview = null
         recoveryCode = ""
         clearEditor()
     }
@@ -666,7 +805,7 @@ private fun LockedVaultContent(
             style = MaterialTheme.typography.titleLarge
         )
         Text(
-            text = "Terenkripsi lokal dengan AES-256-GCM & Android Keystore. Tidak tersinkron ke cloud maupun AI. Versi uji — gunakan akun contoh.",
+            text = "Enkripsi lokal tahan kuantum (AES-256-GCM & Android Keystore). Mendukung impor Bitwarden/Chrome/1Password, TOTP 2FA, dan transfer HPKE X-Wing.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -720,41 +859,92 @@ private fun VaultEntriesTab(
     entries: List<Login>,
     warnings: List<Set<PasswordWarning>>,
     searchQuery: String,
+    typeFilter: String,
+    folderFilter: String,
     onSearchChange: (String) -> Unit,
+    onTypeFilterChange: (String) -> Unit,
+    onFolderFilterChange: (String) -> Unit,
     warningColor: androidx.compose.ui.graphics.Color,
     positiveColor: androidx.compose.ui.graphics.Color,
     onOpenEntry: (Int, Login) -> Unit,
-    onCopyUsername: (Login) -> Unit,
-    onCopyPassword: (Login) -> Unit
+    onToggleFavorite: (Int, Login) -> Unit,
+    onCopyPrimary: (Login) -> Unit,
+    onCopySecret: (Login) -> Unit
 ) {
-    val indexedFiltered = remember(entries, searchQuery) {
+    val folders = remember(entries) {
+        entries.map { it.folder.ifBlank { "Pribadi" } }.distinct().sorted()
+    }
+
+    val indexedFiltered = remember(entries, searchQuery, typeFilter, folderFilter) {
         val q = searchQuery.trim().lowercase()
-        entries.mapIndexed { idx, login -> idx to login }.filter { (_, login) ->
-            q.isEmpty() ||
-                login.label.lowercase().contains(q) ||
-                login.username.lowercase().contains(q) ||
-                (login.androidTarget?.packageName?.lowercase()?.contains(q) == true)
-        }
+        entries.mapIndexed { idx, login -> idx to login }
+            .filter { (_, login) ->
+                val matchType = when (typeFilter) {
+                    "ALL" -> true
+                    "FAVORITE" -> login.isFavorite
+                    else -> login.itemType.key == typeFilter
+                }
+                val matchFolder = folderFilter == "ALL" || login.folder.equals(folderFilter, ignoreCase = true)
+                val matchQuery = q.isEmpty() ||
+                    login.label.lowercase().contains(q) ||
+                    login.username.lowercase().contains(q) ||
+                    login.url.lowercase().contains(q) ||
+                    login.folder.lowercase().contains(q) ||
+                    login.notes.lowercase().contains(q) ||
+                    (login.androidTarget?.packageName?.lowercase()?.contains(q) == true)
+                matchType && matchFolder && matchQuery
+            }
+            .sortedWith(compareByDescending<Pair<Int, Login>> { it.second.isFavorite }.thenBy { it.second.label.lowercase() })
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = onSearchChange,
-            placeholder = { Text("Cari layanan, email, atau paket app...") },
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
-                        Icon(Icons.Outlined.Clear, contentDescription = "Bersihkan")
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text("Cari layanan, email, URL, kartu, atau catatan...") },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(Icons.Outlined.Clear, contentDescription = "Bersihkan")
+                        }
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(6.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val typeOptions = listOf("ALL" to "Semua", "FAVORITE" to "Favorit") +
+                    VaultItemType.entries.map { it.key to it.label }
+                items(typeOptions) { (key, label) ->
+                    FilterChip(
+                        selected = typeFilter == key,
+                        onClick = { onTypeFilterChange(key) },
+                        label = { Text(label) }
+                    )
+                }
+            }
+            if (folders.size > 1) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        FilterChip(
+                            selected = folderFilter == "ALL",
+                            onClick = { onFolderFilterChange("ALL") },
+                            label = { Text("Semua Folder") }
+                        )
+                    }
+                    items(folders) { folder ->
+                        FilterChip(
+                            selected = folderFilter.equals(folder, ignoreCase = true),
+                            onClick = { onFolderFilterChange(folder) },
+                            label = { Text(folder) }
+                        )
                     }
                 }
-            },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
-        )
+            }
+        }
 
         if (indexedFiltered.isEmpty()) {
             Column(
@@ -771,9 +961,9 @@ private fun VaultEntriesTab(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = if (entries.isEmpty()) {
-                        "Ketuk tombol + di kanan bawah untuk menyimpan akun login pertama Anda."
+                        "Ketuk tombol + di kanan bawah untuk menyimpan akun, atau buka tab Pengaturan untuk impor dari Bitwarden / Chrome."
                     } else {
-                        "Coba kata kunci lain."
+                        "Coba ubah filter atau kata kunci pencarian."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -785,7 +975,7 @@ private fun VaultEntriesTab(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(indexedFiltered, key = { (idx, login) -> "${idx}_${login.label}" }) { (origIdx, login) ->
+                items(indexedFiltered, key = { (idx, login) -> "${idx}_${login.itemType.key}_${login.label}" }) { (origIdx, login) ->
                     val entryWarnings = warnings.getOrNull(origIdx).orEmpty()
                     VaultCleanCard(
                         modifier = Modifier.fillMaxWidth(),
@@ -796,16 +986,20 @@ private fun VaultEntriesTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 4.dp)) {
                                 Text(
                                     text = login.label,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (login.username.isNotBlank()) {
+                                val subtitle = when (login.itemType) {
+                                    VaultItemType.NOTE -> login.notes.lines().firstOrNull().orEmpty()
+                                    else -> login.username.ifBlank { login.url }
+                                }
+                                if (subtitle.isNotBlank()) {
                                     Text(
-                                        text = login.username,
+                                        text = subtitle,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -813,7 +1007,9 @@ private fun VaultEntriesTab(
                                     )
                                 }
                                 val metaParts = buildList {
-                                    if (login.totpSeed != null) add("2FA TOTP")
+                                    if (login.itemType != VaultItemType.LOGIN) add(login.itemType.label)
+                                    if (login.folder.isNotBlank()) add(login.folder)
+                                    if (login.totpSeed != null) add("2FA")
                                     if (login.androidTarget != null) add("Autofill")
                                 }
                                 if (metaParts.isNotEmpty() || entryWarnings.isNotEmpty()) {
@@ -823,7 +1019,9 @@ private fun VaultEntriesTab(
                                             Text(
                                                 text = metaParts.joinToString(" · "),
                                                 style = MaterialTheme.typography.labelMedium,
-                                                color = positiveColor
+                                                color = positiveColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                         if (entryWarnings.isNotEmpty()) {
@@ -837,23 +1035,34 @@ private fun VaultEntriesTab(
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { onToggleFavorite(origIdx, login) }) {
+                                    Icon(
+                                        imageVector = if (login.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                        contentDescription = "Favorit",
+                                        modifier = Modifier.size(19.dp),
+                                        tint = if (login.isFavorite) warningColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 if (login.username.isNotBlank()) {
-                                    IconButton(onClick = { onCopyUsername(login) }) {
+                                    IconButton(onClick = { onCopyPrimary(login) }) {
                                         Icon(
                                             imageVector = Icons.Outlined.Person,
                                             contentDescription = "Salin Username",
-                                            modifier = Modifier.size(20.dp),
+                                            modifier = Modifier.size(19.dp),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
-                                IconButton(onClick = { onCopyPassword(login) }) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Key,
-                                        contentDescription = "Salin Sandi",
-                                        modifier = Modifier.size(20.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
+                                val hasSecret = if (login.itemType == VaultItemType.NOTE) login.notes.isNotBlank() else login.password.isNotBlank()
+                                if (hasSecret) {
+                                    IconButton(onClick = { onCopySecret(login) }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Key,
+                                            contentDescription = "Salin Sandi",
+                                            modifier = Modifier.size(19.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -873,6 +1082,7 @@ private fun VaultSecurityTab(
     dangerColor: androidx.compose.ui.graphics.Color,
     onFixEntry: (Int, Login) -> Unit
 ) {
+    val loginCount = remember(entries) { entries.count { it.itemType == VaultItemType.LOGIN && it.password.isNotEmpty() } }
     val flagged = remember(entries, warnings) {
         entries.mapIndexedNotNull { idx, login ->
             val w = warnings.getOrNull(idx).orEmpty()
@@ -891,13 +1101,13 @@ private fun VaultSecurityTab(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = when {
-                        entries.isEmpty() -> "Belum ada akun login untuk diperiksa."
-                        flagged.isEmpty() -> "Semua ${entries.size} akun lulus pemeriksaan lokal (panjang ≥15 karakter, unik, dan tidak umum)."
-                        else -> "Ditemukan ${flagged.size} dari ${entries.size} akun yang disarankan segera diperkuat sandinya."
+                        loginCount == 0 -> "Belum ada akun login untuk diperiksa."
+                        flagged.isEmpty() -> "Semua $loginCount akun login lulus pemeriksaan lokal (panjang ≥15 karakter, unik, dan tidak umum)."
+                        else -> "Ditemukan ${flagged.size} dari $loginCount akun login yang disarankan segera diperkuat sandinya."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = when {
-                        entries.isEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant
+                        loginCount == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
                         flagged.isEmpty() -> positiveColor
                         else -> warningColor
                     }
@@ -957,7 +1167,9 @@ private fun VaultSecurityTab(
 
 @Composable
 private fun VaultSettingsTab(
-    hasEntries: Boolean,
+    itemCount: Int,
+    transferring: Boolean,
+    onOpenMigrationImport: () -> Unit,
     onOpenAutofillSettings: () -> Unit,
     onExportBackup: () -> Unit,
     onOpenTransfer: () -> Unit
@@ -969,6 +1181,28 @@ private fun VaultSettingsTab(
     ) {
         item {
             VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Migrasi dari Bitwarden / Chrome / 1Password", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Impor akun langsung secara offline dari file ekspor Bitwarden (.json / .csv), Google Chrome / Edge (.csv), atau 1Password (.csv). Mendukung hingga ${VaultStore.MAX_ITEMS} item (terisi $itemCount).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    enabled = !transferring,
+                    onClick = onOpenMigrationImport,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Pilih Berkas .json / .csv")
+                }
+            }
+        }
+
+        item {
+            VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
                 Text("Autofill Android Native", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -977,7 +1211,7 @@ private fun VaultSettingsTab(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
-                Button(
+                OutlinedButton(
                     onClick = onOpenAutofillSettings,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -991,27 +1225,27 @@ private fun VaultSettingsTab(
                 Text("Cadangan Terenkripsi (.lov)", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Ekspor seluruh isi brankas ke berkas .lov terenkripsi dengan kode pemulihan acak untuk disimpan secara offline.",
+                    text = "Ekspor seluruh isi brankas ke berkas .lov terenkripsi AES-256-GCM dengan kode pemulihan acak 256-bit untuk disimpan secara offline.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(
-                    enabled = hasEntries,
+                    enabled = itemCount > 0 && !transferring,
                     onClick = onExportBackup,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Buat Cadangan Terenkripsi")
+                    Text("Buat Cadangan Terenkripsi (.lov)")
                 }
             }
         }
 
         item {
             VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Transfer Antarperangkat (X-Wing)", style = MaterialTheme.typography.titleMedium)
+                Text("Transfer Antarperangkat (Kuantum X-Wing)", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Pindahkan isi brankas satu kali lewat berkas terenkripsi pascakuantum (HPKE X-Wing: ML-KEM-768 + X25519).",
+                    text = "Pindahkan isi brankas satu kali lewat berkas terenkripsi Hybrid Post-Quantum (HPKE X-Wing: ML-KEM-768 + X25519 + ChaCha20-Poly1305).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1029,11 +1263,12 @@ private fun VaultSettingsTab(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun LoginEditorSheet(
     entry: Login,
     isEditing: Boolean,
+    availableFolders: List<String>,
     targetPackage: String,
     revealPassword: Boolean,
     showTotpCode: Boolean,
@@ -1042,13 +1277,24 @@ private fun LoginEditorSheet(
     onEntryChange: (Login) -> Unit,
     onTargetPackageChange: (String) -> Unit,
     onToggleReveal: () -> Unit,
-    onGeneratePassword: () -> Unit,
+    onApplyGeneratedPassword: (String) -> Unit,
     onCopyField: (label: String, value: String, sensitive: Boolean) -> Unit,
     onToggleTotp: () -> Unit,
     onDismiss: () -> Unit,
     onDeleteClick: () -> Unit,
     onSave: () -> Unit
 ) {
+    var showGeneratorPanel by remember { mutableStateOf(false) }
+    var genLength by remember { mutableIntStateOf(24) }
+    var genSymbols by remember { mutableStateOf(true) }
+    var showHistory by remember { mutableStateOf(false) }
+
+    val canSave = when (entry.itemType) {
+        VaultItemType.NOTE -> entry.label.isNotBlank() && entry.notes.isNotBlank()
+        VaultItemType.IDENTITY -> entry.label.isNotBlank() && (entry.username.isNotBlank() || entry.notes.isNotBlank())
+        else -> entry.label.isNotBlank() && entry.password.isNotEmpty()
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1063,149 +1309,302 @@ private fun LoginEditorSheet(
                 .imePadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = if (isEditing) "Edit Login" else "Login Baru",
-                style = MaterialTheme.typography.titleLarge
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isEditing) "Edit ${entry.itemType.label}" else "Item Baru",
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Favorit", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(6.dp))
+                    Switch(
+                        checked = entry.isFavorite,
+                        onCheckedChange = { onEntryChange(entry.copy(isFavorite = it)) }
+                    )
+                }
+            }
 
+            // Pilih Tipe Item
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(VaultItemType.entries) { t ->
+                    FilterChip(
+                        selected = entry.itemType == t,
+                        onClick = { onEntryChange(entry.copy(itemType = t)) },
+                        label = { Text(t.label) }
+                    )
+                }
+            }
+
+            val labelTitle = when (entry.itemType) {
+                VaultItemType.CARD -> "Nama Kartu / Bank"
+                VaultItemType.NOTE -> "Judul Catatan Rahasia"
+                VaultItemType.IDENTITY -> "Nama Dokumen (misal: KTP / Paspor)"
+                VaultItemType.WIFI -> "Nama Jaringan Wi-Fi (SSID)"
+                VaultItemType.LOGIN -> "Nama Layanan"
+            }
             OutlinedTextField(
                 value = entry.label,
                 onValueChange = { onEntryChange(entry.copy(label = it.take(120))) },
-                label = { Text("Nama Layanan") },
-                placeholder = { Text("Misal: GitHub, BCA, Akun Kerja") },
+                label = { Text(labelTitle) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
 
-            OutlinedTextField(
-                value = entry.username,
-                onValueChange = { onEntryChange(entry.copy(username = it.take(256))) },
-                label = { Text("Nama Pengguna / Email") },
-                singleLine = true,
-                trailingIcon = {
-                    if (entry.username.isNotBlank()) {
-                        IconButton(onClick = { onCopyField("Username", entry.username, false) }) {
-                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Salin Username", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = entry.password,
-                onValueChange = { onEntryChange(entry.copy(password = it.take(512))) },
-                label = { Text("Sandi") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                visualTransformation = if (revealPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    Row {
-                        IconButton(onClick = onToggleReveal) {
-                            Icon(
-                                imageVector = if (revealPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                contentDescription = if (revealPassword) "Sembunyikan" else "Tampilkan",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        if (entry.password.isNotEmpty()) {
-                            IconButton(onClick = { onCopyField("Sandi", entry.password, true) }) {
-                                Icon(Icons.Outlined.ContentCopy, contentDescription = "Salin Sandi", modifier = Modifier.size(18.dp))
+            if (entry.itemType != VaultItemType.NOTE && entry.itemType != VaultItemType.WIFI) {
+                val userLabel = when (entry.itemType) {
+                    VaultItemType.CARD -> "Nomor Kartu"
+                    VaultItemType.IDENTITY -> "Nomor Identitas / NIK / NPWP"
+                    else -> "Nama Pengguna / Email"
+                }
+                OutlinedTextField(
+                    value = entry.username,
+                    onValueChange = { onEntryChange(entry.copy(username = it.take(256))) },
+                    label = { Text(userLabel) },
+                    singleLine = true,
+                    trailingIcon = {
+                        if (entry.username.isNotBlank()) {
+                            IconButton(onClick = { onCopyField(userLabel, entry.username, entry.itemType == VaultItemType.CARD) }) {
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = "Salin", modifier = Modifier.size(18.dp))
                             }
                         }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedButton(
-                onClick = onGeneratePassword,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Buat Sandi Acak 24 Karakter")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            OutlinedTextField(
-                value = entry.totpSeed.orEmpty(),
-                onValueChange = { onEntryChange(entry.copy(totpSeed = it.take(256))) },
-                label = { Text("Kunci Autentikator 2FA Base32 (Opsional)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            if (savedSeedForLiveTotp != null && savedSeedForLiveTotp == entry.totpSeed) {
-                if (!showTotpCode) {
-                    OutlinedButton(onClick = onToggleTotp, modifier = Modifier.fillMaxWidth()) {
-                        Text("Tampilkan Kode Autentikator (6 Digit)")
-                    }
-                } else {
-                    var now by remember(savedSeedForLiveTotp) { mutableLongStateOf(System.currentTimeMillis() / 1000) }
-                    LaunchedEffect(savedSeedForLiveTotp) {
-                        while (true) {
-                            delay(250)
-                            now = System.currentTimeMillis() / 1000
+            if (entry.itemType != VaultItemType.NOTE && entry.itemType != VaultItemType.IDENTITY) {
+                val pwLabel = when (entry.itemType) {
+                    VaultItemType.CARD -> "CVV / PIN Kartu"
+                    VaultItemType.WIFI -> "Sandi Wi-Fi"
+                    else -> "Sandi"
+                }
+                OutlinedTextField(
+                    value = entry.password,
+                    onValueChange = { onEntryChange(entry.copy(password = it.take(512))) },
+                    label = { Text(pwLabel) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = if (revealPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        Row {
+                            IconButton(onClick = onToggleReveal) {
+                                Icon(
+                                    imageVector = if (revealPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (revealPassword) "Sembunyikan" else "Tampilkan",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            if (entry.password.isNotEmpty()) {
+                                IconButton(onClick = { onCopyField(pwLabel, entry.password, true) }) {
+                                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Salin", modifier = Modifier.size(18.dp))
+                                }
+                            }
                         }
-                    }
-                    val code = remember(savedSeedForLiveTotp, now / TOTP_PERIOD) { totp(savedSeedForLiveTotp, now) }
-                    val remaining = (TOTP_PERIOD - now % TOTP_PERIOD).toInt()
-                    VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (entry.itemType == VaultItemType.LOGIN || entry.itemType == VaultItemType.WIFI) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                onApplyGeneratedPassword(
+                                    generateCustomPassword(length = genLength, includeSymbols = genSymbols)
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Column {
-                                Text(
-                                    text = "Kode 2FA · ${remaining}d",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = code.chunked(3).joinToString(" "),
-                                    style = MaterialTheme.typography.headlineLarge.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Sandi Acak")
+                        }
+                        OutlinedButton(
+                            onClick = { onApplyGeneratedPassword(generatePassphrase()) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Passphrase")
+                        }
+                    }
+
+                    TextButton(onClick = { showGeneratorPanel = !showGeneratorPanel }) {
+                        Text(if (showGeneratorPanel) "Tutup Opsi Generator" else "Atur Panjang & Simbol Generator")
+                    }
+                    if (showGeneratorPanel) {
+                        VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
+                            Text("Panjang Sandi Acak", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(16, 20, 24, 32).forEach { len ->
+                                    FilterChip(
+                                        selected = genLength == len,
+                                        onClick = {
+                                            genLength = len
+                                            onApplyGeneratedPassword(generateCustomPassword(length = len, includeSymbols = genSymbols))
+                                        },
+                                        label = { Text("$len kar") }
                                     )
-                                )
+                                }
                             }
-                            Row {
-                                IconButton(onClick = { onCopyField("Kode 2FA", code, true) }) {
-                                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Salin Kode 2FA")
-                                }
-                                TextButton(onClick = onToggleTotp) {
-                                    Text("Tutup")
-                                }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Sertakan Simbol (!@#%)", style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = genSymbols,
+                                    onCheckedChange = {
+                                        genSymbols = it
+                                        onApplyGeneratedPassword(generateCustomPassword(length = genLength, includeSymbols = it))
+                                    }
+                                )
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
-                        LinearProgressIndicator(
-                            progress = { (remaining.toFloat() / TOTP_PERIOD.toFloat()).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(4.dp),
-                            strokeCap = StrokeCap.Round
-                        )
                     }
                 }
             }
 
+            if (entry.itemType == VaultItemType.LOGIN || entry.itemType == VaultItemType.CARD) {
+                OutlinedTextField(
+                    value = entry.url,
+                    onValueChange = { onEntryChange(entry.copy(url = it.take(256))) },
+                    label = { Text(if (entry.itemType == VaultItemType.CARD) "Jaringan / Bank (misal: Visa / BCA)" else "URL Situs Web (Opsional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
             OutlinedTextField(
-                value = targetPackage,
-                onValueChange = { onTargetPackageChange(it.take(255)) },
-                label = { Text("Paket Android Autofill (Opsional)") },
-                placeholder = { Text("Contoh: com.contoh.app") },
-                supportingText = {
-                    val certInfo = entry.androidTarget?.let { "Sertifikat tertaut: …${it.signingSha256.takeLast(12)}" }
-                        ?: "Isi hanya untuk aplikasi native yang Anda kenal."
-                    Text(certInfo)
-                },
-                singleLine = true,
+                value = entry.notes,
+                onValueChange = { onEntryChange(entry.copy(notes = it.take(1500))) },
+                label = { Text(if (entry.itemType == VaultItemType.NOTE) "Isi Catatan Rahasia" else "Catatan Tambahan (Opsional)") },
+                minLines = if (entry.itemType == VaultItemType.NOTE) 5 else 2,
+                maxLines = 10,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // Folder
+            Text("Folder", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                availableFolders.forEach { f ->
+                    FilterChip(
+                        selected = entry.folder.equals(f, ignoreCase = true),
+                        onClick = { onEntryChange(entry.copy(folder = f)) },
+                        label = { Text(f) }
+                    )
+                }
+            }
+
+            if (entry.itemType == VaultItemType.LOGIN) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                OutlinedTextField(
+                    value = entry.totpSeed.orEmpty(),
+                    onValueChange = { onEntryChange(entry.copy(totpSeed = it.take(256))) },
+                    label = { Text("Kunci Autentikator 2FA Base32 (Opsional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (savedSeedForLiveTotp != null && savedSeedForLiveTotp == entry.totpSeed) {
+                    if (!showTotpCode) {
+                        OutlinedButton(onClick = onToggleTotp, modifier = Modifier.fillMaxWidth()) {
+                            Text("Tampilkan Kode Autentikator (6 Digit)")
+                        }
+                    } else {
+                        var now by remember(savedSeedForLiveTotp) { mutableLongStateOf(System.currentTimeMillis() / 1000) }
+                        LaunchedEffect(savedSeedForLiveTotp) {
+                            while (true) {
+                                delay(250)
+                                now = System.currentTimeMillis() / 1000
+                            }
+                        }
+                        val code = remember(savedSeedForLiveTotp, now / TOTP_PERIOD) { totp(savedSeedForLiveTotp, now) }
+                        val remaining = (TOTP_PERIOD - now % TOTP_PERIOD).toInt()
+                        VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "Kode 2FA · ${remaining}d",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = code.chunked(3).joinToString(" "),
+                                        style = MaterialTheme.typography.headlineLarge.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
+                                Row {
+                                    IconButton(onClick = { onCopyField("Kode 2FA", code, true) }) {
+                                        Icon(Icons.Outlined.ContentCopy, contentDescription = "Salin Kode 2FA")
+                                    }
+                                    TextButton(onClick = onToggleTotp) {
+                                        Text("Tutup")
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                progress = { (remaining.toFloat() / TOTP_PERIOD.toFloat()).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(4.dp),
+                                strokeCap = StrokeCap.Round
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = targetPackage,
+                    onValueChange = { onTargetPackageChange(it.take(255)) },
+                    label = { Text("Paket Android Autofill (Opsional)") },
+                    placeholder = { Text("Contoh: com.contoh.app") },
+                    supportingText = {
+                        val certInfo = entry.androidTarget?.let { "Sertifikat tertaut: …${it.signingSha256.takeLast(12)}" }
+                            ?: "Isi hanya untuk aplikasi native yang Anda kenal."
+                        Text(certInfo)
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Riwayat Sandi Lama (jika pernah diganti)
+            if (entry.passwordHistory.isNotEmpty()) {
+                TextButton(onClick = { showHistory = !showHistory }) {
+                    Text(if (showHistory) "Sembunyikan Riwayat Sandi" else "Lihat Riwayat Sandi Lama (${entry.passwordHistory.size})")
+                }
+                if (showHistory) {
+                    VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
+                        entry.passwordHistory.forEachIndexed { idx, oldPw ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${idx + 1}. •••••••• (${oldPw.length} kar)",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                TextButton(onClick = { onCopyField("Sandi lama", oldPw, true) }) {
+                                    Text("Salin")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             Spacer(Modifier.height(6.dp))
 
@@ -1233,7 +1632,7 @@ private fun LoginEditorSheet(
                 }
 
                 Button(
-                    enabled = entry.label.isNotBlank() && entry.password.isNotEmpty(),
+                    enabled = canSave,
                     onClick = onSave,
                     modifier = Modifier.weight(1.4f)
                 ) {

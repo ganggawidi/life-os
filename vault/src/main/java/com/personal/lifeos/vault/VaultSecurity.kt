@@ -13,13 +13,18 @@ private val commonPasswords = setOf(
 )
 
 internal fun checkPasswords(logins: List<Login>): List<Set<PasswordWarning>> {
-    val counts = logins.groupingBy { it.password }.eachCount()
+    val loginOnly = logins.filter { it.itemType == VaultItemType.LOGIN && it.password.isNotEmpty() }
+    val counts = loginOnly.groupingBy { it.password }.eachCount()
     return logins.map { login ->
-        val password = login.password
-        buildSet {
-            if (password.codePointCount(0, password.length) < 15) add(PasswordWarning.SHORT)
-            if (password.lowercase(Locale.ROOT) in commonPasswords) add(PasswordWarning.COMMON)
-            if (counts.getValue(password) > 1) add(PasswordWarning.REUSED)
+        if (login.itemType != VaultItemType.LOGIN || login.password.isEmpty()) {
+            emptySet()
+        } else {
+            val password = login.password
+            buildSet {
+                if (password.codePointCount(0, password.length) < 15) add(PasswordWarning.SHORT)
+                if (password.lowercase(Locale.ROOT) in commonPasswords) add(PasswordWarning.COMMON)
+                if ((counts[password] ?: 0) > 1) add(PasswordWarning.REUSED)
+            }
         }
     }
 }

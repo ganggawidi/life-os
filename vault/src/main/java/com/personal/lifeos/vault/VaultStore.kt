@@ -14,7 +14,32 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class Login(val label: String, val username: String, val password: String, val androidTarget: AndroidTarget? = null, val totpSeed: String? = null)
+internal enum class VaultItemType(val key: String, val label: String) {
+    LOGIN("LOGIN", "Login"),
+    CARD("CARD", "Kartu"),
+    NOTE("NOTE", "Catatan"),
+    IDENTITY("IDENTITY", "Identitas"),
+    WIFI("WIFI", "Wi-Fi");
+
+    companion object {
+        fun fromKey(raw: String?): VaultItemType =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: LOGIN
+    }
+}
+
+internal data class Login(
+    val label: String,
+    val username: String,
+    val password: String,
+    val androidTarget: AndroidTarget? = null,
+    val totpSeed: String? = null,
+    val itemType: VaultItemType = VaultItemType.LOGIN,
+    val url: String = "",
+    val notes: String = "",
+    val folder: String = "Pribadi",
+    val isFavorite: Boolean = false,
+    val passwordHistory: List<String> = emptyList()
+)
 
 @androidx.annotation.RequiresApi(30)
 internal class VaultStore(context: Context) {
@@ -91,7 +116,7 @@ internal class VaultStore(context: Context) {
     }
 
     companion object {
-        const val MAX_ITEMS = 100
+        const val MAX_ITEMS = 2_000
         private const val FORMAT: Byte = 1
         private const val MAX_FILE_BYTES = 2 * 1024 * 1024
         private const val KEY_ALIAS = "lifeos-vault-preview-aes-v1"
@@ -99,10 +124,68 @@ internal class VaultStore(context: Context) {
     }
 }
 
+private val PASSPHRASE_WORDS = listOf(
+    "kopi", "hujan", "senja", "langit", "ombak", "gunung", "hutan", "bintang",
+    "bulan", "angin", "pelangi", "embun", "pantai", "sungai", "batu", "daun",
+    "bunga", "kayu", "api", "air", "pasir", "awan", "kilat", "badai",
+    "sepeda", "kereta", "kapal", "pesawat", "jembatan", "menara", "lampu", "kunci",
+    "buku", "pena", "kertas", "meja", "kursi", "pintu", "jendela", "jam",
+    "kompas", "peta", "kamera", "gitar", "piano", "biola", "nada", "irama",
+    "elang", "harimau", "lumba", "penyu", "rusa", "kucing", "merpati", "panda",
+    "mangga", "apel", "jeruk", "pisang", "kelapa", "coklat", "madu", "teh",
+    "merah", "biru", "hijau", "emas", "perak", "putih", "hitam", "ungu",
+    "tenang", "cepat", "kuat", "cerah", "segar", "hangat", "indah", "bebas"
+)
+
 internal fun generatePassword(): String {
-    val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#%_-"
+    return generateCustomPassword(length = 24, includeUpper = true, includeLower = true, includeDigits = true, includeSymbols = true)
+}
+
+internal fun generateCustomPassword(
+    length: Int = 20,
+    includeUpper: Boolean = true,
+    includeLower: Boolean = true,
+    includeDigits: Boolean = true,
+    includeSymbols: Boolean = true
+): String {
+    val safeLen = length.coerceIn(12, 64)
+    val pools = buildList {
+        if (includeUpper) add("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        if (includeLower) add("abcdefghijklmnopqrstuvwxyz")
+        if (includeDigits) add("0123456789")
+        if (includeSymbols) add("!@#%_-+=?&*")
+    }.ifEmpty { listOf("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") }
+
+    val combined = pools.joinToString("")
     val random = SecureRandom()
-    return buildString(24) { repeat(24) { append(alphabet[random.nextInt(alphabet.length)]) } }
+    val chars = CharArray(safeLen)
+    // Pastikan minimal 1 karakter dari tiap pool terpilih
+    pools.forEachIndexed { idx, pool ->
+        if (idx < safeLen) chars[idx] = pool[random.nextInt(pool.length)]
+    }
+    for (i in pools.size until safeLen) {
+        chars[i] = combined[random.nextInt(combined.length)]
+    }
+    // Fisher-Yates shuffle dengan SecureRandom
+    for (i in safeLen - 1 downTo 1) {
+        val j = random.nextInt(i + 1)
+        val tmp = chars[i]
+        chars[i] = chars[j]
+        chars[j] = tmp
+    }
+    return String(chars)
+}
+
+internal fun generatePassphrase(
+    wordCount: Int = 4,
+    separator: String = "-",
+    includeNumber: Boolean = true
+): String {
+    val count = wordCount.coerceIn(3, 8)
+    val random = SecureRandom()
+    val words = List(count) { PASSPHRASE_WORDS[random.nextInt(PASSPHRASE_WORDS.size)] }
+    val suffix = if (includeNumber) "$separator${10 + random.nextInt(90)}" else ""
+    return words.joinToString(separator) + suffix
 }
 
 internal fun encodeLogins(items: List<Login>): ByteArray {
@@ -114,6 +197,16 @@ internal fun encodeLogins(items: List<Login>): ByteArray {
             item.put("signingSha256", target.signingSha256)
         }
         it.totpSeed?.let { seed -> item.put("totpSeed", seed) }
+        if (it.itemType != VaultItemType.LOGIN) item.put("itemType", it.itemType.key)
+        if (it.url.isNotBlank()) item.put("url", it.url)
+        if (it.notes.isNotBlank()) item.put("notes", it.notes)
+        if (it.folder.isNotBlank() && it.folder != "Pribadi") item.put("folder", it.folder)
+        if (it.isFavorite) item.put("isFavorite", true)
+        if (it.passwordHistory.isNotEmpty()) {
+            val hist = JSONArray()
+            it.passwordHistory.take(5).forEach { oldPw -> hist.put(oldPw) }
+            item.put("passwordHistory", hist)
+        }
         json.put(item)
     }
     return json.toString().toByteArray(Charsets.UTF_8)
@@ -130,6 +223,22 @@ internal fun decodeLogins(plain: ByteArray): List<Login> {
         val seed = if (item.has("totpSeed")) {
             requireNotNull(normalizeTotpSeed(item.getString("totpSeed"))).takeIf(String::isNotEmpty)
         } else null
-        Login(item.getString("label"), item.getString("username"), item.getString("password"), target, seed)
+        val histArr = item.optJSONArray("passwordHistory")
+        val history = if (histArr != null) {
+            List(histArr.length().coerceAtMost(5)) { i -> histArr.optString(i, "") }.filter { it.isNotEmpty() }
+        } else emptyList()
+        Login(
+            label = item.getString("label"),
+            username = item.getString("username"),
+            password = item.getString("password"),
+            androidTarget = target,
+            totpSeed = seed,
+            itemType = VaultItemType.fromKey(item.optString("itemType", "LOGIN")),
+            url = item.optString("url", ""),
+            notes = item.optString("notes", ""),
+            folder = item.optString("folder", "Pribadi").ifBlank { "Pribadi" },
+            isFavorite = item.optBoolean("isFavorite", false),
+            passwordHistory = history
+        )
     }
 }
