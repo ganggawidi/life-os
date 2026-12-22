@@ -1,5 +1,6 @@
 package com.personal.lifeos.vault
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.app.assist.AssistStructure
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.service.autofill.Dataset
 import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
+import android.service.autofill.InlinePresentation
 import android.service.autofill.SaveCallback
 import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
@@ -19,6 +21,7 @@ import android.text.InputType
 import android.view.View
 import android.view.autofill.AutofillId
 import android.widget.RemoteViews
+import androidx.autofill.inline.v1.InlineSuggestionUi
 import java.util.UUID
 
 internal const val FILL_PACKAGE = "vault.fill.package"
@@ -47,30 +50,64 @@ internal data class LoginFields(
     val webDomain: String? = null
 )
 
+private fun htmlAttr(node: AssistStructure.ViewNode, attrName: String): String {
+    return node.htmlInfo?.attributes
+        ?.firstOrNull { it.first.equals(attrName, ignoreCase = true) }
+        ?.second
+        .orEmpty()
+}
+
+private fun allNodeLabelHintsLower(node: AssistStructure.ViewNode): String {
+    return buildString {
+        append(node.hint.orEmpty()).append(' ')
+        append(node.idEntry.orEmpty()).append(' ')
+        append(node.contentDescription?.toString().orEmpty()).append(' ')
+        node.htmlInfo?.attributes?.forEach { (k, v) ->
+            if (k.equals("name", true) || k.equals("id", true) || k.equals("placeholder", true) ||
+                k.equals("autocomplete", true) || k.equals("aria-label", true)
+            ) {
+                append(v.orEmpty()).append(' ')
+            }
+        }
+    }.lowercase()
+}
+
 private fun isPasswordNode(node: AssistStructure.ViewNode): Boolean {
     val hints = node.autofillHints.orEmpty()
     if (View.AUTOFILL_HINT_PASSWORD in hints) return true
-    val htmlType = node.htmlInfo?.attributes?.firstOrNull { it.first.equals("type", ignoreCase = true) }?.second.orEmpty()
+    val htmlType = htmlAttr(node, "type")
     if (htmlType.equals("password", ignoreCase = true)) return true
     val variation = node.inputType and InputType.TYPE_MASK_VARIATION
-    return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+    if (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
         variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
         variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+    ) return true
+    val label = allNodeLabelHintsLower(node)
+    return listOf("password", "passwd", "sandi", "passphrase", "current-password").any { label.contains(it) }
 }
 
 private fun isUsernameOrEmailNode(node: AssistStructure.ViewNode): Boolean {
     val hints = node.autofillHints.orEmpty()
     if (View.AUTOFILL_HINT_USERNAME in hints || View.AUTOFILL_HINT_EMAIL_ADDRESS in hints) return true
-    val htmlType = node.htmlInfo?.attributes?.firstOrNull { it.first.equals("type", ignoreCase = true) }?.second.orEmpty()
+    val htmlType = htmlAttr(node, "type")
     if (htmlType.equals("email", ignoreCase = true)) return true
     val variation = node.inputType and InputType.TYPE_MASK_VARIATION
     if (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
         variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
     ) return true
-    val hintText = "${node.hint.orEmpty()} ${node.idEntry.orEmpty()}".lowercase()
-    return listOf("email", "e-mail", "username", "user_name", "userid", "login", "akun", "surel").any {
-        hintText.contains(it)
+    val label = allNodeLabelHintsLower(node)
+    return listOf("email", "e-mail", "username", "user_name", "userid", "user", "login", "akun", "surel").any {
+        label.contains(it)
     }
+}
+
+private fun isPlainTextInputNode(node: AssistStructure.ViewNode): Boolean {
+    val tag = node.htmlInfo?.tag.orEmpty()
+    if (tag.equals("input", ignoreCase = true)) {
+        val t = htmlAttr(node, "type").lowercase()
+        return t.isEmpty() || t == "text" || t == "email" || t == "tel"
+    }
+    return node.className?.contains("EditText", ignoreCase = true) == true
 }
 
 internal fun parseNativeLogin(structure: AssistStructure): LoginFields? {
@@ -83,12 +120,13 @@ internal fun parseNativeLogin(structure: AssistStructure): LoginFields? {
     var visited = 0
     var username: AutofillId? = null
     var password: AutofillId? = null
+    var fallbackTextBeforePassword: AutofillId? = null
     var hasFocus = false
     while (stack.isNotEmpty()) {
         if (++visited > 2500) break
         val node = stack.removeLast()
         if (node.childCount > 2500 - visited - stack.size) continue
-        repeat(node.childCount) { stack.add(node.getChildAt(it)) }
+        repeat(node.childCount) { stack.add(node.getChildAt(node.childCount - 1 - it)) }
 
         if (node.autofillType != View.AUTOFILL_TYPE_TEXT) continue
         val id = node.autofillId ?: continue
@@ -101,11 +139,18 @@ internal fun parseNativeLogin(structure: AssistStructure): LoginFields? {
                 username = id
                 hasFocus = hasFocus || node.isFocused
             }
+            password == null && isPlainTextInputNode(node) -> {
+                fallbackTextBeforePassword = id
+                if (node.isFocused) hasFocus = true
+            }
         }
     }
-    if (username == null && password == null) return null
-    if (username != null && username == password) return null
-    return if (hasFocus) LoginFields(packageName, username, password) else null
+    val resolvedUser = username ?: if (password != null) fallbackTextBeforePassword else null
+    if (resolvedUser == null && password == null) return null
+    if (resolvedUser != null && resolvedUser == password) return null
+    return if (hasFocus || (resolvedUser != null && password != null)) {
+        LoginFields(packageName, resolvedUser, password)
+    } else null
 }
 
 internal fun parseBrowserLogin(structure: AssistStructure): LoginFields? {
@@ -119,16 +164,17 @@ internal fun parseBrowserLogin(structure: AssistStructure): LoginFields? {
     var webDomain: String? = null
     var username: AutofillId? = null
     var password: AutofillId? = null
+    var fallbackTextBeforePassword: AutofillId? = null
     var hasFocus = false
 
     while (stack.isNotEmpty()) {
-        if (++visited > 3000) break
+        if (++visited > 3500) break
         val node = stack.removeLast()
         if (webDomain == null && !node.webDomain.isNullOrBlank()) {
             webDomain = normalizeWebHost(node.webDomain)
         }
-        if (node.childCount > 3000 - visited - stack.size) continue
-        repeat(node.childCount) { stack.add(node.getChildAt(it)) }
+        if (node.childCount > 3500 - visited - stack.size) continue
+        repeat(node.childCount) { stack.add(node.getChildAt(node.childCount - 1 - it)) }
 
         if (node.autofillType != View.AUTOFILL_TYPE_TEXT) continue
         val id = node.autofillId ?: continue
@@ -141,12 +187,19 @@ internal fun parseBrowserLogin(structure: AssistStructure): LoginFields? {
                 username = id
                 hasFocus = hasFocus || node.isFocused
             }
+            password == null && isPlainTextInputNode(node) -> {
+                fallbackTextBeforePassword = id
+                if (node.isFocused) hasFocus = true
+            }
         }
     }
     val domain = webDomain ?: return null
-    if (username == null && password == null) return null
-    if (username != null && username == password) return null
-    return if (hasFocus) LoginFields(packageName, username, password, domain) else null
+    val resolvedUser = username ?: if (password != null) fallbackTextBeforePassword else null
+    if (resolvedUser == null && password == null) return null
+    if (resolvedUser != null && resolvedUser == password) return null
+    return if (hasFocus || (resolvedUser != null && password != null)) {
+        LoginFields(packageName, resolvedUser, password, domain)
+    } else null
 }
 
 internal fun parseLoginFieldsForSave(structure: AssistStructure): Triple<String, String, String?>? {
@@ -161,12 +214,12 @@ internal fun parseLoginFieldsForSave(structure: AssistStructure): Triple<String,
     var passwordVal = ""
 
     while (stack.isNotEmpty()) {
-        if (++visited > 3000) break
+        if (++visited > 3500) break
         val node = stack.removeLast()
         if (webDomain == null && !node.webDomain.isNullOrBlank()) {
             webDomain = normalizeWebHost(node.webDomain)
         }
-        repeat(node.childCount) { stack.add(node.getChildAt(it)) }
+        repeat(node.childCount) { stack.add(node.getChildAt(node.childCount - 1 - it)) }
 
         val textVal = node.autofillValue?.takeIf { it.isText }?.textValue?.toString()?.trim().orEmpty()
         if (textVal.isEmpty()) continue
@@ -193,6 +246,24 @@ class VaultAutofillService : AutofillService() {
         if (!cancellationSignal.isCanceled) callback.onSuccess(response)
     }
 
+    @SuppressLint("RestrictedApi")
+    private fun buildInlinePresentation(request: FillRequest, title: String): InlinePresentation? {
+        val spec = request.inlineSuggestionsRequest?.inlinePresentationSpecs?.firstOrNull() ?: return null
+        return runCatching {
+            val attribution = PendingIntent.getActivity(
+                this,
+                1,
+                Intent(this, VaultActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE
+            )
+            val slice = InlineSuggestionUi.newContentBuilder(attribution)
+                .setTitle(title)
+                .build()
+                .slice
+            InlinePresentation(slice, spec, false)
+        }.getOrNull()
+    }
+
     private fun buildResponse(request: FillRequest): FillResponse? {
         val structure = request.fillContexts.lastOrNull()?.structure ?: return null
         val fields = parseBrowserLogin(structure) ?: parseNativeLogin(structure) ?: return null
@@ -209,10 +280,19 @@ class VaultAutofillService : AutofillService() {
         val flags = PendingIntent.FLAG_ONE_SHOT or
             if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val authentication = PendingIntent.getActivity(this, 0, intent, flags).intentSender
-        val displayTitle = fields.webDomain?.let { "Buka Life OS Vault ($it)" } ?: "Buka Life OS Vault"
-        val dsBuilder = Dataset.Builder(fillLabel(displayTitle))
-        fields.username?.let { dsBuilder.setValue(it, null) }
-        fields.password?.let { dsBuilder.setValue(it, null) }
+        val displayTitle = fields.webDomain?.let { "Life OS Vault ($it)" } ?: "Buka Life OS Vault"
+        val remoteLabel = fillLabel(displayTitle)
+        val inlinePres = buildInlinePresentation(request, displayTitle)
+
+        val dsBuilder = Dataset.Builder(remoteLabel)
+        fields.username?.let { id ->
+            if (inlinePres != null) dsBuilder.setValue(id, null, remoteLabel, inlinePres)
+            else dsBuilder.setValue(id, null, remoteLabel)
+        }
+        fields.password?.let { id ->
+            if (inlinePres != null) dsBuilder.setValue(id, null, remoteLabel, inlinePres)
+            else dsBuilder.setValue(id, null, remoteLabel)
+        }
         dsBuilder.setAuthentication(authentication)
 
         val respBuilder = FillResponse.Builder().addDataset(dsBuilder.build())
