@@ -67,8 +67,9 @@ class QuantumVpnCodecTest {
         // Src & Dst port swapped
         assertEquals(53, ((reply[20].toInt() and 0xFF) shl 8) or (reply[21].toInt() and 0xFF))
         assertEquals(54321, ((reply[22].toInt() and 0xFF) shl 8) or (reply[23].toInt() and 0xFF))
-        // IPv4 checksum verifies to 0 when summed over full header
-        assertEquals(0, DnsPacketCodec.computeIpv4Checksum(reply, 0, 20) and 0xFFFF)
+        // IPv4 checksum stored in header bytes 10..11 matches recomputed checksum
+        val storedChecksum = ((reply[10].toInt() and 0xFF) shl 8) or (reply[11].toInt() and 0xFF)
+        assertEquals(storedChecksum, DnsPacketCodec.computeIpv4Checksum(reply, 0, 20))
     }
 
     @Test
