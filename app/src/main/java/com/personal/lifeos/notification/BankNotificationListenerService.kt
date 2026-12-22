@@ -217,12 +217,19 @@ class BankNotificationListenerService : NotificationListenerService() {
 
             val learnedRule = app.repository.resolveLearnedMerchantRule(parsed.merchant, parsed.rawText)
             val effectiveCategory = learnedRule?.preferredCategoryId ?: parsed.categoryId
-            val effectiveType = if (learnedRule != null && learnedRule.preferredType in setOf(TxType.EXPENSE, TxType.INCOME, TxType.RECEIVABLE)) {
-                learnedRule.preferredType
-            } else parsed.type
-            val effectiveTargetWallet = if (learnedRule?.preferredType == TxType.TRANSFER && learnedRule.preferredTargetWalletId != parsed.walletId) {
-                learnedRule.preferredTargetWalletId
-            } else null
+            val effectiveType = when {
+                parsed.type == TxType.TRANSFER -> TxType.TRANSFER
+                learnedRule != null && learnedRule.preferredType in setOf(TxType.EXPENSE, TxType.INCOME, TxType.RECEIVABLE) ->
+                    learnedRule.preferredType
+                else -> parsed.type
+            }
+            val effectiveTargetWallet = when {
+                parsed.suggestedTargetWalletId != null && parsed.suggestedTargetWalletId != parsed.walletId ->
+                    parsed.suggestedTargetWalletId
+                learnedRule?.preferredType == TxType.TRANSFER && learnedRule.preferredTargetWalletId != parsed.walletId ->
+                    learnedRule.preferredTargetWalletId
+                else -> null
+            }
             val finalType = if (effectiveTargetWallet != null) TxType.TRANSFER else effectiveType
 
             val saved = app.repository.addTransaction(

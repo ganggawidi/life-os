@@ -73,17 +73,17 @@ object HuaweiHealthNotificationParser {
     )
 
     private val RESTING_HR_REGEX = Regex(
-        pattern = "(?:istirahat|resting)[^0-9]{0,15}(\\d{2,3})\\s*(?:bpm|denyut)",
+        pattern = "(?:istirahat|resting)[^0-9]{0,18}(\\d{2,3})\\s*(?:bpm|denyut)?",
         option = RegexOption.IGNORE_CASE
     )
 
     private val HR_REGEX = Regex(
-        pattern = "(\\d{2,3})\\s*(?:bpm|denyut(?:/mnt)?)",
+        pattern = "(?:(\\d{2,3})\\s*(?:bpm|denyut(?:/mnt)?)|(?:detak\\s*jantung|denyut\\s*jantung|heart\\s*rate)[^0-9]{0,12}(\\d{2,3}))",
         option = RegexOption.IGNORE_CASE
     )
 
     private val STRESS_REGEX = Regex(
-        pattern = "(?:stres|stress)[^0-9]{0,12}(\\d{1,2})\\b",
+        pattern = "(?:tingkat\\s*)?(?:stres|stress)[^0-9]{0,14}(\\d{1,2})\\b",
         option = RegexOption.IGNORE_CASE
     )
 
@@ -179,9 +179,9 @@ object HuaweiHealthNotificationParser {
             ?.toIntOrNull()
             ?.takeIf { it in 35..140 }
 
-        val anyHr = HR_REGEX.find(combined)
-            ?.groupValues?.getOrNull(1)
-            ?.toIntOrNull()
+        val hrMatch = HR_REGEX.find(combined)
+        val anyHr = (hrMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: hrMatch?.groupValues?.getOrNull(2)?.toIntOrNull())
             ?.takeIf { it in 35..220 }
 
         val stress = STRESS_REGEX.find(combined)

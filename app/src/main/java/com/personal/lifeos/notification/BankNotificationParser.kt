@@ -7,11 +7,12 @@ data class ParsedBankNotification(
     val walletId: String,
     val walletDisplayName: String,
     val amount: Long,
-    val type: String, // EXPENSE or INCOME
+    val type: String, // EXPENSE, INCOME, or TRANSFER
     val categoryId: String,
     val merchant: String,
     val rawText: String,
-    val receivedAtMs: Long
+    val receivedAtMs: Long,
+    val suggestedTargetWalletId: String? = null
 )
 
 sealed class BankNotifResult {
@@ -77,8 +78,29 @@ object BankNotificationParser {
     )
 
     private val INCOME_REGEX = Regex(
-        pattern = "\\b(pemasukan|diterima|uang\\s+masuk|dana\\s+masuk|transfer\\s+masuk|saldo\\s+masuk|berhasil\\s+masuk|telah\\s+masuk|masuk\\s+ke\\s+rekening|dikreditkan|saldo\\s+bertambah|mutasi\\s+kredit|top\\s*up\\s+berhasil|isi\\s+saldo\\s+berhasil|terima\\s+uang|terima\\s+dana|setoran|pencairan|kredit|cr\\b|cashback\\s+diterima|refund|pengembalian\\s+dana|bunga\\s+tabungan)\\b",
+        pattern = "\\b(pemasukan|diterima|menerima|pembayaran\\s+diterima|pembayaran\\s+masuk|qris\\s+masuk|uang\\s+masuk|dana\\s+masuk|transfer\\s+masuk|saldo\\s+masuk|berhasil\\s+masuk|telah\\s+masuk|masuk\\s+ke\\s+(?:rekening|saldo|dompet|akun)|dikreditkan|saldo\\s+bertambah|dana\\s+bertambah|mutasi\\s+kredit|top\\s*up\\s+berhasil|isi\\s+saldo\\s+berhasil|terima\\s+(?:uang|dana|pembayaran|transfer|qris)|setoran|pencairan|kredit|cr\\b|cashback\\s+diterima|refund|pengembalian\\s+dana|bunga\\s+tabungan)\\b",
         option = RegexOption.IGNORE_CASE
+    )
+
+    private val STRONG_INCOME_REGEX = Regex(
+        pattern = "\\b(pemasukan|diterima|menerima|pembayaran\\s+diterima|pembayaran\\s+masuk|qris\\s+masuk|uang\\s+masuk|dana\\s+masuk|transfer\\s+masuk|saldo\\s+masuk|telah\\s+masuk|berhasil\\s+masuk|masuk\\s+ke\\s+(?:rekening|saldo|dompet|akun)|dikreditkan|saldo\\s+bertambah|dana\\s+bertambah|mutasi\\s+kredit|terima\\s+(?:uang|dana|pembayaran|transfer|qris)|refund|pengembalian\\s+dana)\\b",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    private val SELF_TRANSFER_TRIGGER_REGEX = Regex(
+        pattern = "\\b(top\\s*up|isi\\s+saldo|pindah\\s+saldo|transfer\\s+ke\\s+rekening\\s+sendiri)\\b",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    private val WALLET_MENTION_ALIASES: List<Pair<Regex, String>> = listOf(
+        Regex("\\bgopay\\b", RegexOption.IGNORE_CASE) to "gopay",
+        Regex("\\bovo\\b", RegexOption.IGNORE_CASE) to "ovo",
+        Regex("\\bdana\\b", RegexOption.IGNORE_CASE) to "dana",
+        Regex("\\bseabank\\b|\\bsea\\s+bank\\b", RegexOption.IGNORE_CASE) to "seabank",
+        Regex("\\bjago\\b|\\bbank\\s+jago\\b", RegexOption.IGNORE_CASE) to "jago",
+        Regex("\\bbrimo\\b|\\bbri\\b", RegexOption.IGNORE_CASE) to "brimo",
+        Regex("\\bmybca\\b|\\bbca\\b", RegexOption.IGNORE_CASE) to "mybca",
+        Regex("\\bwondr\\b|\\bbni\\b", RegexOption.IGNORE_CASE) to "wondr"
     )
 
     private val MYBCA_CATEGORY_REGEX = Regex(
@@ -127,18 +149,34 @@ object BankNotificationParser {
 
         // 4. Tangkap Fleksibel: semua notifikasi dari 8 bank yang punya nominal & bukan promo/OTP langsung dicatat!
         val lower = combined.lowercase()
-        val hasExplicitExpense = lower.contains("pengeluaran") ||
-            lower.contains("pembayaran") ||
+        val hasStrongIncome = STRONG_INCOME_REGEX.containsMatchIn(combined)
+        val hasExplicitOutgoingExpense = lower.contains("pengeluaran") ||
             lower.contains("pembelian") ||
             lower.contains("terpotong") ||
             lower.contains("debet") ||
-            lower.contains("debit")
+            lower.contains("debit") ||
+            lower.contains("pembayaran ke ") ||
+            lower.contains("pembayaran di ") ||
+            lower.contains("bayar ke ") ||
+            lower.contains("transfer keluar") ||
+            lower.contains("dana keluar") ||
+            lower.contains("berhasil dikirim") ||
+            lower.contains("berhasil ditransfer")
+        val hasGenericPayment = lower.contains("pembayaran")
         val isIncome = INCOME_REGEX.containsMatchIn(combined)
 
-        val type = if (isIncome && !hasExplicitExpense) {
-            TxType.INCOME
-        } else {
-            TxType.EXPENSE
+        // Deteksi langsung Top-Up / Isi Saldo ke e-wallet / bank pribadi lain (misal myBCA -> Top Up GoPay/OVO/DANA)
+        val mentionedOtherWallet = if (SELF_TRANSFER_TRIGGER_REGEX.containsMatchIn(combined) && !hasStrongIncome) {
+            WALLET_MENTION_ALIASES.firstOrNull { (rx, targetId) ->
+                targetId != wallet.walletId && rx.containsMatchIn(combined)
+            }?.second
+        } else null
+
+        val type = when {
+            mentionedOtherWallet != null -> TxType.TRANSFER
+            hasStrongIncome && !hasExplicitOutgoingExpense -> TxType.INCOME
+            isIncome && !hasExplicitOutgoingExpense && !hasGenericPayment -> TxType.INCOME
+            else -> TxType.EXPENSE
         }
 
         val myBcaCategory = MYBCA_CATEGORY_REGEX.find(combined)?.groupValues?.getOrNull(1)?.trim()
@@ -155,10 +193,18 @@ object BankNotificationParser {
                 ?.takeIf { it.length >= 2 }
         }
 
-        val merchant = rawMerchant
-            ?: if (type == TxType.INCOME) "Dana Masuk (${wallet.displayName})" else "Transaksi ${wallet.displayName}"
+        val merchant = when {
+            type == TxType.TRANSFER -> "Transfer Internal"
+            rawMerchant != null -> rawMerchant
+            type == TxType.INCOME -> "Dana Masuk (${wallet.displayName})"
+            else -> "Transaksi ${wallet.displayName}"
+        }
 
-        val categoryId = guessCategoryId(myBcaCategory ?: combined, type)
+        val categoryId = if (type == TxType.TRANSFER) {
+            "cat_transfer"
+        } else {
+            guessCategoryId(myBcaCategory ?: combined, type)
+        }
 
         return BankNotifResult.Matched(
             ParsedBankNotification(
@@ -170,7 +216,8 @@ object BankNotificationParser {
                 categoryId = categoryId,
                 merchant = merchant,
                 rawText = combined,
-                receivedAtMs = receivedAtMs
+                receivedAtMs = receivedAtMs,
+                suggestedTargetWalletId = mentionedOtherWallet
             )
         )
     }

@@ -420,9 +420,22 @@ private fun WorkoutSubScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 0. Kartu Multi-Metrik Huawei Health & Watch Fit 4 (Langkah, Kalori, Tidur, HR, SpO2, Stres)
+        // 0. Kartu Multi-Metrik Huawei Health & Watch Fit 4 (Selalu Tampilkan Semua 6 Metrik Kesehatan)
         item {
             val h = state.todayHealth
+            val stepVal = h?.steps ?: 0
+            val calVal = h?.caloriesKcal ?: 0
+            val distVal = h?.distanceKm ?: 0.0
+            val sleepMins = h?.sleepMinutes ?: 0
+            val sleepScore = h?.sleepScore ?: 0
+            val hrVal = when {
+                (h?.restingHrBpm ?: 0) > 0 -> h!!.restingHrBpm
+                (h?.avgHrBpm ?: 0) > 0 -> h!!.avgHrBpm
+                else -> 0
+            }
+            val spo2Val = h?.spo2Percent ?: 0
+            val stressVal = h?.stressScore ?: 0
+
             CleanCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -434,18 +447,9 @@ private fun WorkoutSubScreen(
                             text = "Huawei Health & Watch Fit 4",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                         )
-                        val stepVal = h?.steps ?: 0
-                        val calVal = h?.caloriesKcal ?: 0
-                        val distPart = if ((h?.distanceKm ?: 0.0) > 0.0) {
-                            " · ${"%.2f".format(java.util.Locale.US, h!!.distanceKm)} km"
-                        } else ""
                         Text(
-                            text = if (h != null) {
-                                "${"%,d".format(java.util.Locale("id", "ID"), stepVal)} langkah · $calVal kkal$distPart"
-                            } else {
-                                "Ketuk 'Sinkron' untuk baca bar notifikasi aktif atau 'Scan' screenshot Huawei Health"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "Langkah, kalori, jarak, tidur, detak jantung, SpO2 & stres",
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -454,42 +458,92 @@ private fun WorkoutSubScreen(
                     }
                 }
 
-                // Grid metrik kesehatan tambahan (Tidur, HR, SpO2, Stres)
-                if (h != null && (h.sleepMinutes > 0 || h.restingHrBpm > 0 || h.avgHrBpm > 0 || h.spo2Percent > 0 || h.stressScore > 0)) {
-                    Spacer(Modifier.height(8.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (h.sleepMinutes > 0) {
-                            val scoreTxt = if (h.sleepScore > 0) " (${h.sleepScore})" else ""
-                            Text(
-                                text = "Tidur: ${h.sleepMinutes / 60}j ${h.sleepMinutes % 60}m$scoreTxt",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                        val hrVal = if (h.restingHrBpm > 0) h.restingHrBpm else h.avgHrBpm
-                        if (hrVal > 0) {
-                            Text(
-                                text = "HR: $hrVal bpm",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                        if (h.spo2Percent > 0) {
-                            Text(
-                                text = "SpO2: ${h.spo2Percent}%",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                        if (h.stressScore > 0) {
-                            Text(
-                                text = "Stres: ${h.stressScore}",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
+                Spacer(Modifier.height(10.dp))
+
+                // Progress Langkah Harian
+                val stepTarget = 10_000
+                val stepProgress = (stepVal.toFloat() / stepTarget.toFloat()).coerceIn(0f, 1f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Text(
+                        text = "${"%,d".format(java.util.Locale("id", "ID"), stepVal)} langkah",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "Target ${"%,d".format(java.util.Locale("id", "ID"), stepTarget)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { stepProgress },
+                    modifier = Modifier.fillMaxWidth().height(5.dp),
+                    strokeCap = StrokeCap.Round
+                )
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(10.dp))
+
+                // Grid 2x3 Metrik Kesehatan Lengkap (selalu tampil agar semua fitur Huawei Health terlihat & bisa diketuk)
+                val sleepText = if (sleepMins > 0) {
+                    "${sleepMins / 60}j ${sleepMins % 60}m" + if (sleepScore > 0) " ($sleepScore)" else ""
+                } else "—"
+                val hrText = if (hrVal > 0) "$hrVal bpm" else "—"
+                val calText = if (calVal > 0) "$calVal kkal" else "—"
+                val distText = if (distVal > 0.0) "${"%.2f".format(java.util.Locale.US, distVal)} km" else "—"
+                val spo2Text = if (spo2Val > 0) "$spo2Val%" else "—"
+                val stressText = if (stressVal > 0) "$stressVal" else "—"
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { showEditHealthDialog = true },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Kalori Aktif", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(calText, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                     }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Jarak", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(distText, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Tidur", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(sleepText, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { showEditHealthDialog = true },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Detak Jantung", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(hrText, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("SpO2", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(spo2Text, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Stres", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stressText, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                }
+
+                if (sleepMins == 0 && hrVal == 0 && spo2Val == 0 && stressVal == 0) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Info: Notifikasi bar Huawei hanya mengirim langkah & kalori. Ketuk 'Scan Dashboard' pada screenshot beranda Huawei Health untuk membaca Tidur, HR, SpO2 & Stres sekaligus.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -504,7 +558,7 @@ private fun WorkoutSubScreen(
                         onClick = onOpenHuaweiScan,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Scan Screenshot")
+                        Text("Scan Dashboard")
                     }
                 }
             }
@@ -1398,7 +1452,7 @@ private fun BodyAndGoalsSubScreen(
             }
         }
 
-        // 2. Body Weight Tracker Card
+        // 2. Tren Multi-Metrik Huawei Health (Langkah, Tidur, Detak Jantung)
         if (state.dailyHealthHistory.size >= 2) {
             item {
                 CleanCard(modifier = Modifier.fillMaxWidth()) {
@@ -1407,6 +1461,34 @@ private fun BodyAndGoalsSubScreen(
                     CleanTrendLineChart(
                         values = state.dailyHealthHistory.take(14).reversed().map { it.steps.toDouble() },
                         unit = "langkah",
+                        lineColor = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+        val sleepHistory = state.dailyHealthHistory.filter { it.sleepMinutes > 0 }.take(14).reversed()
+        if (sleepHistory.size >= 2) {
+            item {
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Text("Tren Durasi Tidur (Huawei Health)", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(10.dp))
+                    CleanTrendLineChart(
+                        values = sleepHistory.map { it.sleepMinutes / 60.0 },
+                        unit = "jam",
+                        lineColor = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+        val hrHistory = state.dailyHealthHistory.filter { it.restingHrBpm > 0 || it.avgHrBpm > 0 }.take(14).reversed()
+        if (hrHistory.size >= 2) {
+            item {
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Text("Tren Detak Jantung (Huawei Health)", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(10.dp))
+                    CleanTrendLineChart(
+                        values = hrHistory.map { (if (it.restingHrBpm > 0) it.restingHrBpm else it.avgHrBpm).toDouble() },
+                        unit = "bpm",
                         lineColor = MaterialTheme.colorScheme.primary
                     )
                 }

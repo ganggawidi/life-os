@@ -85,6 +85,14 @@ class AiToolExecutor(private val app: LifeOsApp) {
             "complete_todo" -> handleCompleteTodo(args)
             "modify_last_transaction" -> handleModifyLastTransaction(args)
             "save_memory" -> handleSaveMemory(args)
+            "add_calendar_event" -> handleAddCalendarEvent(args)
+            "add_note" -> handleAddNote(args)
+            "set_wallet_balance" -> handleSetWalletBalance(args)
+            "set_expense_limit" -> handleSetExpenseLimit(args)
+            "add_nutrition_log" -> handleAddNutritionLog(args)
+            "log_body_weight" -> handleLogBodyWeight(args)
+            "toggle_habit" -> handleToggleHabit(args)
+            "add_saving_goal" -> handleAddSavingGoal(args)
             else -> JSONObject().put("error", "Unknown tool: $name") to null
         }
     }
@@ -115,8 +123,133 @@ class AiToolExecutor(private val app: LifeOsApp) {
                 app.repository.updateTransaction(latest.copy(type = TxType.RECEIVABLE, merchant = who))
                 JSONObject().put("status", "converted_receivable").put("person", who) to "Talangan: $who"
             }
+            "CONVERT_INCOME" -> {
+                app.repository.updateTransaction(latest.copy(type = TxType.INCOME, categoryId = "cat_income"))
+                JSONObject().put("status", "converted_income").put("merchant", latest.merchant) to "Diubah ke Pemasukan: ${latest.merchant}"
+            }
             else -> JSONObject().put("error", "Aksi tidak dikenal.") to null
         }
+    }
+
+    private suspend fun handleAddCalendarEvent(args: JSONObject): Pair<JSONObject, String?> {
+        val title = args.optString("title", "").trim()
+        if (title.isEmpty()) return JSONObject().put("error", "Judul acara kosong.") to null
+        val daysFromToday = args.optInt("days_from_today", 0).coerceIn(0, 365)
+        val startHour = args.optInt("start_hour", 9).coerceIn(0, 23)
+        val startMin = args.optInt("start_minute", 0).coerceIn(0, 59)
+        val durationMin = args.optInt("duration_minutes", 60).coerceIn(15, 480)
+        val location = args.optString("location", "").trim()
+        val desc = args.optString("description", "").trim()
+
+        val zone = ZoneId.systemDefault()
+        val date = LocalDate.now(zone).plusDays(daysFromToday.toLong())
+        val startMs = date.atTime(LocalTime.of(startHour, startMin)).atZone(zone).toInstant().toEpochMilli()
+        val endMs = startMs + durationMin * 60_000L
+
+        val res = GoogleCalendarBridge.insertEvent(
+            context = app.applicationContext,
+            title = title,
+            description = desc,
+            location = location,
+            startMs = startMs,
+            endMs = endMs
+        )
+        return res.fold(
+            onSuccess = {
+                JSONObject().put("status", "ok").put("title", title).put("time", Formatters.dateTime(startMs)) to
+                    "Google Calendar: $title (${Formatters.dateTime(startMs)})"
+            },
+            onFailure = { err ->
+                JSONObject().put("error", err.message ?: "Izin tulis Google Calendar belum aktif.") to null
+            }
+        )
+    }
+
+    private suspend fun handleAddNote(args: JSONObject): Pair<JSONObject, String?> {
+        val title = args.optString("title", "").trim()
+        val content = args.optString("content", "").trim()
+        if (title.isEmpty() && content.isEmpty()) return JSONObject().put("error", "Isi catatan kosong.") to null
+        val folder = args.optString("folder", "Pribadi").ifBlank { "Pribadi" }
+        val isPinned = args.optBoolean("is_pinned", false)
+        val saved = app.productivityRepository.saveNote(
+            title = title.ifBlank { content.take(40) },
+            content = content,
+            folder = folder,
+            isPinned = isPinned
+        )
+        return JSONObject().put("status", "ok").put("title", saved.title).put("folder", saved.folder) to
+            "Catatan: ${saved.title} (${saved.folder})"
+    }
+
+    private suspend fun handleSetWalletBalance(args: JSONObject): Pair<JSONObject, String?> {
+        val wallets = app.repository.getWalletsSnapshot()
+        val req = args.optString("wallet_name", "").lowercase().trim()
+        val wallet = wallets.firstOrNull {
+            it.name.lowercase().contains(req) || it.id.equals(req, ignoreCase = true)
+        } ?: return JSONObject().put("error", "Dompet '$req' tidak ditemukan.") to null
+        val newBalance = args.optLong("new_balance", -1L)
+        if (newBalance < 0L) return JSONObject().put("error", "Nominal saldo tidak valid.") to null
+        app.repository.setWalletBalance(wallet.id, newBalance)
+        return JSONObject().put("status", "ok").put("wallet", wallet.name).put("balance", newBalance) to
+            "Saldo ${wallet.name} -> ${Formatters.rupiah(newBalance)}"
+    }
+
+    private suspend fun handleSetExpenseLimit(args: JSONObject): Pair<JSONObject, String?> {
+        val period = args.optString("period", "WEEKLY").uppercase()
+        val amount = args.optLong("amount", 0L)
+        if (amount <= 0L) return JSONObject().put("error", "Target nominal harus lebih dari 0.") to null
+        return if (period == "MONTHLY") {
+            app.preferences.setMonthlyExpenseLimit(amount)
+            JSONObject().put("status", "ok").put("monthly_limit", amount) to
+                "Target Bulanan -> ${Formatters.rupiah(amount)}"
+        } else {
+            app.preferences.setWeeklyExpenseLimit(amount)
+            JSONObject().put("status", "ok").put("weekly_limit", amount) to
+                "Target Mingguan -> ${Formatters.rupiah(amount)}"
+        }
+    }
+
+    private suspend fun handleAddNutritionLog(args: JSONObject): Pair<JSONObject, String?> {
+        val food = args.optString("food_name", "").trim()
+        if (food.isEmpty()) return JSONObject().put("error", "Nama makanan kosong.") to null
+        val calories = args.optInt("calories_kcal", 0).coerceAtLeast(0)
+        val protein = args.optInt("protein_grams", 0).coerceAtLeast(0)
+        app.gymRepository.addNutritionLog(food, calories, protein)
+        return JSONObject().put("status", "ok").put("food", food).put("protein", protein).put("calories", calories) to
+            "Nutrisi: $food (${protein}g protein · $calories kkal)"
+    }
+
+    private suspend fun handleLogBodyWeight(args: JSONObject): Pair<JSONObject, String?> {
+        val weight = args.optDouble("weight_kg", 0.0)
+        if (weight !in 20.0..300.0) return JSONObject().put("error", "Berat badan tidak valid.") to null
+        val bodyFat = if (args.has("body_fat_percent") && !args.isNull("body_fat_percent")) {
+            args.optDouble("body_fat_percent", -1.0).takeIf { it in 3.0..60.0 }
+        } else null
+        val notes = args.optString("notes", "Dicatat via Personal AI")
+        app.gymRepository.logBodyMetric(weight, bodyFat, notes)
+        return JSONObject().put("status", "ok").put("weight_kg", weight) to
+            "Berat Badan: $weight kg"
+    }
+
+    private suspend fun handleToggleHabit(args: JSONObject): Pair<JSONObject, String?> {
+        val q = args.optString("habit_query", "").trim().lowercase()
+        val habits = app.productivityRepository.habits.first()
+        val match = habits.firstOrNull { q.isNotBlank() && it.title.lowercase().contains(q) }
+            ?: return JSONObject().put("error", "Habit '$q' tidak ditemukan.") to null
+        val todayIso = LocalDate.now(ZoneId.systemDefault()).toString()
+        app.productivityRepository.toggleHabitToday(match.id, todayIso)
+        return JSONObject().put("status", "ok").put("habit", match.title) to
+            "Habit diperbarui: ${match.title}"
+    }
+
+    private suspend fun handleAddSavingGoal(args: JSONObject): Pair<JSONObject, String?> {
+        val title = args.optString("title", "").trim()
+        val target = args.optLong("target_amount", 0L)
+        val allocated = args.optLong("allocated_amount", 0L).coerceAtLeast(0L)
+        if (title.isEmpty() || target <= 0L) return JSONObject().put("error", "Judul dan target tabungan wajib diisi.") to null
+        app.repository.saveSavingGoal(null, title, target, allocated, "brimo")
+        return JSONObject().put("status", "ok").put("title", title).put("target", target) to
+            "Kantong Tabungan: $title (${Formatters.rupiah(target)})"
     }
 
     private suspend fun handleSaveMemory(args: JSONObject): Pair<JSONObject, String?> {

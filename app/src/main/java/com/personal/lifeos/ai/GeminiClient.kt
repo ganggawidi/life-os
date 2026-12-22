@@ -358,10 +358,12 @@ object GeminiClient {
         val lower = message.lowercase()
         val writeKeywords = listOf(
             "catat", "tambah", "buat", "bikin", "simpan", "masukkan", "input", "tulis",
-            "ingatkan", "ingetin", "remind", "alarm", "jadwalkan", "jadwalin",
-            "beli ", "bayar ", "jajan ", "topup", "top up", "isi saldo",
-            "ubah ", "ganti ", "hapus ", "selesaikan", "tandai ", "ingat ",
-            "add ", "create ", "log ", "record "
+            "ingatkan", "ingetin", "remind", "alarm", "jadwalkan", "jadwalin", "acara", "meeting", "rapat",
+            "beli ", "bayar ", "jajan ", "topup", "top up", "isi saldo", "transfer", "pindah", "kirim ",
+            "gaji", "pemasukan", "talang", "lunas", "set saldo", "atur saldo", "set target", "atur target",
+            "ubah ", "ganti ", "hapus ", "batalkan", "selesaikan", "tandai ", "centang", "ceklist", "ingat ",
+            "makan ", "protein", "kalori", "berat badan", "bb ", "kantong tabungan", "saving goal",
+            "add ", "create ", "log ", "record ", "update ", "delete ", "set "
         )
         return writeKeywords.any { lower.contains(it) }
     }
@@ -388,8 +390,9 @@ object GeminiClient {
                 $liveContextSnapshot
 
                 Aturan:
-                - Untuk pertanyaan tentang saldo, pengeluaran, agenda Google Calendar hari ini/besok, To-Do, atau Gym, langsung jawab cepat berdasarkan RINGKASAN DATA di atas.
-                - Hanya panggil tool (add_transaction, add_todo, add_reminder) jika pengguna benar-benar meminta MENCATAT atau MEMBUAT data baru.
+                - Kamu adalah asisten agentic yang BISA langsung mengeksekusi aksi di aplikasi Life OS melalui tools (Keuangan, Transfer, Saldo, Target Budget, Google Calendar, To-Do, Reminder, Quick Notes, Habit Harian, Nutrisi/Protein, Berat Badan, Kantong Tabungan, dan Memori Pribadi).
+                - Jika pengguna meminta melakukan aksi (mencatat, mengubah, menghapus, memindahkan dana, menjadwalkan ke Google Calendar, mencentang tugas/habit, mengatur saldo/limit, mencatat makanan/berat badan, menyimpan catatan/memori), WAJIB langsung panggil tool yang sesuai tanpa bertanya ulang kecuali data krusial benar-benar tidak ada.
+                - Untuk pertanyaan baca data (saldo, pengeluaran, agenda, To-Do, Gym), langsung jawab cepat berdasarkan RINGKASAN DATA di atas.
             """.trimIndent()
 
             val contents = JSONArray()
@@ -826,7 +829,7 @@ object GeminiClient {
                         .put(
                             "properties",
                             JSONObject()
-                                .put("action", JSONObject().put("type", "STRING").put("enum", JSONArray().put("CONVERT_RECEIVABLE").put("CONVERT_TRANSFER").put("DELETE")))
+                                .put("action", JSONObject().put("type", "STRING").put("enum", JSONArray().put("CONVERT_RECEIVABLE").put("CONVERT_TRANSFER").put("CONVERT_INCOME").put("DELETE")))
                                 .put("person_or_note", JSONObject().put("type", "STRING"))
                         )
                         .put("required", JSONArray().put("action"))
@@ -843,6 +846,155 @@ object GeminiClient {
                         .put("type", "OBJECT")
                         .put("properties", JSONObject().put("fact", JSONObject().put("type", "STRING")))
                         .put("required", JSONArray().put("fact"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "add_calendar_event")
+                .put("description", "Tambahkan jadwal/acara baru langsung ke Google Calendar pengguna.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("title", JSONObject().put("type", "STRING"))
+                                .put("days_from_today", JSONObject().put("type", "INTEGER").put("description", "0=hari ini, 1=besok, 2=lusa, dst"))
+                                .put("start_hour", JSONObject().put("type", "INTEGER").put("description", "Jam mulai 0-23"))
+                                .put("start_minute", JSONObject().put("type", "INTEGER").put("description", "Menit mulai 0-59"))
+                                .put("duration_minutes", JSONObject().put("type", "INTEGER").put("description", "Durasi menit, default 60"))
+                                .put("location", JSONObject().put("type", "STRING"))
+                                .put("description", JSONObject().put("type", "STRING"))
+                        )
+                        .put("required", JSONArray().put("title").put("days_from_today").put("start_hour"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "add_note")
+                .put("description", "Simpan catatan baru ke Quick Notes Life OS.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("title", JSONObject().put("type", "STRING"))
+                                .put("content", JSONObject().put("type", "STRING"))
+                                .put("folder", JSONObject().put("type", "STRING").put("description", "Pribadi, Kerjaan, Rapat, Ide, atau Data Penting"))
+                                .put("is_pinned", JSONObject().put("type", "BOOLEAN"))
+                        )
+                        .put("required", JSONArray().put("title").put("content"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "set_wallet_balance")
+                .put("description", "Atur saldo persis untuk dompet tertentu (myBCA, BRImo, GoPay, OVO, DANA, Jago, SeaBank, wondr, Cash).")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("wallet_name", JSONObject().put("type", "STRING"))
+                                .put("new_balance", JSONObject().put("type", "NUMBER"))
+                        )
+                        .put("required", JSONArray().put("wallet_name").put("new_balance"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "set_expense_limit")
+                .put("description", "Ubah target batas pengeluaran mingguan atau bulanan.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("period", JSONObject().put("type", "STRING").put("enum", JSONArray().put("WEEKLY").put("MONTHLY")))
+                                .put("amount", JSONObject().put("type", "NUMBER"))
+                        )
+                        .put("required", JSONArray().put("period").put("amount"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "add_nutrition_log")
+                .put("description", "Catat asupan makanan, kalori (kkal), dan protein (gram) hari ini di tab Gym.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("food_name", JSONObject().put("type", "STRING"))
+                                .put("calories_kcal", JSONObject().put("type", "INTEGER"))
+                                .put("protein_grams", JSONObject().put("type", "INTEGER"))
+                        )
+                        .put("required", JSONArray().put("food_name").put("protein_grams"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "log_body_weight")
+                .put("description", "Catat berat badan (kg) dan opsional body fat (%) pengguna di tab Gym.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("weight_kg", JSONObject().put("type", "NUMBER"))
+                                .put("body_fat_percent", JSONObject().put("type", "NUMBER"))
+                                .put("notes", JSONObject().put("type", "STRING"))
+                        )
+                        .put("required", JSONArray().put("weight_kg"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "toggle_habit")
+                .put("description", "Tandai selesai atau batal habit harian hari ini (misal Minum Air, Vitamin, Baca, Tidur).")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put("properties", JSONObject().put("habit_query", JSONObject().put("type", "STRING")))
+                        .put("required", JSONArray().put("habit_query"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "add_saving_goal")
+                .put("description", "Buat kantong tabungan (Sinking Fund) baru dengan judul dan target nominal.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("title", JSONObject().put("type", "STRING"))
+                                .put("target_amount", JSONObject().put("type", "NUMBER"))
+                                .put("allocated_amount", JSONObject().put("type", "NUMBER"))
+                        )
+                        .put("required", JSONArray().put("title").put("target_amount"))
                 )
         )
 

@@ -52,11 +52,15 @@ object LocalInstantAiEngine {
             // 2b. Perintah Cepat Lokal: Simpan Quick Note (< 10 ms)
             tryFastAddNote(app, clean, lower)?.let { return@withContext it }
 
-            // 2c. Perintah Cepat Lokal: Memori Pribadi, Selesaikan Tugas & Edit/Hapus Transaksi Terakhir (< 10 ms)
+            // 2c. Perintah Cepat Lokal: Memori Pribadi, Selesaikan Tugas, Transfer, Saldo, Nutrisi, Berat Badan & Habit (< 10 ms)
             tryFastMemoryOrMutation(app, clean, lower)?.let { return@withContext it }
 
-            // Jangan potong perintah tulis kompleks lainnya (misal reminder jam spesifik) agar ditangani tool Gemini
-            val writeVerbs = listOf("catat", "tambah", "buat", "bikin", "ingatkan", "ingetin", "remind", "alarm", "jadwalkan", "ubah", "hapus", "selesaikan")
+            // Jangan potong perintah tulis kompleks lainnya (misal jadwal Google Calendar, reminder jam spesifik, kantong tabungan) agar ditangani tool Gemini
+            val writeVerbs = listOf(
+                "catat", "tambah", "buat", "bikin", "ingatkan", "ingetin", "remind", "alarm",
+                "jadwalkan", "jadwalin", "ubah", "ganti", "hapus", "selesaikan", "transfer",
+                "pindah", "atur ", "set ", "centang", "makan ", "berat badan", "kantong tabungan"
+            )
             if (writeVerbs.any { lower.contains(it) } && !lower.contains("cari catatan")) return@withContext null
 
             // 3. Pencarian & Tanya Data Lokal Instan (< 10 ms)
@@ -312,7 +316,125 @@ object LocalInstantAiEngine {
                 actionSummaries = listOf("Transfer Internal")
             )
         }
+        if (lower == "ubah transaksi terakhir jadi pemasukan" || lower == "ubah transaksi terakhir jadi uang masuk") {
+            val latest = app.repository.getAllTransactionsSnapshot().firstOrNull() ?: return null
+            app.repository.updateTransaction(latest.copy(type = TxType.INCOME, categoryId = "cat_income"))
+            return AiChatResult(
+                replyText = "Transaksi terakhir (${latest.merchant} · ${Formatters.rupiah(latest.amount)}) telah diubah menjadi Pemasukan dan saldo dompet disesuaikan.",
+                actionSummaries = listOf("Pemasukan: ${latest.merchant}")
+            )
+        }
+
+        // D. Transfer Instan Antar Dompet (contoh: "transfer 500rb dari bca ke brimo" / "pindahkan 100rb bca ke gopay")
+        if (lower.startsWith("transfer ") || lower.startsWith("pindah ") || lower.startsWith("pindahkan ")) {
+            val amount = extractFirstAmount(lower)
+            if (amount != null) {
+                val wallets = app.repository.getWalletsSnapshot()
+                val walletAliases = listOf(
+                    "mybca" to "mybca", "bca" to "mybca", "brimo" to "brimo", "bri" to "brimo",
+                    "gopay" to "gopay", "ovo" to "ovo", "dana" to "dana", "jago" to "jago",
+                    "seabank" to "seabank", "sea bank" to "seabank", "wondr" to "wondr", "bni" to "wondr",
+                    "tunai" to "cash", "cash" to "cash"
+                )
+                val foundInOrder = walletAliases
+                    .mapNotNull { (alias, id) ->
+                        val idx = lower.indexOf(alias)
+                        if (idx >= 0) idx to id else null
+                    }
+                    .sortedBy { it.first }
+                    .map { it.second }
+                    .distinct()
+                if (foundInOrder.size >= 2) {
+                    val src = wallets.firstOrNull { it.id == foundInOrder[0] }
+                    val dst = wallets.firstOrNull { it.id == foundInOrder[1] }
+                    if (src != null && dst != null && src.id != dst.id) {
+                        app.repository.addTransaction(
+                            walletId = src.id,
+                            targetWalletId = dst.id,
+                            categoryId = "cat_transfer",
+                            amount = amount,
+                            type = TxType.TRANSFER,
+                            merchant = "Transfer ${src.name} -> ${dst.name}",
+                            source = TxSource.MANUAL
+                        )
+                        return AiChatResult(
+                            replyText = "Transfer internal ${Formatters.rupiah(amount)} dari ${src.name} ke ${dst.name} berhasil dicatat (tidak dihitung sebagai pengeluaran).",
+                            actionSummaries = listOf("Transfer: ${src.name} -> ${dst.name} (${Formatters.rupiah(amount)})")
+                        )
+                    }
+                }
+            }
+        }
+
+        // E. Atur Saldo Dompet (contoh: "atur saldo bca jadi 800rb" / "set saldo brimo 15jt")
+        if (lower.startsWith("atur saldo ") || lower.startsWith("set saldo ")) {
+            val amount = extractFirstAmount(lower)
+            if (amount != null) {
+                val wallets = app.repository.getWalletsSnapshot()
+                val wallet = wallets.firstOrNull { w ->
+                    lower.contains(w.id) || lower.contains(w.name.lowercase()) ||
+                        (w.id == "mybca" && lower.contains("bca")) ||
+                        (w.id == "brimo" && lower.contains("bri")) ||
+                        (w.id == "wondr" && lower.contains("bni"))
+                }
+                if (wallet != null) {
+                    app.repository.setWalletBalance(wallet.id, amount)
+                    return AiChatResult(
+                        replyText = "Saldo ${wallet.name} langsung diperbarui menjadi ${Formatters.rupiah(amount)}.",
+                        actionSummaries = listOf("Saldo ${wallet.name}: ${Formatters.rupiah(amount)}")
+                    )
+                }
+            }
+        }
+
+        // F. Centang Habit Harian (contoh: "centang habit minum air")
+        if (lower.startsWith("centang habit ") || lower.startsWith("selesai habit ")) {
+            val q = lower.substringAfter("habit ").trim()
+            val habits = app.productivityRepository.habits.first()
+            val match = habits.firstOrNull { q.isNotBlank() && it.title.lowercase().contains(q) }
+            if (match != null) {
+                val todayIso = LocalDate.now(ZoneId.systemDefault()).toString()
+                app.productivityRepository.toggleHabitToday(match.id, todayIso)
+                return AiChatResult(
+                    replyText = "Habit harian \"${match.title}\" berhasil diperbarui untuk hari ini.",
+                    actionSummaries = listOf("Habit: ${match.title}")
+                )
+            }
+        }
+
+        // G. Catat Berat Badan Instan (contoh: "catat berat badan 71.5 kg")
+        if (lower.contains("berat badan") && (lower.startsWith("catat ") || lower.startsWith("update ") || lower.startsWith("berat badan "))) {
+            val wMatch = Regex("(\\d{2,3}(?:[.,]\\d{1,2})?)\\s*(?:kg)?\\b").find(lower)
+            val kg = wMatch?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
+            if (kg != null && kg in 25.0..250.0) {
+                app.gymRepository.logBodyMetric(kg, null, "Dicatat via Personal AI")
+                return AiChatResult(
+                    replyText = "Berat badan $kg kg berhasil dicatat ke tab Gym & Target.",
+                    actionSummaries = listOf("Berat Badan: $kg kg")
+                )
+            }
+        }
         return null
+    }
+
+    private fun extractFirstAmount(lower: String): Long? {
+        return AMOUNT_REGEX.findAll(lower)
+            .mapNotNull { m ->
+                val rawNum = m.groupValues[1]
+                val unit = m.groupValues[2].lowercase()
+                val normalized = if (unit.isNotEmpty()) {
+                    rawNum.replace(',', '.').toDoubleOrNull()
+                } else {
+                    rawNum.replace(".", "").replace(",", "").toDoubleOrNull()
+                } ?: return@mapNotNull null
+                val mult = when (unit) {
+                    "rb", "ribu", "k" -> 1_000.0
+                    "jt", "juta" -> 1_000_000.0
+                    else -> 1.0
+                }
+                (normalized * mult).toLong().takeIf { it >= 500L }
+            }
+            .firstOrNull()
     }
 
     private suspend fun answerMemories(app: LifeOsApp): AiChatResult {

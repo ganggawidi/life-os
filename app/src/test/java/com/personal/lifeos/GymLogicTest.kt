@@ -103,4 +103,17 @@ class GymLogicTest {
         assertTrue(plan.exercises.isNotEmpty())
         assertEquals(105, plan.defaultRestSeconds)
     }
+
+    @Test
+    fun parsesIndonesianHrStressAndOxygenWithoutSteps() {
+        val parsed = HuaweiHealthNotificationParser.parseMetrics(
+            packageName = "com.huawei.health",
+            title = "Huawei Health",
+            body = "Denyut jantung 68, Oksigen darah 99%, Tingkat stres 29"
+        )
+        assertNotNull(parsed)
+        assertEquals(68, parsed!!.avgHrBpm)
+        assertEquals(99, parsed.spo2Percent)
+        assertEquals(29, parsed.stressScore)
+    }
 }

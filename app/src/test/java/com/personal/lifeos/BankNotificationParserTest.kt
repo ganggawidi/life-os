@@ -135,4 +135,39 @@ class BankNotificationParserTest {
         assertEquals(3_000_000L, brimoIn.amount)
         assertEquals(TxType.INCOME, brimoIn.type)
     }
+
+    @Test
+    fun qrisIncomingPaymentIsClassifiedAsIncomeNotExpense() {
+        val qrisIn1 = BankNotificationParser.parse(
+            "com.bca.mybca.omni.android",
+            "myBCA",
+            "Pembayaran QRIS sebesar Rp 75.000 telah diterima di rekening Anda."
+        )
+        assertNotNull(qrisIn1)
+        assertEquals(75_000L, qrisIn1!!.amount)
+        assertEquals(TxType.INCOME, qrisIn1.type)
+
+        val qrisIn2 = BankNotificationParser.parse(
+            "id.dana",
+            "DANA",
+            "Kamu menerima pembayaran QRIS Rp 50.000 berhasil masuk ke saldo."
+        )
+        assertNotNull(qrisIn2)
+        assertEquals(50_000L, qrisIn2!!.amount)
+        assertEquals(TxType.INCOME, qrisIn2.type)
+    }
+
+    @Test
+    fun selfTopUpToAnotherOwnedWalletIsClassifiedAsTransfer() {
+        val topUp = BankNotificationParser.parse(
+            "com.bca.mybca.omni.android",
+            "myBCA",
+            "Top up GoPay sebesar Rp 200.000 berhasil."
+        )
+        assertNotNull(topUp)
+        assertEquals("mybca", topUp!!.walletId)
+        assertEquals(200_000L, topUp.amount)
+        assertEquals(TxType.TRANSFER, topUp.type)
+        assertEquals("gopay", topUp.suggestedTargetWalletId)
+    }
 }

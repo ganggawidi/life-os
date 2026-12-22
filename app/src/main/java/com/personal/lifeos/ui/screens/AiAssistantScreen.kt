@@ -131,11 +131,11 @@ fun AiAssistantScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Personal AI Terintegrasi 6 Modul",
+                            text = "Personal AI Agentic — Eksekusi Aksi Lintas Modul",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Anda bisa mengetik atau berbicara langsung untuk mencatat pengeluaran, menambah To-Do, membuat pengingat, atau mengecek agenda dan progres Gym.",
+                            text = "Perintahkan AI langsung via teks atau suara untuk mencatat transaksi/transfer, mengubah transaksi terakhir, membuat jadwal Google Calendar, menambah To-Do/Catatan, mencentang Habit, hingga mencatat nutrisi & berat badan.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -144,10 +144,11 @@ fun AiAssistantScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             listOf(
-                                "Cek sisa pengeluaran minggu & bulan ini",
-                                "Apa agenda Google Calendar saya besok?",
-                                "Rekap sesi gym & langkah Watch Fit 4 minggu ini",
-                                "Catat beli kopi 25rb pakai GoPay"
+                                "Transfer 100rb dari myBCA ke GoPay",
+                                "Ubah transaksi terakhir jadi pemasukan",
+                                "Jadwalkan rapat besok jam 10 di Google Calendar",
+                                "Catat makan dada ayam 30g protein 220 kkal",
+                                "Cek sisa pengeluaran minggu & bulan ini"
                             ).forEach { prompt ->
                                 AssistChip(
                                     onClick = { onSendPrompt(prompt) },
@@ -185,11 +186,17 @@ fun AiAssistantScreen(
                                 )
                                 if (msg.actionSummary.isNotBlank()) {
                                     Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = "Aksi: ${msg.actionSummary}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = "✓ Aksi dijalankan: ${msg.actionSummary}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

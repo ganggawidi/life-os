@@ -169,10 +169,10 @@ class FinanceRepository(private val dao: FinanceDao) {
     }
 
     /**
-     * Deteksi transfer internal otomatis dalam jendela 3 menit (180.000 ms):
-     * 1) Pasangan lawan arah (EXPENSE di dompet A + INCOME di dompet B dengan nominal identik), ATAU
-     * 2) Dua notifikasi bernominal identik di 2 dompet berbeda dalam <= 3 menit di mana salah satunya
-     *    mengindikasikan Transfer Rekening / Top Up (mencegah double-counting seperti myBCA -> BRImo).
+     * Deteksi transfer internal otomatis dalam jendela 10 menit (600.000 ms):
+     * 1) Jika sudah ada TRANSFER yang mengarah ke dompet penerima dengan nominal cocok -> hindari pencatatan ganda!
+     * 2) Pasangan lawan arah (EXPENSE di dompet A + INCOME di dompet B) dengan nominal sama ATAU selisih biaya admin BI-Fast/transfer,
+     * 3) Dua notifikasi bernominal cocok di 2 dompet berbeda dalam <= 10 menit di mana salah satunya mengindikasikan Transfer / Top Up.
      */
     suspend fun tryMergeInternalTransfer(
         incomingWalletId: String,
@@ -180,13 +180,31 @@ class FinanceRepository(private val dao: FinanceDao) {
         incomingType: String,
         incomingTimeMs: Long,
         incomingHintText: String = "",
-        windowMs: Long = 180_000L
+        windowMs: Long = 600_000L
     ): TransactionEntity? {
-        if (incomingType != TxType.EXPENSE && incomingType != TxType.INCOME) return null
         val recent = dao.getTransactionsSince(incomingTimeMs - windowMs)
-        val match = recent.firstOrNull { tx ->
-            if (tx.walletId == incomingWalletId || tx.amount != incomingAmount) return@firstOrNull false
+        val knownAdminFees = setOf(0L, 500L, 1_000L, 1_500L, 2_000L, 2_500L, 6_500L)
+
+        // 1. Jika sebelumnya dompet pengirim sudah mencatat sebagai TRANSFER (misal Top Up GoPay dari myBCA),
+        //    maka notifikasi masuk di dompet tujuan (GoPay) tidak perlu menambah saldo lagi.
+        val existingAlreadyMerged = recent.firstOrNull { tx ->
+            if (tx.type != TxType.TRANSFER) return@firstOrNull false
             if (kotlin.math.abs(incomingTimeMs - tx.occurredAt) > windowMs) return@firstOrNull false
+            val diff = kotlin.math.abs(tx.amount - incomingAmount)
+            val amountMatches = diff in knownAdminFees
+            val matchesTarget = tx.targetWalletId == incomingWalletId && incomingType == TxType.INCOME
+            val matchesSource = tx.walletId == incomingWalletId && incomingType == TxType.EXPENSE
+            amountMatches && (matchesTarget || matchesSource)
+        }
+        if (existingAlreadyMerged != null) return existingAlreadyMerged
+
+        if (incomingType != TxType.EXPENSE && incomingType != TxType.INCOME) return null
+
+        val match = recent.firstOrNull { tx ->
+            if (tx.walletId == incomingWalletId) return@firstOrNull false
+            if (kotlin.math.abs(incomingTimeMs - tx.occurredAt) > windowMs) return@firstOrNull false
+            val diff = kotlin.math.abs(tx.amount - incomingAmount)
+            if (diff !in knownAdminFees) return@firstOrNull false
 
             val oppositeDir = (tx.type == TxType.EXPENSE && incomingType == TxType.INCOME) ||
                 (tx.type == TxType.INCOME && incomingType == TxType.EXPENSE)
@@ -194,7 +212,8 @@ class FinanceRepository(private val dao: FinanceDao) {
             val txHint = "${tx.merchant} ${tx.rawNotification.orEmpty()}".lowercase()
             val incHint = incomingHintText.lowercase()
             val looksLikeTransferPair = (tx.type == TxType.EXPENSE && incomingType == TxType.EXPENSE) &&
-                (txHint.contains("transfer") || txHint.contains("top up") || incHint.contains("transfer") || incHint.contains("rekening"))
+                (txHint.contains("transfer") || txHint.contains("top up") || txHint.contains("topup") ||
+                    incHint.contains("transfer") || incHint.contains("rekening") || incHint.contains("top up") || incHint.contains("topup"))
 
             oppositeDir || looksLikeTransferPair
         } ?: return null
@@ -203,16 +222,18 @@ class FinanceRepository(private val dao: FinanceDao) {
         val matchIsSender = when {
             match.type == TxType.EXPENSE && incomingType == TxType.INCOME -> true
             match.type == TxType.INCOME && incomingType == TxType.EXPENSE -> false
-            matchHint.contains("transfer rekening") || matchHint.contains("transfer ke") || matchHint.contains("pengeluaran") -> true
+            matchHint.contains("transfer rekening") || matchHint.contains("transfer ke") || matchHint.contains("pengeluaran") || matchHint.contains("top up") -> true
             else -> false
         }
 
         val sourceWallet = if (matchIsSender) match.walletId else incomingWalletId
         val targetWallet = if (matchIsSender) incomingWalletId else match.walletId
+        val transferPrincipal = minOf(match.amount, incomingAmount)
 
         val merged = match.copy(
             walletId = sourceWallet,
             targetWalletId = targetWallet,
+            amount = transferPrincipal,
             type = TxType.TRANSFER,
             categoryId = "cat_transfer",
             merchant = "Transfer Internal"
