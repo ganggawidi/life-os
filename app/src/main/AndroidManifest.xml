@@ -61,17 +61,19 @@
             android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.personal.lifeos.vault.FillUnlockActivity"
             android:enabled="@bool/vault_available" android:exported="false"
-            android:excludeFromRecents="true" />
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.LifeOsVault.Overlay" />
         <activity android:name="com.personal.lifeos.vault.SaveLoginActivity"
             android:enabled="@bool/vault_available" android:exported="false"
-            android:excludeFromRecents="true" />
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.LifeOsVault.Overlay" />
         <activity android:name="com.personal.lifeos.vault.DeviceTransferActivity"
             android:enabled="@bool/vault_available" android:exported="false"
             android:excludeFromRecents="true" />
         <service android:name="com.personal.lifeos.vault.VaultAutofillService"
             android:enabled="@bool/vault_available" android:exported="true"
             android:permission="android.permission.BIND_AUTOFILL_SERVICE"
-            android:label="@string/vault_preview_label">
+            android:label="Life OS Vault">
             <intent-filter>
                 <action android:name="android.service.autofill.AutofillService" />
             </intent-filter>

@@ -18,12 +18,14 @@
         <activity android:name=".DeviceTransferActivity" android:exported="false"
             android:excludeFromRecents="true" />
         <activity android:name=".FillUnlockActivity" android:exported="false"
-            android:excludeFromRecents="true" />
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.LifeOsVault.Overlay" />
         <activity android:name=".SaveLoginActivity" android:exported="false"
-            android:excludeFromRecents="true" />
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.LifeOsVault.Overlay" />
         <service android:name=".VaultAutofillService" android:exported="true"
             android:permission="android.permission.BIND_AUTOFILL_SERVICE"
-            android:label="Life OS Vault (Uji)">
+            android:label="Life OS Vault">
             <intent-filter>
                 <action android:name="android.service.autofill.AutofillService" />
             </intent-filter>

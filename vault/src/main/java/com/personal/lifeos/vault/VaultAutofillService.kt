@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.app.assist.AssistStructure
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
@@ -248,7 +249,7 @@ class VaultAutofillService : AutofillService() {
     }
 
     @SuppressLint("RestrictedApi")
-    private fun buildInlinePresentation(request: FillRequest, title: String): InlinePresentation? {
+    private fun buildInlinePresentation(request: FillRequest, title: String, subtitle: String?): InlinePresentation? {
         val spec = request.inlineSuggestionsRequest?.inlinePresentationSpecs?.firstOrNull() ?: return null
         return runCatching {
             val attribution = PendingIntent.getActivity(
@@ -257,11 +258,16 @@ class VaultAutofillService : AutofillService() {
                 Intent(this, VaultActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE
             )
-            val slice = InlineSuggestionUi.newContentBuilder(attribution)
+            val iconResId = resources.getIdentifier("ic_vault_autofill_key", "drawable", packageName)
+            val builder = InlineSuggestionUi.newContentBuilder(attribution)
                 .setTitle(title)
-                .build()
-                .slice
-            InlinePresentation(slice, spec, false)
+            if (iconResId != 0) {
+                builder.setStartIcon(Icon.createWithResource(this, iconResId))
+            }
+            if (!subtitle.isNullOrBlank()) {
+                builder.setSubtitle(subtitle)
+            }
+            InlinePresentation(builder.build().slice, spec, false)
         }.getOrNull()
     }
 
@@ -281,9 +287,10 @@ class VaultAutofillService : AutofillService() {
         val flags = PendingIntent.FLAG_ONE_SHOT or
             if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val authentication = PendingIntent.getActivity(this, 0, intent, flags).intentSender
-        val displayTitle = fields.webDomain?.let { "Life OS Vault ($it)" } ?: "Buka Life OS Vault"
-        val remoteLabel = fillLabel(displayTitle)
-        val inlinePres = buildInlinePresentation(request, displayTitle)
+        val displayTitle = "Life OS Vault"
+        val displaySub = fields.webDomain ?: "Ketuk untuk isi otomatis"
+        val remoteLabel = fillLabel(displayTitle, displaySub)
+        val inlinePres = buildInlinePresentation(request, displayTitle, fields.webDomain)
 
         val dsBuilder = Dataset.Builder(remoteLabel)
         fields.username?.let { id ->
@@ -332,7 +339,17 @@ class VaultAutofillService : AutofillService() {
     }
 }
 
-internal fun android.content.Context.fillLabel(label: String): RemoteViews =
-    RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
-        setTextViewText(android.R.id.text1, label)
+internal fun android.content.Context.fillLabel(title: String, subtitle: String = "Life OS Vault"): RemoteViews {
+    val layoutId = resources.getIdentifier("vault_autofill_item", "layout", packageName)
+    val titleId = resources.getIdentifier("autofill_title", "id", packageName)
+    val subtitleId = resources.getIdentifier("autofill_subtitle", "id", packageName)
+    if (layoutId != 0 && titleId != 0 && subtitleId != 0) {
+        return RemoteViews(packageName, layoutId).apply {
+            setTextViewText(titleId, title)
+            setTextViewText(subtitleId, subtitle)
+        }
     }
+    return RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
+        setTextViewText(android.R.id.text1, title)
+    }
+}
