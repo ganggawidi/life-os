@@ -220,6 +220,8 @@ function renderUnlock(app) {
       <div class="card">
         <div class="card-title">Buka Brankas E2EE</div>
         <div class="muted">Dekripsi berjalan 100% lokal di browser (PBKDF2 600k + AES-256-GCM). Otomatis terkunci setelah 15 menit.</div>
+        ${!ready ? `<div class="notice-box">Koneksi <strong>Supabase Cloud</strong> belum diatur. Klik tombol <strong>Atur Koneksi Supabase Cloud</strong> di bawah (cukup 1x) sebelum membuka dari Cloud, atau gunakan <strong>Buka File .lov2 Lokal</strong>.</div>` : ""}
+        <div id="unlockErr" class="error-box hidden"></div>
         <form id="unlockForm" class="form-stack">
           <div>
             <label class="field-label">Master Password</label>
@@ -229,8 +231,8 @@ function renderUnlock(app) {
             <label class="field-label">Secret Key (LO-XXXXXX-...)</label>
             <input id="uSk" type="password" required placeholder="LO-XXXXXX-XXXXXX-..." />
           </div>
-          <button type="submit" id="btnUnlockCloud" class="btn btn-primary btn-full" ${ready ? "" : "disabled"}>
-            Buka dari Supabase Cloud
+          <button type="submit" id="btnUnlockCloud" class="btn btn-primary btn-full">
+            ${ready ? "Buka dari Supabase Cloud" : "Atur Supabase Cloud Dulu →"}
           </button>
           <label class="btn btn-full" style="cursor:pointer">
             Buka File .lov2 Lokal
@@ -242,6 +244,12 @@ function renderUnlock(app) {
     </div>`;
 
   wireTopbar();
+  const errEl = document.getElementById("unlockErr");
+  const showErr = (m) => {
+    errEl.textContent = m;
+    errEl.classList.remove("hidden");
+  };
+
   const goCfg = document.getElementById("goCfg");
   if (goCfg) {
     goCfg.addEventListener("click", () => {
@@ -252,6 +260,13 @@ function renderUnlock(app) {
 
   document.getElementById("unlockForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    errEl.classList.add("hidden");
+    if (!ready) {
+      state.view = "settings";
+      render();
+      showToast("Isi koneksi Supabase Cloud dulu (1x).");
+      return;
+    }
     const mp = document.getElementById("uMp").value;
     const sk = document.getElementById("uSk").value.trim();
     const btn = document.getElementById("btnUnlockCloud");
@@ -267,17 +282,18 @@ function renderUnlock(app) {
     } else {
       btn.disabled = false;
       btn.textContent = "Buka dari Supabase Cloud";
-      showToast(res?.error || "Gagal membuka Vault.");
+      showErr(res?.error || "Gagal membuka Vault. Periksa Master Password & Secret Key.");
     }
   });
 
   document.getElementById("uLocal").addEventListener("change", async (e) => {
+    errEl.classList.add("hidden");
     const file = e.target.files?.[0];
     if (!file) return;
     const mp = document.getElementById("uMp").value;
     const sk = document.getElementById("uSk").value.trim();
     if (!mp || !sk) {
-      showToast("Isi Master Password & Secret Key dulu.");
+      showErr("Isi Master Password & Secret Key terlebih dahulu sebelum memilih file .lov2.");
       return;
     }
     const buf = new Uint8Array(await file.arrayBuffer());
@@ -294,7 +310,7 @@ function renderUnlock(app) {
       showToast(`File .lov2 terbuka (${res.items.length} item).`);
       render();
     } else {
-      showToast(res?.error || "Dekripsi .lov2 gagal.");
+      showErr(res?.error || "Dekripsi .lov2 gagal.");
     }
   });
 }
