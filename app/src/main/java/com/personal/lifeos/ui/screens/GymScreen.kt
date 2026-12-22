@@ -80,6 +80,8 @@ import com.personal.lifeos.ui.ActiveWorkoutState
 import com.personal.lifeos.ui.GymUiState
 import com.personal.lifeos.ui.GymViewModel
 import com.personal.lifeos.ui.components.CleanCard
+import com.personal.lifeos.ui.components.ExerciseGuideDialog
+import com.personal.lifeos.ui.components.ExerciseIllustrationThumbnail
 import com.personal.lifeos.ui.util.Formatters
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -282,6 +284,7 @@ private fun WorkoutSubScreen(
 
     var showEditHealthDialog by remember { mutableStateOf(false) }
     var selectedSessionDetail by remember { mutableStateOf<WorkoutSessionEntity?>(null) }
+    var guideExercise by remember { mutableStateOf<Pair<String, String>?>(null) }
     var aiFocus by rememberSaveable { mutableStateOf("Auto (Rotasi & Recovery)") }
     var aiDuration by rememberSaveable { mutableIntStateOf(45) }
     var aiEquipment by rememberSaveable { mutableStateOf("Full Gym") }
@@ -674,10 +677,15 @@ private fun WorkoutSubScreen(
                     plan.exercises.forEachIndexed { idx, ex ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            ExerciseIllustrationThumbnail(
+                                exerciseName = ex.name,
+                                size = 54.dp,
+                                onClick = { guideExercise = ex.name to ex.coachingCue }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
                                 val wTxt = if (ex.recommendedWeightKg > 0.0) {
                                     " · Target ${GymViewModel.formatKg(ex.recommendedWeightKg)} kg"
                                 } else ""
@@ -942,10 +950,20 @@ private fun WorkoutSubScreen(
                     } else {
                         groupedExercises.forEach { (exName, exSets) ->
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Text(
-                                text = exName,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ExerciseIllustrationThumbnail(
+                                    exerciseName = exName,
+                                    size = 40.dp,
+                                    onClick = { guideExercise = exName to "" }
+                                )
+                                Text(
+                                    text = exName,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                            }
                             exSets.forEach { st ->
                                 val prBadge = if (st.isPersonalRecord) " [PR]" else ""
                                 Text(
@@ -964,6 +982,14 @@ private fun WorkoutSubScreen(
             }
         )
     }
+
+    guideExercise?.let { (name, cue) ->
+        ExerciseGuideDialog(
+            exerciseName = name,
+            coachingCue = cue,
+            onDismiss = { guideExercise = null }
+        )
+    }
 }
 
 @Composable
@@ -972,6 +998,7 @@ private fun ActiveWorkoutContent(
     viewModel: GymViewModel,
     onAddExercise: () -> Unit
 ) {
+    var activeGuideExercise by remember { mutableStateOf<String?>(null) }
     val mins = active.elapsedSeconds / 60
     val secs = active.elapsedSeconds % 60
     val restM = active.restSecondsRemaining / 60
@@ -1059,15 +1086,33 @@ private fun ActiveWorkoutContent(
         active.exercises.forEachIndexed { exIndex, ex ->
             item(key = "${ex.name}_$exIndex") {
                 CleanCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = ex.name,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                    Text(
-                        text = "${ex.previousHint} · Target ${ex.targetRepsLabel} reps",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        ExerciseIllustrationThumbnail(
+                            exerciseName = ex.name,
+                            size = 58.dp,
+                            onClick = { activeGuideExercise = ex.name }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = ex.name,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "${ex.previousHint} · Target ${ex.targetRepsLabel} reps",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Ketuk gambar untuk panduan form",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF059669)
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
 
                     ex.sets.forEachIndexed { setIndex, setDraft ->
@@ -1132,6 +1177,13 @@ private fun ActiveWorkoutContent(
                 Text("+ Tambah Gerakan Lain")
             }
         }
+    }
+
+    activeGuideExercise?.let { exName ->
+        ExerciseGuideDialog(
+            exerciseName = exName,
+            onDismiss = { activeGuideExercise = null }
+        )
     }
 }
 
