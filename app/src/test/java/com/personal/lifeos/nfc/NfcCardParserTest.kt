@@ -29,9 +29,9 @@ class NfcCardParserTest {
 
     @Test
     fun parsesEmvBerTlvTrack2AndDetectsNetwork() {
-        // Constructed 70 containing 57 (Track 2: 4111222233334444 D 2908 201...) and 5F20 ("GANGGA")
+        // Constructed 70 (27 bytes = 0x1B) containing 57 (18 bytes) and 5F20 (9 bytes)
         val tlvBytes = NfcCardParser.hexToBytes(
-            "701A" +
+            "701B" +
                 "57104111222233334444D29082010000000F" +
                 "5F200647414E474741" +
                 "9000"
