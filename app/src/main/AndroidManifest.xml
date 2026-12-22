@@ -62,6 +62,9 @@
         <activity android:name="com.personal.lifeos.vault.FillUnlockActivity"
             android:enabled="@bool/vault_available" android:exported="false"
             android:excludeFromRecents="true" />
+        <activity android:name="com.personal.lifeos.vault.SaveLoginActivity"
+            android:enabled="@bool/vault_available" android:exported="false"
+            android:excludeFromRecents="true" />
         <activity android:name="com.personal.lifeos.vault.DeviceTransferActivity"
             android:enabled="@bool/vault_available" android:exported="false"
             android:excludeFromRecents="true" />

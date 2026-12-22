@@ -35,15 +35,17 @@ class FillUnlockActivity : ComponentActivity() {
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
         if (getSystemService(BiometricManager::class.java).canAuthenticate(authenticators) !=
-            BiometricManager.BIOMETRIC_SUCCESS) {
+            BiometricManager.BIOMETRIC_SUCCESS
+        ) {
             finish()
             return
         }
         val signal = CancellationSignal()
         cancellation = signal
+        val subtitle = request.first.webDomain ?: request.second.packageName
         BiometricPrompt.Builder(this)
-            .setTitle("Buka Vault untuk autofill")
-            .setSubtitle(request.second.packageName)
+            .setTitle("Buka Vault untuk Autofill")
+            .setSubtitle(subtitle)
             .setAllowedAuthenticators(authenticators)
             .build()
             .authenticate(signal, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
@@ -64,14 +66,21 @@ class FillUnlockActivity : ComponentActivity() {
     private fun verifiedRequest(): Pair<LoginFields, AndroidTarget>? {
         if (SystemClock.elapsedRealtime() >= expiry()) return null
         val expected = intent.getStringExtra(FILL_PACKAGE) ?: return null
+        val expectedDomain = intent.getStringExtra(FILL_WEB_DOMAIN)?.takeIf { it.isNotBlank() }
         val current = installedTarget(expected) ?: return null
         if (current.signingSha256 != intent.getStringExtra(FILL_CERT)) return null
         val structure = intent.getParcelableExtra<AssistStructure>(AutofillManager.EXTRA_ASSIST_STRUCTURE)
             ?: return null
-        val fields = parseNativeLogin(structure) ?: return null
+        val fields = if (expectedDomain != null) {
+            parseBrowserLogin(structure)
+        } else {
+            parseNativeLogin(structure)
+        } ?: return null
         if (fields.packageName != expected ||
+            fields.webDomain != expectedDomain ||
             fields.username != intent.getParcelableExtra<AutofillId>(FILL_USERNAME) ||
-            fields.password != intent.getParcelableExtra<AutofillId>(FILL_PASSWORD)) return null
+            fields.password != intent.getParcelableExtra<AutofillId>(FILL_PASSWORD)
+        ) return null
         return fields to current
     }
 
@@ -81,23 +90,36 @@ class FillUnlockActivity : ComponentActivity() {
             finish()
             return
         }
-        val logins = try {
-            loginsForTarget(VaultStore(applicationContext).read(), request.second)
+        val allLogins = try {
+            VaultStore(applicationContext).read()
         } catch (_: Exception) {
             finish()
             return
         }
+        val webDomain = request.first.webDomain
+        val logins = if (webDomain != null) {
+            loginsForWebDomain(allLogins, webDomain)
+        } else {
+            loginsForTarget(allLogins, request.second)
+        }
+        val targetLabel = webDomain ?: request.second.packageName
         if (logins.isEmpty()) {
             chooser = AlertDialog.Builder(this)
-                .setTitle("Belum ada login tertaut")
-                .setMessage("Tautkan akun ke ${request.second.packageName} dari editor Vault.")
+                .setTitle("Belum ada login cocok")
+                .setMessage(
+                    if (webDomain != null) {
+                        "Belum ada login dengan URL '$webDomain' di Life OS Vault."
+                    } else {
+                        "Tautkan akun ke ${request.second.packageName} dari editor Vault."
+                    }
+                )
                 .setPositiveButton("Tutup") { _, _ -> finish() }
                 .setOnCancelListener { finish() }
                 .show()
             return
         }
         chooser = AlertDialog.Builder(this)
-            .setTitle("Isi ke ${request.second.packageName}")
+            .setTitle("Isi ke $targetLabel")
             .setItems(logins.map { "${it.label} · ${it.username}" }.toTypedArray()) { _, index ->
                 if (verifiedRequest() == request) {
                     val login = logins[index]

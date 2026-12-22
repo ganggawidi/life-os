@@ -54,6 +54,8 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
@@ -139,6 +141,14 @@ class VaultActivity : ComponentActivity() {
     private var pendingImport by mutableStateOf<ByteArray?>(null)
     private var pendingMigrationPreview by mutableStateOf<VaultImportParseResult?>(null)
     private var recoveryCode by mutableStateOf("")
+    private var restoreMasterPassword by mutableStateOf("")
+    private var restoreSecretKey by mutableStateOf("")
+    private var showEmergencyKitSetup by mutableStateOf(false)
+    private var emergencyKitResult by mutableStateOf<EmergencyKitBackup?>(null)
+    private var pendingKitTextExport: String? = null
+    private var breachCounts by mutableStateOf<Map<Int, Int>>(emptyMap())
+    private var breachChecked by mutableStateOf(false)
+    private var checkingBreach by mutableStateOf(false)
     private var transferring by mutableStateOf(false)
 
     private val createBackupFile = registerForActivityResult(
@@ -150,6 +160,53 @@ class VaultActivity : ComponentActivity() {
             val stream = contentResolver.openOutputStream(uri, "wt")
                 ?: error("Backup output unavailable")
             stream.use { it.write(bytes) }
+        }
+    }
+
+    private val createEmergencyKitDoc = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        val txt = pendingKitTextExport
+        pendingKitTextExport = null
+        if (uri != null && txt != null) transfer("Dokumen Emergency Kit tersimpan.") {
+            val stream = contentResolver.openOutputStream(uri, "wt")
+                ?: error("Kit output unavailable")
+            stream.use { it.write(txt.toByteArray(Charsets.UTF_8)) }
+        }
+    }
+
+    private val scanQrFromCamera = registerForActivityResult(
+        ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap != null) {
+            val seed = TotpQrDecoder.decodeTotpSeedFromBitmap(bitmap)
+            bitmap.recycle()
+            if (seed != null) {
+                draft = draft?.copy(totpSeed = seed)
+                showTotp = false
+                message = "Kode QR 2FA berhasil dipindai."
+            } else {
+                message = "QR Code 2FA (otpauth) tidak terdeteksi di foto. Coba lebih dekat atau gunakan Galeri."
+            }
+        }
+    }
+
+    private val scanQrFromGallery = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                val seed = withContext(Dispatchers.IO) {
+                    TotpQrDecoder.decodeTotpSeedFromUri(applicationContext, uri)
+                }
+                if (seed != null) {
+                    draft = draft?.copy(totpSeed = seed)
+                    showTotp = false
+                    message = "Kode QR 2FA berhasil dibaca dari gambar."
+                } else {
+                    message = "Tidak ditemukan QR Code 2FA yang valid pada gambar tersebut."
+                }
+            }
         }
     }
 
@@ -409,9 +466,36 @@ class VaultActivity : ComponentActivity() {
                                     1 -> VaultSecurityTab(
                                         entries = entries,
                                         warnings = warnings,
+                                        breachCounts = breachCounts,
+                                        breachChecked = breachChecked,
+                                        checkingBreach = checkingBreach,
                                         positiveColor = positiveColor,
                                         warningColor = warningColor,
                                         dangerColor = dangerColor,
+                                        onRunBreachCheck = {
+                                            if (checkingBreach) return@VaultSecurityTab
+                                            checkingBreach = true
+                                            lifecycleScope.launch {
+                                                try {
+                                                    val res = withContext(Dispatchers.IO) {
+                                                        BreachChecker.auditAllLogins(entries)
+                                                    }
+                                                    breachCounts = res
+                                                    breachChecked = true
+                                                    message = if (res.isEmpty()) {
+                                                        "Aman! Tidak ada sandi yang ditemukan pada database kebocoran."
+                                                    } else {
+                                                        "Ditemukan ${res.size} akun dengan sandi yang pernah bocor!"
+                                                    }
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (_: Exception) {
+                                                    message = "Gagal memeriksa kebocoran. Pastikan koneksi internet aktif."
+                                                } finally {
+                                                    checkingBreach = false
+                                                }
+                                            }
+                                        },
                                         onFixEntry = { index, login ->
                                             selected = index
                                             draft = login
@@ -427,6 +511,7 @@ class VaultActivity : ComponentActivity() {
                                         onOpenMigrationImport = {
                                             openMigrationFile.launch(arrayOf("application/json", "text/*", "application/octet-stream", "*/*"))
                                         },
+                                        onOpenEmergencyKit = { showEmergencyKitSetup = true },
                                         onOpenAutofillSettings = {
                                             startActivity(
                                                 Intent(
@@ -477,6 +562,8 @@ class VaultActivity : ComponentActivity() {
                         onCopyField = { label, value, sensitive ->
                             copyToClipboard(label, value, sensitive)
                         },
+                        onScanQrCamera = { scanQrFromCamera.launch(null) },
+                        onScanQrGallery = { scanQrFromGallery.launch("image/*") },
                         onToggleTotp = { showTotp = !showTotp },
                         onDismiss = { clearEditor() },
                         onDeleteClick = {
@@ -504,7 +591,8 @@ class VaultActivity : ComponentActivity() {
                                 entry.copy(androidTarget = target)
                             }
                             val seed = if (entry.itemType == VaultItemType.LOGIN) {
-                                normalizeTotpSeed(entry.totpSeed.orEmpty())
+                                val rawSeed = entry.totpSeed.orEmpty().trim()
+                                if (rawSeed.isEmpty()) "" else VaultImporter.extractTotpSeed(rawSeed)
                             } else ""
                             if (seed == null) {
                                 message = "Masukkan kunci Base32 autentikator yang valid."
@@ -633,22 +721,34 @@ class VaultActivity : ComponentActivity() {
                     )
                 }
 
-                // Dialog Pemulihan Cadangan (.lov)
-                pendingImport?.let { chosenBackup ->
+                // Dialog Buat Emergency Kit (Master Password + Secret Key 256-bit .lov2)
+                if (showEmergencyKitSetup && entries != null) {
+                    var mp1 by remember { mutableStateOf("") }
+                    var mp2 by remember { mutableStateOf("") }
+                    val validMp = mp1.length >= 8 && mp1 == mp2
                     AlertDialog(
-                        onDismissRequest = { lock() },
-                        title = { Text("Pulihkan Cadangan Vault") },
+                        onDismissRequest = { showEmergencyKitSetup = false },
+                        title = { Text("Emergency Kit (Gaya 1Password)") },
                         text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "Pemulihan hanya tersedia untuk Vault kosong agar data login yang sudah ada tetap terlindungi.",
+                                    text = "Buat cadangan .lov2 yang dikunci dengan Master Password (minimal 8 karakter) + Secret Key 256-bit acak (PBKDF2 600.000 iterasi + AES-256-GCM).",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 OutlinedTextField(
-                                    value = recoveryCode,
-                                    onValueChange = { recoveryCode = it.take(64) },
-                                    label = { Text("Kode Pemulihan (43 karakter)") },
+                                    value = mp1,
+                                    onValueChange = { mp1 = it.take(128) },
+                                    label = { Text("Master Password (min 8 kar)") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = mp2,
+                                    onValueChange = { mp2 = it.take(128) },
+                                    label = { Text("Ulangi Master Password") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                     visualTransformation = PasswordVisualTransformation(),
@@ -658,17 +758,169 @@ class VaultActivity : ComponentActivity() {
                         },
                         confirmButton = {
                             Button(
-                                enabled = recoveryCode.trim().length == 43,
+                                enabled = validMp && !transferring,
                                 onClick = {
+                                    val chosenMp = mp1
+                                    showEmergencyKitSetup = false
                                     authenticate {
-                                        try {
-                                            val restored = importBackup(chosenBackup, recoveryCode)
-                                            store.restore(restored)
-                                            lock()
-                                            message = "Cadangan dipulihkan. Buka Vault untuk melihat login."
-                                        } catch (_: Exception) {
-                                            recoveryCode = ""
-                                            message = "Pemulihan gagal. Pastikan Vault kosong, berkas utuh, dan kode benar."
+                                        transferring = true
+                                        lifecycleScope.launch {
+                                            try {
+                                                val kit = withContext(Dispatchers.IO) {
+                                                    VaultRecoveryKit.exportWithMasterAndSecretKey(entries, chosenMp)
+                                                }
+                                                emergencyKitResult = kit
+                                            } catch (_: Exception) {
+                                                message = "Gagal membuat Emergency Kit."
+                                            } finally {
+                                                transferring = false
+                                            }
+                                        }
+                                    }
+                                }
+                            ) { Text("Buat Emergency Kit") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showEmergencyKitSetup = false }) { Text("Batal") }
+                        }
+                    )
+                }
+
+                // Dialog Hasil Emergency Kit (Simpan Secret Key + Berkas .lov2)
+                emergencyKitResult?.let { kit ->
+                    AlertDialog(
+                        onDismissRequest = { emergencyKitResult = null },
+                        title = { Text("Secret Key Emergency Kit") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Simpan Secret Key 256-bit ini dan berkas .lov2 secara terpisah. Master Password Anda TIDAK pernah ditulis ke file.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = kit.secretKey,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { copyToClipboard("Secret Key", kit.secretKey, true) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Salin Secret Key")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        pendingKitTextExport = kit.emergencyKitText
+                                        createEmergencyKitDoc.launch("LifeOS-Emergency-Kit.txt")
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Simpan Dokumen Kit (.txt)")
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    pendingExport = kit.fileBytes
+                                    emergencyKitResult = null
+                                    lock()
+                                    createBackupFile.launch("life-os-vault.lov2")
+                                }
+                            ) { Text("Simpan Cadangan .lov2") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { emergencyKitResult = null }) { Text("Tutup") }
+                        }
+                    )
+                }
+
+                // Dialog Pemulihan Cadangan (.lov v1 atau .lov2 Emergency Kit)
+                pendingImport?.let { chosenBackup ->
+                    val isLov2 = remember(chosenBackup) { VaultRecoveryKit.isLov2Backup(chosenBackup) }
+                    AlertDialog(
+                        onDismissRequest = { lock() },
+                        title = { Text(if (isLov2) "Pulihkan Emergency Kit (.lov2)" else "Pulihkan Cadangan (.lov)") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "Pemulihan hanya tersedia untuk Vault kosong agar data yang sudah ada tetap terlindungi.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (isLov2) {
+                                    OutlinedTextField(
+                                        value = restoreMasterPassword,
+                                        onValueChange = { restoreMasterPassword = it.take(128) },
+                                        label = { Text("Master Password") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = restoreSecretKey,
+                                        onValueChange = { restoreSecretKey = it.take(80) },
+                                        label = { Text("Secret Key (LO-XXXXXX-...)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    OutlinedTextField(
+                                        value = recoveryCode,
+                                        onValueChange = { recoveryCode = it.take(64) },
+                                        label = { Text("Kode Pemulihan (43 karakter)") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            val canRestore = if (isLov2) {
+                                restoreMasterPassword.length >= 8 && restoreSecretKey.trim().length >= 32
+                            } else {
+                                recoveryCode.trim().length == 43
+                            }
+                            Button(
+                                enabled = canRestore && !transferring,
+                                onClick = {
+                                    val mp = restoreMasterPassword
+                                    val sk = restoreSecretKey
+                                    val rc = recoveryCode
+                                    authenticate {
+                                        transferring = true
+                                        lifecycleScope.launch {
+                                            try {
+                                                val restored = withContext(Dispatchers.IO) {
+                                                    if (isLov2) {
+                                                        VaultRecoveryKit.importWithMasterAndSecretKey(chosenBackup, mp, sk)
+                                                    } else {
+                                                        importBackup(chosenBackup, rc)
+                                                    }
+                                                }
+                                                store.restore(restored)
+                                                lock()
+                                                message = "Cadangan dipulihkan (${restored.size} item). Buka Vault untuk melihat."
+                                            } catch (_: Exception) {
+                                                recoveryCode = ""
+                                                restoreMasterPassword = ""
+                                                message = "Pemulihan gagal. Pastikan Vault kosong, berkas utuh, dan kunci benar."
+                                            } finally {
+                                                transferring = false
+                                            }
                                         }
                                     }
                                 }
@@ -757,6 +1009,13 @@ class VaultActivity : ComponentActivity() {
         pendingImport = null
         pendingMigrationPreview = null
         recoveryCode = ""
+        restoreMasterPassword = ""
+        restoreSecretKey = ""
+        showEmergencyKitSetup = false
+        emergencyKitResult = null
+        breachCounts = emptyMap()
+        breachChecked = false
+        checkingBreach = false
         clearEditor()
     }
 
@@ -840,7 +1099,7 @@ private fun LockedVaultContent(
                     onClick = onRestoreBackup,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Pulihkan .lov")
+                    Text("Pulihkan .lov/.lov2")
                 }
                 OutlinedButton(
                     enabled = !transferring,
@@ -1077,16 +1336,21 @@ private fun VaultEntriesTab(
 private fun VaultSecurityTab(
     entries: List<Login>,
     warnings: List<Set<PasswordWarning>>,
+    breachCounts: Map<Int, Int>,
+    breachChecked: Boolean,
+    checkingBreach: Boolean,
     positiveColor: androidx.compose.ui.graphics.Color,
     warningColor: androidx.compose.ui.graphics.Color,
     dangerColor: androidx.compose.ui.graphics.Color,
+    onRunBreachCheck: () -> Unit,
     onFixEntry: (Int, Login) -> Unit
 ) {
     val loginCount = remember(entries) { entries.count { it.itemType == VaultItemType.LOGIN && it.password.isNotEmpty() } }
-    val flagged = remember(entries, warnings) {
+    val flagged = remember(entries, warnings, breachCounts) {
         entries.mapIndexedNotNull { idx, login ->
             val w = warnings.getOrNull(idx).orEmpty()
-            if (w.isEmpty()) null else Triple(idx, login, w)
+            val b = breachCounts[idx] ?: 0
+            if (w.isEmpty() && b == 0) null else Triple(idx, login, w to b)
         }
     }
 
@@ -1097,13 +1361,13 @@ private fun VaultSecurityTab(
     ) {
         item {
             VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Pusat Keamanan Lokal", style = MaterialTheme.typography.titleMedium)
+                Text("Pusat Keamanan & Audit Kebocoran", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = when {
                         loginCount == 0 -> "Belum ada akun login untuk diperiksa."
-                        flagged.isEmpty() -> "Semua $loginCount akun login lulus pemeriksaan lokal (panjang ≥15 karakter, unik, dan tidak umum)."
-                        else -> "Ditemukan ${flagged.size} dari $loginCount akun login yang disarankan segera diperkuat sandinya."
+                        flagged.isEmpty() -> "Semua $loginCount akun login lulus pemeriksaan lokal (panjang ≥15 karakter, unik, tidak umum)."
+                        else -> "Ditemukan ${flagged.size} dari $loginCount akun yang disarankan segera diperkuat sandinya."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = when {
@@ -1112,16 +1376,33 @@ private fun VaultSecurityTab(
                         else -> warningColor
                     }
                 )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    enabled = loginCount > 0 && !checkingBreach,
+                    onClick = onRunBreachCheck,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (checkingBreach) "Memeriksa via HIBP k-Anonymity..."
+                        else if (breachChecked) "Periksa Ulang Kebocoran Sandi (HIBP)"
+                        else "Cek Kebocoran Sandi (HIBP k-Anonymity)"
+                    )
+                }
+                if (checkingBreach) {
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Pemeriksaan berjalan 100% lokal di perangkat (tidak mengirim sandi ke internet).",
+                    text = "Privasi k-Anonymity: hanya 5 huruf awal hash SHA-1 yang dikirim ke Have I Been Pwned; sandi asli tidak pernah keluar dari HP.",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        items(flagged, key = { (idx, login, _) -> "sec_${idx}_${login.label}" }) { (idx, login, findings) ->
+        items(flagged, key = { (idx, login, _) -> "sec_${idx}_${login.label}" }) { (idx, login, pair) ->
+            val (findings, breaches) = pair
             VaultCleanCard(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { onFixEntry(idx, login) }
@@ -1144,16 +1425,22 @@ private fun VaultSecurityTab(
                             )
                         }
                         Spacer(Modifier.height(4.dp))
+                        val labels = buildList {
+                            if (breaches > 0) add("BOCOR ${"%,d".format(java.util.Locale("id", "ID"), breaches)}x di internet")
+                            findings.forEach {
+                                add(
+                                    when (it) {
+                                        PasswordWarning.SHORT -> "Kurang dari 15 karakter"
+                                        PasswordWarning.COMMON -> "Sandi umum"
+                                        PasswordWarning.REUSED -> "Dipakai ulang"
+                                    }
+                                )
+                            }
+                        }
                         Text(
-                            text = findings.joinToString(" · ") {
-                                when (it) {
-                                    PasswordWarning.SHORT -> "Kurang dari 15 karakter"
-                                    PasswordWarning.COMMON -> "Sandi umum"
-                                    PasswordWarning.REUSED -> "Dipakai ulang"
-                                }
-                            },
+                            text = labels.joinToString(" · "),
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (PasswordWarning.COMMON in findings) dangerColor else warningColor
+                            color = if (breaches > 0 || PasswordWarning.COMMON in findings) dangerColor else warningColor
                         )
                     }
                     OutlinedButton(onClick = { onFixEntry(idx, login) }) {
@@ -1170,6 +1457,7 @@ private fun VaultSettingsTab(
     itemCount: Int,
     transferring: Boolean,
     onOpenMigrationImport: () -> Unit,
+    onOpenEmergencyKit: () -> Unit,
     onOpenAutofillSettings: () -> Unit,
     onExportBackup: () -> Unit,
     onOpenTransfer: () -> Unit
@@ -1203,10 +1491,30 @@ private fun VaultSettingsTab(
 
         item {
             VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Autofill Android Native", style = MaterialTheme.typography.titleMedium)
+                Text("Emergency Kit (Master Password + Secret Key)", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Aktifkan Life OS sebagai layanan Isi Otomatis Android agar akun yang ditautkan bisa diisi langsung di aplikasi native secara aman.",
+                    text = "Buat cadangan .lov2 bergaya 1Password dengan Master Password + Secret Key 256-bit (PBKDF2 600.000 iterasi + AES-256-GCM) agar Vault tetap dapat dipulihkan walau HP hilang/rusak.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    enabled = itemCount > 0 && !transferring,
+                    onClick = onOpenEmergencyKit,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Buat Emergency Kit (.lov2)")
+                }
+            }
+        }
+
+        item {
+            VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Autofill Android & Browser (Auto-Save)", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Aktifkan Life OS sebagai layanan Isi Otomatis Android untuk mengisi login di aplikasi native & browser (Chrome, Samsung Internet, Brave, Edge, Firefox) serta menawarkan simpan/perbarui sandi otomatis.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1222,10 +1530,10 @@ private fun VaultSettingsTab(
 
         item {
             VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Cadangan Terenkripsi (.lov)", style = MaterialTheme.typography.titleMedium)
+                Text("Cadangan Cepat Terenkripsi (.lov)", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Ekspor seluruh isi brankas ke berkas .lov terenkripsi AES-256-GCM dengan kode pemulihan acak 256-bit untuk disimpan secara offline.",
+                    text = "Ekspor seluruh isi brankas ke berkas .lov terenkripsi AES-256-GCM dengan kode pemulihan acak 43 karakter.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1235,7 +1543,7 @@ private fun VaultSettingsTab(
                     onClick = onExportBackup,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Buat Cadangan Terenkripsi (.lov)")
+                    Text("Buat Cadangan Cepat (.lov)")
                 }
             }
         }
@@ -1279,6 +1587,8 @@ private fun LoginEditorSheet(
     onToggleReveal: () -> Unit,
     onApplyGeneratedPassword: (String) -> Unit,
     onCopyField: (label: String, value: String, sensitive: Boolean) -> Unit,
+    onScanQrCamera: () -> Unit,
+    onScanQrGallery: () -> Unit,
     onToggleTotp: () -> Unit,
     onDismiss: () -> Unit,
     onDeleteClick: () -> Unit,
@@ -1504,12 +1814,25 @@ private fun LoginEditorSheet(
                 OutlinedTextField(
                     value = entry.totpSeed.orEmpty(),
                     onValueChange = { onEntryChange(entry.copy(totpSeed = it.take(256))) },
-                    label = { Text("Kunci Autentikator 2FA Base32 (Opsional)") },
+                    label = { Text("Kunci 2FA Base32 / otpauth:// (Opsional)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = onScanQrCamera, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Outlined.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Foto QR 2FA")
+                    }
+                    OutlinedButton(onClick = onScanQrGallery, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("QR dari Galeri")
+                    }
+                }
 
                 if (savedSeedForLiveTotp != null && savedSeedForLiveTotp == entry.totpSeed) {
                     if (!showTotpCode) {
