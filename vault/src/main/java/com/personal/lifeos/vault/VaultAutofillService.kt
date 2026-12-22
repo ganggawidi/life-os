@@ -42,44 +42,70 @@ internal val TRUSTED_BROWSER_PACKAGES = setOf(
 
 internal data class LoginFields(
     val packageName: String,
-    val username: AutofillId,
-    val password: AutofillId,
+    val username: AutofillId?,
+    val password: AutofillId?,
     val webDomain: String? = null
 )
 
+private fun isPasswordNode(node: AssistStructure.ViewNode): Boolean {
+    val hints = node.autofillHints.orEmpty()
+    if (View.AUTOFILL_HINT_PASSWORD in hints) return true
+    val htmlType = node.htmlInfo?.attributes?.firstOrNull { it.first.equals("type", ignoreCase = true) }?.second.orEmpty()
+    if (htmlType.equals("password", ignoreCase = true)) return true
+    val variation = node.inputType and InputType.TYPE_MASK_VARIATION
+    return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+        variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+        variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+}
+
+private fun isUsernameOrEmailNode(node: AssistStructure.ViewNode): Boolean {
+    val hints = node.autofillHints.orEmpty()
+    if (View.AUTOFILL_HINT_USERNAME in hints || View.AUTOFILL_HINT_EMAIL_ADDRESS in hints) return true
+    val htmlType = node.htmlInfo?.attributes?.firstOrNull { it.first.equals("type", ignoreCase = true) }?.second.orEmpty()
+    if (htmlType.equals("email", ignoreCase = true)) return true
+    val variation = node.inputType and InputType.TYPE_MASK_VARIATION
+    if (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+        variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+    ) return true
+    val hintText = "${node.hint.orEmpty()} ${node.idEntry.orEmpty()}".lowercase()
+    return listOf("email", "e-mail", "username", "user_name", "userid", "login", "akun", "surel").any {
+        hintText.contains(it)
+    }
+}
+
 internal fun parseNativeLogin(structure: AssistStructure): LoginFields? {
     val packageName = structure.activityComponent?.packageName ?: return null
-    if (structure.windowNodeCount != 1) return null
+    if (packageName in TRUSTED_BROWSER_PACKAGES) return null
     val stack = ArrayDeque<AssistStructure.ViewNode>()
-    stack.add(structure.getWindowNodeAt(0).rootViewNode)
+    for (w in 0 until structure.windowNodeCount) {
+        stack.add(structure.getWindowNodeAt(w).rootViewNode)
+    }
     var visited = 0
     var username: AutofillId? = null
     var password: AutofillId? = null
     var hasFocus = false
     while (stack.isNotEmpty()) {
-        if (++visited > 2000) return null
+        if (++visited > 2500) break
         val node = stack.removeLast()
-        if (node.webDomain != null || node.className?.contains("WebView", ignoreCase = true) == true) return null
-        if (node.childCount > 2000 - visited - stack.size) return null
+        if (node.childCount > 2500 - visited - stack.size) continue
         repeat(node.childCount) { stack.add(node.getChildAt(it)) }
 
-        if (node.autofillType != View.AUTOFILL_TYPE_TEXT || node.idPackage != packageName) continue
-        val hints = node.autofillHints ?: continue
+        if (node.autofillType != View.AUTOFILL_TYPE_TEXT) continue
         val id = node.autofillId ?: continue
-        if (View.AUTOFILL_HINT_USERNAME in hints || View.AUTOFILL_HINT_EMAIL_ADDRESS in hints) {
-            if (username != null) return null
-            username = id
-            hasFocus = hasFocus || node.isFocused
-        }
-        if (View.AUTOFILL_HINT_PASSWORD in hints) {
-            if (password != null) return null
-            password = id
-            hasFocus = hasFocus || node.isFocused
+        when {
+            isPasswordNode(node) && password == null -> {
+                password = id
+                hasFocus = hasFocus || node.isFocused
+            }
+            isUsernameOrEmailNode(node) && username == null -> {
+                username = id
+                hasFocus = hasFocus || node.isFocused
+            }
         }
     }
-    val userId = username ?: return null
-    val passId = password ?: return null
-    return if (hasFocus && userId != passId) LoginFields(packageName, userId, passId) else null
+    if (username == null && password == null) return null
+    if (username != null && username == password) return null
+    return if (hasFocus) LoginFields(packageName, username, password) else null
 }
 
 internal fun parseBrowserLogin(structure: AssistStructure): LoginFields? {
@@ -96,45 +122,31 @@ internal fun parseBrowserLogin(structure: AssistStructure): LoginFields? {
     var hasFocus = false
 
     while (stack.isNotEmpty()) {
-        if (++visited > 3000) return null
+        if (++visited > 3000) break
         val node = stack.removeLast()
         if (webDomain == null && !node.webDomain.isNullOrBlank()) {
             webDomain = normalizeWebHost(node.webDomain)
         }
-        if (node.childCount > 3000 - visited - stack.size) return null
+        if (node.childCount > 3000 - visited - stack.size) continue
         repeat(node.childCount) { stack.add(node.getChildAt(it)) }
 
         if (node.autofillType != View.AUTOFILL_TYPE_TEXT) continue
         val id = node.autofillId ?: continue
-        val hints = node.autofillHints.orEmpty()
-        val htmlType = node.htmlInfo?.attributes?.firstOrNull { it.first.equals("type", ignoreCase = true) }?.second.orEmpty()
-        val inputVariation = node.inputType and InputType.TYPE_MASK_VARIATION
-        val isPasswordInput = View.AUTOFILL_HINT_PASSWORD in hints ||
-            htmlType.equals("password", ignoreCase = true) ||
-            inputVariation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-            inputVariation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-        val isUsernameInput = View.AUTOFILL_HINT_USERNAME in hints ||
-            View.AUTOFILL_HINT_EMAIL_ADDRESS in hints ||
-            htmlType.equals("email", ignoreCase = true) ||
-            htmlType.equals("text", ignoreCase = true) && (
-                node.hint?.contains("email", ignoreCase = true) == true ||
-                    node.hint?.contains("user", ignoreCase = true) == true ||
-                    node.idEntry?.contains("user", ignoreCase = true) == true ||
-                    node.idEntry?.contains("email", ignoreCase = true) == true
-                )
-
-        if (isPasswordInput && password == null) {
-            password = id
-            hasFocus = hasFocus || node.isFocused
-        } else if (isUsernameInput && username == null) {
-            username = id
-            hasFocus = hasFocus || node.isFocused
+        when {
+            isPasswordNode(node) && password == null -> {
+                password = id
+                hasFocus = hasFocus || node.isFocused
+            }
+            isUsernameOrEmailNode(node) && username == null -> {
+                username = id
+                hasFocus = hasFocus || node.isFocused
+            }
         }
     }
     val domain = webDomain ?: return null
-    val userId = username ?: return null
-    val passId = password ?: return null
-    return if (hasFocus && userId != passId) LoginFields(packageName, userId, passId, domain) else null
+    if (username == null && password == null) return null
+    if (username != null && username == password) return null
+    return if (hasFocus) LoginFields(packageName, username, password, domain) else null
 }
 
 internal fun parseLoginFieldsForSave(structure: AssistStructure): Triple<String, String, String?>? {
@@ -158,22 +170,9 @@ internal fun parseLoginFieldsForSave(structure: AssistStructure): Triple<String,
 
         val textVal = node.autofillValue?.takeIf { it.isText }?.textValue?.toString()?.trim().orEmpty()
         if (textVal.isEmpty()) continue
-        val hints = node.autofillHints.orEmpty()
-        val htmlType = node.htmlInfo?.attributes?.firstOrNull { it.first.equals("type", ignoreCase = true) }?.second.orEmpty()
-        val inputVariation = node.inputType and InputType.TYPE_MASK_VARIATION
-        val isPasswordInput = View.AUTOFILL_HINT_PASSWORD in hints ||
-            htmlType.equals("password", ignoreCase = true) ||
-            inputVariation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-            inputVariation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-        val isUsernameInput = View.AUTOFILL_HINT_USERNAME in hints ||
-            View.AUTOFILL_HINT_EMAIL_ADDRESS in hints ||
-            htmlType.equals("email", ignoreCase = true) ||
-            node.hint?.contains("email", ignoreCase = true) == true ||
-            node.hint?.contains("user", ignoreCase = true) == true
-
-        if (isPasswordInput && passwordVal.isEmpty()) {
+        if (isPasswordNode(node) && passwordVal.isEmpty()) {
             passwordVal = textVal
-        } else if (isUsernameInput && usernameVal.isEmpty()) {
+        } else if (isUsernameOrEmailNode(node) && usernameVal.isEmpty()) {
             usernameVal = textVal
         }
     }
@@ -196,7 +195,7 @@ class VaultAutofillService : AutofillService() {
 
     private fun buildResponse(request: FillRequest): FillResponse? {
         val structure = request.fillContexts.lastOrNull()?.structure ?: return null
-        val fields = parseNativeLogin(structure) ?: parseBrowserLogin(structure) ?: return null
+        val fields = parseBrowserLogin(structure) ?: parseNativeLogin(structure) ?: return null
         val target = installedTarget(fields.packageName) ?: return null
         val intent = Intent(this, FillUnlockActivity::class.java).apply {
             data = Uri.fromParts("lifeos-vault-fill", UUID.randomUUID().toString(), null)
@@ -204,28 +203,31 @@ class VaultAutofillService : AutofillService() {
             putExtra(FILL_CERT, target.signingSha256)
             fields.webDomain?.let { putExtra(FILL_WEB_DOMAIN, it) }
             putExtra(FILL_EXPIRES, SystemClock.elapsedRealtime() + 90_000)
-            putExtra(FILL_USERNAME, fields.username)
-            putExtra(FILL_PASSWORD, fields.password)
+            fields.username?.let { putExtra(FILL_USERNAME, it) }
+            fields.password?.let { putExtra(FILL_PASSWORD, it) }
         }
         val flags = PendingIntent.FLAG_ONE_SHOT or
             if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val authentication = PendingIntent.getActivity(this, 0, intent, flags).intentSender
         val displayTitle = fields.webDomain?.let { "Buka Life OS Vault ($it)" } ?: "Buka Life OS Vault"
-        val dataset = Dataset.Builder(fillLabel(displayTitle))
-            .setValue(fields.username, null)
-            .setValue(fields.password, null)
-            .setAuthentication(authentication)
-            .build()
+        val dsBuilder = Dataset.Builder(fillLabel(displayTitle))
+        fields.username?.let { dsBuilder.setValue(it, null) }
+        fields.password?.let { dsBuilder.setValue(it, null) }
+        dsBuilder.setAuthentication(authentication)
 
-        val saveInfo = SaveInfo.Builder(
-            SaveInfo.SAVE_DATA_TYPE_USERNAME or SaveInfo.SAVE_DATA_TYPE_PASSWORD,
-            arrayOf(fields.username, fields.password)
-        ).build()
+        val respBuilder = FillResponse.Builder().addDataset(dsBuilder.build())
 
-        return FillResponse.Builder()
-            .addDataset(dataset)
-            .setSaveInfo(saveInfo)
-            .build()
+        if (fields.password != null) {
+            val saveIds = listOfNotNull(fields.username, fields.password).toTypedArray()
+            val saveType = if (fields.username != null) {
+                SaveInfo.SAVE_DATA_TYPE_USERNAME or SaveInfo.SAVE_DATA_TYPE_PASSWORD
+            } else {
+                SaveInfo.SAVE_DATA_TYPE_PASSWORD
+            }
+            respBuilder.setSaveInfo(SaveInfo.Builder(saveType, saveIds).build())
+        }
+
+        return respBuilder.build()
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {

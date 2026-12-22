@@ -96,39 +96,41 @@ class FillUnlockActivity : ComponentActivity() {
             finish()
             return
         }
+        val allLoginItems = allLogins.filter { it.itemType == VaultItemType.LOGIN }
         val webDomain = request.first.webDomain
-        val logins = if (webDomain != null) {
-            loginsForWebDomain(allLogins, webDomain)
+        val exactMatches = if (webDomain != null) {
+            loginsForWebDomain(allLoginItems, webDomain)
         } else {
-            loginsForTarget(allLogins, request.second)
+            loginsForTarget(allLoginItems, request.second)
         }
         val targetLabel = webDomain ?: request.second.packageName
-        if (logins.isEmpty()) {
+        if (allLoginItems.isEmpty()) {
             chooser = AlertDialog.Builder(this)
-                .setTitle("Belum ada login cocok")
-                .setMessage(
-                    if (webDomain != null) {
-                        "Belum ada login dengan URL '$webDomain' di Life OS Vault."
-                    } else {
-                        "Tautkan akun ke ${request.second.packageName} dari editor Vault."
-                    }
-                )
+                .setTitle("Brankas Login Kosong")
+                .setMessage("Tambahkan atau impor akun terlebih dahulu di Life OS Vault.")
                 .setPositiveButton("Tutup") { _, _ -> finish() }
                 .setOnCancelListener { finish() }
                 .show()
             return
         }
+
+        val listToShow = if (exactMatches.isNotEmpty()) exactMatches else allLoginItems
+        val dialogTitle = if (exactMatches.isNotEmpty()) {
+            "Isi ke $targetLabel"
+        } else {
+            "Pilih Akun untuk $targetLabel"
+        }
+
         chooser = AlertDialog.Builder(this)
-            .setTitle("Isi ke $targetLabel")
-            .setItems(logins.map { "${it.label} · ${it.username}" }.toTypedArray()) { _, index ->
+            .setTitle(dialogTitle)
+            .setItems(listToShow.map { "${it.label} · ${it.username.ifBlank { "-" }}" }.toTypedArray()) { _, index ->
                 if (verifiedRequest() == request) {
-                    val login = logins[index]
+                    val login = listToShow[index]
                     val fields = request.first
-                    val dataset = Dataset.Builder(fillLabel(login.label))
-                        .setValue(fields.username, AutofillValue.forText(login.username))
-                        .setValue(fields.password, AutofillValue.forText(login.password))
-                        .build()
-                    setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset))
+                    val dsBuilder = Dataset.Builder(fillLabel(login.label))
+                    fields.username?.let { dsBuilder.setValue(it, AutofillValue.forText(login.username)) }
+                    fields.password?.let { dsBuilder.setValue(it, AutofillValue.forText(login.password)) }
+                    setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dsBuilder.build()))
                 }
                 finish()
             }
