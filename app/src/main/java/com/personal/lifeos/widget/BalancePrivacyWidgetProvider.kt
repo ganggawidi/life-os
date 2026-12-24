@@ -28,9 +28,9 @@ class BalancePrivacyWidgetProvider : AppWidgetProvider() {
         if (intent.action == ACTION_TOGGLE_PRIVACY) {
             val app = context.applicationContext as? LifeOsApp
             if (app != null) {
-                app.preferences.toggleHideBalances()
+                app.preferences.togglePrivacyMode()
             } else {
-                AppPreferences(context.applicationContext).toggleHideBalances()
+                AppPreferences(context.applicationContext).togglePrivacyMode()
             }
             LifeOsWidgetProvider.refreshAll(context.applicationContext)
         }
