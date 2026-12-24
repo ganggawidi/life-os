@@ -7,11 +7,12 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Contactless
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Nfc
 import androidx.compose.material.icons.outlined.Visibility
@@ -44,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,20 +68,40 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.data.local.WalletEntity
+import com.personal.lifeos.nfc.NfcBalanceDelta
+import com.personal.lifeos.nfc.NfcBalanceDeltaCalculator
+import com.personal.lifeos.nfc.NfcBalanceDeltaKind
 import com.personal.lifeos.nfc.NfcCardCategory
 import com.personal.lifeos.nfc.NfcCardReader
 import com.personal.lifeos.nfc.NfcCardStore
+import com.personal.lifeos.nfc.NfcTapHistoryEntry
 import com.personal.lifeos.nfc.SavedNfcCard
 import com.personal.lifeos.nfc.ScannedNfcCard
 import com.personal.lifeos.ui.components.CleanCard
 import com.personal.lifeos.ui.util.Formatters
 
+private data class PendingDeltaPrompt(
+    val savedCard: SavedNfcCard,
+    val delta: NfcBalanceDelta
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NfcCardScreen(
     wallets: List<WalletEntity>,
     onUpdateWalletBalance: (walletId: String, newBalance: Long) -> Unit,
     onCreateEmoneyWallet: (name: String, initialBalance: Long) -> Unit,
+    onRecordNfcTransaction: (
+        walletId: String,
+        amount: Long,
+        type: String,
+        categoryId: String,
+        merchant: String,
+        note: String,
+        exactChipBalance: Long?
+    ) -> Unit,
     onSaveCardToVault: (label: String, number: String, expiry: String, notes: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -95,6 +118,44 @@ fun NfcCardScreen(
     var scannedCard by remember { mutableStateOf<ScannedNfcCard?>(null) }
     var revealFullNumber by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
+    var pendingDeltaPrompt by remember { mutableStateOf<PendingDeltaPrompt?>(null) }
+    var selectedPresetLabel by remember { mutableStateOf("Tol") }
+    var customDeltaNote by remember { mutableStateOf("") }
+    var viewingHistoryCard by remember { mutableStateOf<SavedNfcCard?>(null) }
+
+    fun resolveWalletIdForCard(card: SavedNfcCard): String {
+        if (card.linkedWalletId.isNotBlank() && wallets.any { it.id == card.linkedWalletId }) {
+            return card.linkedWalletId
+        }
+        return wallets.firstOrNull {
+            it.name.equals(card.alias, ignoreCase = true) ||
+                it.name.contains("e-money", ignoreCase = true) ||
+                it.name.contains("flazz", ignoreCase = true) ||
+                it.name.contains("brizzi", ignoreCase = true)
+        }?.id ?: wallets.firstOrNull()?.id ?: "brimo"
+    }
+
+    fun appendHistoryAndUpdateCard(
+        existing: SavedNfcCard,
+        newBalance: Long,
+        signedDelta: Long,
+        note: String
+    ): SavedNfcCard {
+        val entry = NfcTapHistoryEntry(
+            timestampMs = System.currentTimeMillis(),
+            previousBalance = existing.lastBalanceRupiah ?: newBalance,
+            newBalance = newBalance,
+            signedDelta = signedDelta,
+            note = note
+        )
+        val updated = existing.copy(
+            lastBalanceRupiah = newBalance,
+            tapHistory = (listOf(entry) + existing.tapHistory).take(10),
+            lastTappedAtMs = System.currentTimeMillis()
+        )
+        savedCards = cardStore.upsert(updated)
+        return updated
+    }
 
     DisposableEffect(activity, nfcAdapter) {
         isNfcEnabled = nfcAdapter?.isEnabled == true
@@ -111,17 +172,53 @@ fun NfcCardScreen(
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         scannedCard = parsed
                         revealFullNumber = false
-                        // Auto-update saved card's last tapped time & chip balance if already saved
+                        pendingDeltaPrompt = null
+
                         val existing = cardStore.findByUid(parsed.uidHex)
-                        if (existing != null) {
-                            val updated = existing.copy(
-                                lastBalanceRupiah = parsed.balanceRupiah ?: existing.lastBalanceRupiah,
-                                lastTappedAtMs = System.currentTimeMillis()
+                        if (existing != null && parsed.balanceRupiah != null) {
+                            val delta = NfcBalanceDeltaCalculator.compute(
+                                previousBalance = existing.lastBalanceRupiah,
+                                newBalance = parsed.balanceRupiah
                             )
-                            savedCards = cardStore.upsert(updated)
-                            if (parsed.balanceRupiah != null && existing.linkedWalletId.isNotBlank()) {
-                                onUpdateWalletBalance(existing.linkedWalletId, parsed.balanceRupiah)
+                            if (delta != null && delta.kind == NfcBalanceDeltaKind.SPENT && existing.autoLogExpense) {
+                                val targetWallet = resolveWalletIdForCard(existing)
+                                onRecordNfcTransaction(
+                                    targetWallet,
+                                    delta.absoluteDelta,
+                                    TxType.EXPENSE,
+                                    "cat_transport",
+                                    "${existing.alias.ifBlank { existing.issuerName }} · Tol/Transport",
+                                    "Auto-catat Tap NFC (${Formatters.rupiah(delta.previousBalance)} -> ${Formatters.rupiah(delta.newBalance)})",
+                                    delta.newBalance
+                                )
+                                appendHistoryAndUpdateCard(
+                                    existing = existing,
+                                    newBalance = delta.newBalance,
+                                    signedDelta = -delta.absoluteDelta,
+                                    note = "Auto-catat Transportasi"
+                                )
+                                Toast.makeText(
+                                    context,
+                                    "Tercatat otomatis: -${Formatters.rupiah(delta.absoluteDelta)} (${existing.alias})",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else if (delta != null && delta.kind != NfcBalanceDeltaKind.UNCHANGED) {
+                                selectedPresetLabel = "Tol"
+                                customDeltaNote = ""
+                                pendingDeltaPrompt = PendingDeltaPrompt(existing, delta)
+                            } else {
+                                val updated = existing.copy(
+                                    lastBalanceRupiah = parsed.balanceRupiah,
+                                    lastTappedAtMs = System.currentTimeMillis()
+                                )
+                                savedCards = cardStore.upsert(updated)
+                                if (existing.linkedWalletId.isNotBlank()) {
+                                    onUpdateWalletBalance(existing.linkedWalletId, parsed.balanceRupiah)
+                                }
                             }
+                        } else if (existing != null) {
+                            val updated = existing.copy(lastTappedAtMs = System.currentTimeMillis())
+                            savedCards = cardStore.upsert(updated)
                         }
                     }
                 },
@@ -138,6 +235,7 @@ fun NfcCardScreen(
 
     val emerald = Color(0xFF059669)
     val amber = Color(0xFFD97706)
+    val danger = Color(0xFFDC2626)
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -195,7 +293,7 @@ fun NfcCardScreen(
                         text = when {
                             !isNfcSupported -> "Sensor NFC tidak ditemukan pada perangkat ini."
                             !isNfcEnabled -> "Aktifkan NFC di pengaturan HP Samsung Anda untuk men-tap kartu e-Money & ATM."
-                            else -> "Tempelkan kartu Mandiri e-Money, BNI TapCash, BRI Brizzi, BCA Flazz, KMT, atau kartu ATM/Debit Contactless di belakang HP selama 1–2 detik."
+                            else -> "Tempelkan kartu Mandiri e-Money, BNI TapCash, BRI Brizzi, BCA Flazz, KMT, atau kartu ATM Contactless di belakang HP selama 1–2 detik."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -217,7 +315,178 @@ fun NfcCardScreen(
             }
         }
 
-        // 2. SCANNED CARD RESULT
+        // 2. AUTO-CATAT DELTA BANNER (PENGELUARAN / TOP-UP TERDETEKSI)
+        pendingDeltaPrompt?.let { prompt ->
+            val d = prompt.delta
+            val isSpent = d.kind == NfcBalanceDeltaKind.SPENT
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.5.dp, if (isSpent) danger else emerald),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (isSpent) {
+                                "Terdeteksi Pemakaian ${Formatters.rupiah(d.absoluteDelta)}"
+                            } else {
+                                "Terdeteksi Top-Up +${Formatters.rupiah(d.absoluteDelta)}"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isSpent) danger else emerald
+                        )
+                        Text(
+                            text = "${prompt.savedCard.alias}: ${Formatters.rupiah(d.previousBalance)} → ${Formatters.rupiah(d.newBalance)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (isSpent) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf("Tol", "Parkir", "KRL / TJ", "Minimarket").forEach { preset ->
+                                    FilterChip(
+                                        selected = selectedPresetLabel == preset,
+                                        onClick = { selectedPresetLabel = preset },
+                                        label = { Text(preset) }
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = customDeltaNote,
+                                onValueChange = { customDeltaNote = it.take(60) },
+                                label = { Text("Catatan opsional (mis. Gerbang Tol Bekasi)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        appendHistoryAndUpdateCard(
+                                            existing = prompt.savedCard,
+                                            newBalance = d.newBalance,
+                                            signedDelta = -d.absoluteDelta,
+                                            note = "Saldo diperbarui (tanpa mutasi)"
+                                        )
+                                        if (prompt.savedCard.linkedWalletId.isNotBlank()) {
+                                            onUpdateWalletBalance(prompt.savedCard.linkedWalletId, d.newBalance)
+                                        }
+                                        pendingDeltaPrompt = null
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Lewati")
+                                }
+                                Button(
+                                    onClick = {
+                                        val catId = if (selectedPresetLabel == "Minimarket") "cat_shopping" else "cat_transport"
+                                        val merchant = "${prompt.savedCard.alias} · $selectedPresetLabel"
+                                        val note = customDeltaNote.ifBlank {
+                                            "Tap NFC (${Formatters.rupiah(d.previousBalance)} → ${Formatters.rupiah(d.newBalance)})"
+                                        }
+                                        val targetWallet = resolveWalletIdForCard(prompt.savedCard)
+                                        onRecordNfcTransaction(
+                                            targetWallet,
+                                            d.absoluteDelta,
+                                            TxType.EXPENSE,
+                                            catId,
+                                            merchant,
+                                            note,
+                                            d.newBalance
+                                        )
+                                        appendHistoryAndUpdateCard(
+                                            existing = prompt.savedCard,
+                                            newBalance = d.newBalance,
+                                            signedDelta = -d.absoluteDelta,
+                                            note = selectedPresetLabel
+                                        )
+                                        pendingDeltaPrompt = null
+                                        Toast.makeText(
+                                            context,
+                                            "Pengeluaran ${Formatters.rupiah(d.absoluteDelta)} dicatat ke Keuangan.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1.5f)
+                                ) {
+                                    Text("Catat Pengeluaran")
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Jika top-up sudah tercatat otomatis oleh notifikasi m-banking, pilih 'Hanya Update Saldo' agar tidak tercatat ganda.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        appendHistoryAndUpdateCard(
+                                            existing = prompt.savedCard,
+                                            newBalance = d.newBalance,
+                                            signedDelta = d.absoluteDelta,
+                                            note = "Top-Up (Update Saldo)"
+                                        )
+                                        if (prompt.savedCard.linkedWalletId.isNotBlank()) {
+                                            onUpdateWalletBalance(prompt.savedCard.linkedWalletId, d.newBalance)
+                                        }
+                                        pendingDeltaPrompt = null
+                                        Toast.makeText(context, "Saldo kartu diperbarui.", Toast.LENGTH_SHORT).show()
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Hanya Update")
+                                }
+                                Button(
+                                    onClick = {
+                                        val targetWallet = resolveWalletIdForCard(prompt.savedCard)
+                                        onRecordNfcTransaction(
+                                            targetWallet,
+                                            d.absoluteDelta,
+                                            TxType.TRANSFER,
+                                            "cat_transfer",
+                                            "Top-Up ${prompt.savedCard.alias}",
+                                            "Top-Up NFC (${Formatters.rupiah(d.previousBalance)} → ${Formatters.rupiah(d.newBalance)})",
+                                            d.newBalance
+                                        )
+                                        appendHistoryAndUpdateCard(
+                                            existing = prompt.savedCard,
+                                            newBalance = d.newBalance,
+                                            signedDelta = d.absoluteDelta,
+                                            note = "Top-Up Transfer"
+                                        )
+                                        pendingDeltaPrompt = null
+                                        Toast.makeText(context, "Top-Up tercatat sebagai Transfer Internal.", Toast.LENGTH_SHORT).show()
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1.3f)
+                                ) {
+                                    Text("Catat Transfer")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. SCANNED CARD RESULT
         scannedCard?.let { card ->
             val savedMatch = savedCards.firstOrNull { it.uidHex.equals(card.uidHex, ignoreCase = true) }
             val linkedWallet = wallets.firstOrNull { it.id == savedMatch?.linkedWalletId }
@@ -381,7 +650,7 @@ fun NfcCardScreen(
             }
         }
 
-        // 3. SAVED CARDS LIST
+        // 4. SAVED CARDS LIST
         item {
             Text(
                 text = "Kartu Tersimpan (${savedCards.size})",
@@ -405,7 +674,11 @@ fun NfcCardScreen(
             items(savedCards, key = { it.uidHex }) { saved ->
                 val linkedWallet = wallets.firstOrNull { it.id == saved.linkedWalletId }
                 val shownBalance = linkedWallet?.balance ?: saved.lastBalanceRupiah
-                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                CleanCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewingHistoryCard = saved }
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -420,6 +693,7 @@ fun NfcCardScreen(
                                 text = buildString {
                                     append(saved.cardNumberMasked.ifBlank { saved.uidHex })
                                     if (saved.expiryMmYy.isNotBlank()) append(" · Exp ${saved.expiryMmYy}")
+                                    if (saved.autoLogExpense) append(" · Auto-Catat")
                                 },
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -433,6 +707,15 @@ fun NfcCardScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = emerald
                             )
+                        }
+                        if (saved.tapHistory.isNotEmpty()) {
+                            IconButton(onClick = { viewingHistoryCard = saved }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.History,
+                                    contentDescription = "Riwayat Tap",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         IconButton(
                             onClick = {
@@ -452,6 +735,47 @@ fun NfcCardScreen(
         }
     }
 
+    // TAP HISTORY DIALOG
+    viewingHistoryCard?.let { hc ->
+        AlertDialog(
+            onDismissRequest = { viewingHistoryCard = null },
+            title = { Text("Riwayat Tap · ${hc.alias.ifBlank { hc.issuerName }}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (hc.tapHistory.isEmpty()) {
+                        Text(
+                            text = "Belum ada perubahan saldo yang tercatat untuk kartu ini.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        hc.tapHistory.forEach { item ->
+                            val sign = if (item.signedDelta >= 0) "+" else "-"
+                            val absAmt = kotlin.math.abs(item.signedDelta)
+                            Column {
+                                Text(
+                                    text = "$sign${Formatters.rupiah(absAmt)} · ${item.note.ifBlank { "Perubahan Saldo" }}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (item.signedDelta < 0) danger else emerald
+                                )
+                                Text(
+                                    text = "${Formatters.dateTime(item.timestampMs)} · ${Formatters.rupiah(item.previousBalance)} → ${Formatters.rupiah(item.newBalance)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewingHistoryCard = null }) { Text("Tutup") }
+            }
+        )
+    }
+
     // SAVE / LINK CARD DIALOG
     if (showSaveDialog && scannedCard != null) {
         val card = scannedCard!!
@@ -461,6 +785,7 @@ fun NfcCardScreen(
             mutableStateOf((card.balanceRupiah ?: existing?.lastBalanceRupiah)?.toString().orEmpty())
         }
         var selectedWalletId by remember(card.uidHex) { mutableStateOf(existing?.linkedWalletId.orEmpty()) }
+        var autoLogExpense by remember(card.uidHex) { mutableStateOf(existing?.autoLogExpense ?: false) }
         var createNewEmoneyWallet by remember(card.uidHex) {
             mutableStateOf(card.category == NfcCardCategory.EMONEY && existing == null)
         }
@@ -487,6 +812,21 @@ fun NfcCardScreen(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.fillMaxWidth()
                         )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Auto-catat tanpa tanya", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "Langsung catat ke Transportasi bila saldo turun saat di-tap",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(checked = autoLogExpense, onCheckedChange = { autoLogExpense = it })
+                        }
                     }
 
                     Text(
@@ -546,6 +886,11 @@ fun NfcCardScreen(
                     enabled = alias.isNotBlank(),
                     onClick = {
                         val balLong = manualBalance.toLongOrNull()
+                        val prevBal = existing?.lastBalanceRupiah
+                        val delta = if (existing != null && card.category != NfcCardCategory.BANK_CARD) {
+                            NfcBalanceDeltaCalculator.compute(prevBal, balLong)
+                        } else null
+
                         val toSave = SavedNfcCard(
                             uidHex = card.uidHex,
                             alias = alias.trim(),
@@ -556,6 +901,8 @@ fun NfcCardScreen(
                             expiryMmYy = card.expiryMmYy,
                             lastBalanceRupiah = balLong,
                             linkedWalletId = selectedWalletId,
+                            autoLogExpense = autoLogExpense,
+                            tapHistory = existing?.tapHistory ?: emptyList(),
                             lastTappedAtMs = System.currentTimeMillis()
                         )
                         savedCards = cardStore.upsert(toSave)
@@ -565,6 +912,11 @@ fun NfcCardScreen(
                             onCreateEmoneyWallet(alias.trim(), balLong ?: 0L)
                         }
                         showSaveDialog = false
+                        if (delta != null && delta.kind != NfcBalanceDeltaKind.UNCHANGED) {
+                            selectedPresetLabel = "Tol"
+                            customDeltaNote = ""
+                            pendingDeltaPrompt = PendingDeltaPrompt(toSave, delta)
+                        }
                         Toast.makeText(context, "Kartu '${alias.trim()}' tersimpan.", Toast.LENGTH_SHORT).show()
                     }
                 ) {

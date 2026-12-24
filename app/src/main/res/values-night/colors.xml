@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_surface">#F2121215</color>
+    <color name="widget_stroke">#27272A</color>
+    <color name="widget_btn_surface">#1F1F24</color>
+    <color name="widget_btn_stroke">#303036</color>
+    <color name="widget_text_primary">#FAFAFA</color>
+    <color name="widget_text_secondary">#D4D4D8</color>
+    <color name="widget_text_muted">#A1A1AA</color>
+    <color name="widget_divider">#27272A</color>
+    <color name="widget_accent_emerald">#34D399</color>
+    <color name="widget_accent_danger">#F87171</color>
+</resources>

@@ -48,11 +48,18 @@ class LifeOsWidgetProvider : AppWidgetProvider() {
         const val ACTION_ADD_TX = "ADD_TX"
         const val ACTION_OPEN_AI = "OPEN_AI"
         const val ACTION_OPEN_SCAN = "OPEN_SCAN"
+        const val ACTION_OPEN_FINANCE = "OPEN_FINANCE"
+        const val ACTION_OPEN_VPN = "OPEN_VPN"
+        const val ACTION_OPEN_NFC = "OPEN_NFC"
+        const val ACTION_OPEN_GYM = "OPEN_GYM"
 
         private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         fun refreshAll(context: Context) {
             val appCtx = context.applicationContext
+            BalancePrivacyWidgetProvider.refreshAll(appCtx)
+            ShieldNfcWidgetProvider.refreshAll(appCtx)
+            GymHealthWidgetProvider.refreshAll(appCtx)
             val manager = AppWidgetManager.getInstance(appCtx)
             val ids = manager.getAppWidgetIds(ComponentName(appCtx, LifeOsWidgetProvider::class.java))
             if (ids == null || ids.isEmpty()) return

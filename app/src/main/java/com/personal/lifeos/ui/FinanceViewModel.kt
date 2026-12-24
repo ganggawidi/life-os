@@ -351,6 +351,32 @@ class FinanceViewModel(
         }
     }
 
+    fun recordNfcEmoneyTransaction(
+        walletId: String,
+        amount: Long,
+        type: String,
+        categoryId: String,
+        merchant: String,
+        note: String,
+        exactChipBalance: Long?
+    ) {
+        if (amount <= 0L) return
+        viewModelScope.launch {
+            repository.addTransaction(
+                walletId = walletId,
+                categoryId = categoryId,
+                amount = amount,
+                type = type,
+                merchant = merchant,
+                note = note,
+                source = "NFC_EMONEY"
+            )
+            if (exactChipBalance != null) {
+                repository.setWalletBalance(walletId, exactChipBalance)
+            }
+        }
+    }
+
     fun addCustomWallet(name: String, type: String, initialBalance: Long) {
         viewModelScope.launch {
             repository.addCustomWallet(name, type, initialBalance)

@@ -259,17 +259,49 @@ class MainActivity : ComponentActivity() {
                         LifeOsWidgetProvider.ACTION_ADD_TX -> {
                             showSettingsPage = false
                             showAiPage = false
+                            showVpnPage = false
+                            showNfcPage = false
                             showAddTxSheet = true
                         }
                         LifeOsWidgetProvider.ACTION_OPEN_AI -> {
                             showSettingsPage = false
+                            showVpnPage = false
+                            showNfcPage = false
                             showAiPage = true
                         }
                         LifeOsWidgetProvider.ACTION_OPEN_SCAN -> {
                             showSettingsPage = false
                             showAiPage = false
+                            showVpnPage = false
+                            showNfcPage = false
                             aiViewModel.clearScanState()
                             showScannerSheet = true
+                        }
+                        LifeOsWidgetProvider.ACTION_OPEN_FINANCE -> {
+                            showSettingsPage = false
+                            showAiPage = false
+                            showVpnPage = false
+                            showNfcPage = false
+                            selectedTab = 1
+                        }
+                        LifeOsWidgetProvider.ACTION_OPEN_VPN -> {
+                            showSettingsPage = false
+                            showAiPage = false
+                            showNfcPage = false
+                            showVpnPage = true
+                        }
+                        LifeOsWidgetProvider.ACTION_OPEN_NFC -> {
+                            showSettingsPage = false
+                            showAiPage = false
+                            showVpnPage = false
+                            showNfcPage = true
+                        }
+                        LifeOsWidgetProvider.ACTION_OPEN_GYM -> {
+                            showSettingsPage = false
+                            showAiPage = false
+                            showVpnPage = false
+                            showNfcPage = false
+                            selectedTab = 4
                         }
                     }
                     pendingWidgetAction.value = null
@@ -593,6 +625,18 @@ class MainActivity : ComponentActivity() {
                                 onUpdateWalletBalance = financeViewModel::setExactWalletBalance,
                                 onCreateEmoneyWallet = { name, bal ->
                                     financeViewModel.addCustomWallet(name, "EWALLET", bal)
+                                },
+                                onRecordNfcTransaction = { walletId, amount, type, categoryId, merchant, note, exactChipBalance ->
+                                    financeViewModel.recordNfcEmoneyTransaction(
+                                        walletId = walletId,
+                                        amount = amount,
+                                        type = type,
+                                        categoryId = categoryId,
+                                        merchant = merchant,
+                                        note = note,
+                                        exactChipBalance = exactChipBalance
+                                    )
+                                    LifeOsWidgetProvider.refreshAll(this@MainActivity)
                                 },
                                 onSaveCardToVault = { label, number, expiry, notes ->
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

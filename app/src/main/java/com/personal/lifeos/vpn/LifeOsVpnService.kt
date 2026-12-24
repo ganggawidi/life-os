@@ -426,6 +426,9 @@ class LifeOsVpnService : VpnService() {
                 ComponentName(this, LifeOsVpnTileService::class.java)
             )
         }
+        runCatching {
+            com.personal.lifeos.widget.ShieldNfcWidgetProvider.refreshAll(this)
+        }
     }
 
     private fun buildNotification(title: String, subtitle: String): Notification {

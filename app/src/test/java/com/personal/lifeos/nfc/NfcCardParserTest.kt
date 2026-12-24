@@ -51,4 +51,22 @@ class NfcCardParserTest {
         val pdol = NfcCardParser.hexToBytes("9F66049F02069F3704")
         assertEquals(14, NfcCardParser.computePdolTotalLength(pdol))
     }
+
+    @Test
+    fun computesNfcBalanceDeltaForSpendTopUpAndUnchanged() {
+        val spent = NfcBalanceDeltaCalculator.compute(100_000L, 85_000L)
+        assertNotNull(spent)
+        assertEquals(NfcBalanceDeltaKind.SPENT, spent!!.kind)
+        assertEquals(15_000L, spent.absoluteDelta)
+
+        val topUp = NfcBalanceDeltaCalculator.compute(85_000L, 185_000L)
+        assertNotNull(topUp)
+        assertEquals(NfcBalanceDeltaKind.TOP_UP, topUp!!.kind)
+        assertEquals(100_000L, topUp.absoluteDelta)
+
+        val same = NfcBalanceDeltaCalculator.compute(50_000L, 50_000L)
+        assertNotNull(same)
+        assertEquals(NfcBalanceDeltaKind.UNCHANGED, same!!.kind)
+        assertEquals(0L, same.absoluteDelta)
+    }
 }

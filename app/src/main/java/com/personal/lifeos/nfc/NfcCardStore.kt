@@ -13,6 +13,20 @@ class NfcCardStore(context: Context) {
             val arr = JSONArray(raw)
             List(arr.length()) { idx ->
                 val o = arr.getJSONObject(idx)
+                val histArr = o.optJSONArray("tapHistory")
+                val history = if (histArr != null) {
+                    List(histArr.length()) { hIdx ->
+                        val h = histArr.getJSONObject(hIdx)
+                        NfcTapHistoryEntry(
+                            timestampMs = h.optLong("timestampMs", 0L),
+                            previousBalance = h.optLong("previousBalance", 0L),
+                            newBalance = h.optLong("newBalance", 0L),
+                            signedDelta = h.optLong("signedDelta", 0L),
+                            note = h.optString("note")
+                        )
+                    }
+                } else emptyList()
+
                 SavedNfcCard(
                     uidHex = o.optString("uidHex"),
                     alias = o.optString("alias"),
@@ -26,6 +40,8 @@ class NfcCardStore(context: Context) {
                         o.optLong("lastBalanceRupiah")
                     } else null,
                     linkedWalletId = o.optString("linkedWalletId"),
+                    autoLogExpense = o.optBoolean("autoLogExpense", false),
+                    tapHistory = history,
                     lastTappedAtMs = o.optLong("lastTappedAtMs", System.currentTimeMillis())
                 )
             }.filter { it.uidHex.isNotBlank() }
@@ -61,10 +77,23 @@ class NfcCardStore(context: Context) {
                 .put("cardNumberMasked", c.cardNumberMasked)
                 .put("expiryMmYy", c.expiryMmYy)
                 .put("linkedWalletId", c.linkedWalletId)
+                .put("autoLogExpense", c.autoLogExpense)
                 .put("lastTappedAtMs", c.lastTappedAtMs)
             if (c.lastBalanceRupiah != null) {
                 obj.put("lastBalanceRupiah", c.lastBalanceRupiah)
             }
+            val histArr = JSONArray()
+            c.tapHistory.take(10).forEach { h ->
+                histArr.put(
+                    JSONObject()
+                        .put("timestampMs", h.timestampMs)
+                        .put("previousBalance", h.previousBalance)
+                        .put("newBalance", h.newBalance)
+                        .put("signedDelta", h.signedDelta)
+                        .put("note", h.note)
+                )
+            }
+            obj.put("tapHistory", histArr)
             arr.put(obj)
         }
         prefs.edit().putString("cards_json", arr.toString()).apply()

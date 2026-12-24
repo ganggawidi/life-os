@@ -110,10 +110,10 @@
             </intent-filter>
         </receiver>
 
-        <!-- Home Screen Glanceable Widget (Samsung One UI / Android) -->
+        <!-- Home Screen Glanceable Widgets (Samsung One UI / Android) -->
         <receiver
             android:name=".widget.LifeOsWidgetProvider"
-            android:label="Life OS Ringkas"
+            android:label="Life OS · Ringkas"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -121,6 +121,44 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/life_os_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BalancePrivacyWidgetProvider"
+            android:label="Life OS · Saldo &amp; Privasi"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.personal.lifeos.widget.TOGGLE_PRIVACY" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_balance_privacy_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.ShieldNfcWidgetProvider"
+            android:label="Life OS · Shield &amp; NFC"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.personal.lifeos.widget.TOGGLE_SHIELD" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_shield_nfc_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.GymHealthWidgetProvider"
+            android:label="Life OS · Gym &amp; Kesehatan"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_gym_health_info" />
         </receiver>
 
         <!-- Life OS Quantum Shield VPN & Quick Settings Tile -->
