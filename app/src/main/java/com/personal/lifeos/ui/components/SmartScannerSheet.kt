@@ -110,7 +110,7 @@ fun SmartScannerSheet(
 
             if (aiState.isScanningImage) {
                 Text(
-                    text = "Menganalisis gambar dengan Gemini 2.5 Flash Vision...",
+                    text = "Menganalisis gambar dengan Gemini Vision...",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

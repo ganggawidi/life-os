@@ -1,11 +1,21 @@
 package com.personal.lifeos.ai
 
+import android.net.VpnService
 import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.calendar.GoogleCalendarBridge
 import com.personal.lifeos.data.local.AiMemoryEntity
+import com.personal.lifeos.data.local.ThemeModePref
 import com.personal.lifeos.data.local.TxSource
 import com.personal.lifeos.data.local.TxType
+import com.personal.lifeos.nfc.NfcCardStore
+import com.personal.lifeos.sync.SupabaseSyncManager
 import com.personal.lifeos.ui.util.Formatters
+import com.personal.lifeos.vpn.AppGuardScope
+import com.personal.lifeos.vpn.LifeOsVpnService
+import com.personal.lifeos.vpn.TunnelKind
+import com.personal.lifeos.vpn.VpnConfigStore
+import com.personal.lifeos.vpn.VpnStateHolder
+import com.personal.lifeos.widget.LifeOsWidgetProvider
 import java.util.UUID
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
@@ -29,13 +39,50 @@ class AiToolExecutor(private val app: LifeOsApp) {
         val calTodo = handleGetTodosAndCalendar()
         val gym = handleGetGymSummary()
         val memories = app.database.aiAndReceiptDao().getMemoriesSnapshot()
+        val wallets = app.repository.getWalletsSnapshot()
+        val recentTxs = app.repository.getAllTransactionsSnapshot().take(5)
+        val nfcCards = runCatching { NfcCardStore(app.applicationContext).loadAll() }.getOrDefault(emptyList())
+        val vpnState = VpnStateHolder.state.value
+        val activeReminders = runCatching {
+            app.productivityRepository.reminders.first().filter { !it.isCompleted }.take(4)
+        }.getOrDefault(emptyList())
 
         val sb = StringBuilder()
-        sb.appendLine("RINGKASAN DATA PENGGUNA SAAT INI:")
+        sb.appendLine("RINGKASAN DATA APLIKASI LIFE OS SAAT INI:")
         sb.appendLine("- Total Saldo: Rp ${fin.optLong("total_balance")} | Keluar Hari Ini: Rp ${fin.optLong("today_expense")}")
         sb.appendLine("- Keluar Minggu Ini: Rp ${fin.optLong("week_expense")} (Target Rp ${fin.optLong("weekly_limit")}, Sisa Rp ${fin.optLong("weekly_remaining")})")
         sb.appendLine("- Keluar Bulan Ini: Rp ${fin.optLong("month_expense")} (Target Rp ${fin.optLong("monthly_limit")}, Sisa Rp ${fin.optLong("monthly_remaining")})")
         sb.appendLine("- Pemasukan Bulan Ini: Rp ${fin.optLong("month_income")}")
+
+        if (wallets.isNotEmpty()) {
+            sb.appendLine("- Rincian Saldo Dompet: " + wallets.joinToString(", ") { "${it.name}=Rp ${it.balance}" })
+        }
+        if (recentTxs.isNotEmpty()) {
+            sb.appendLine("- 5 Transaksi Terakhir:")
+            recentTxs.forEach { tx ->
+                val sign = if (tx.type == TxType.INCOME) "+" else if (tx.type == TxType.EXPENSE) "-" else "~"
+                sb.appendLine("  * ${tx.merchant}: $sign Rp ${tx.amount} (${tx.type}, ${Formatters.dateTime(tx.occurredAt)})")
+            }
+        }
+        if (nfcCards.isNotEmpty()) {
+            sb.appendLine("- Kartu NFC/e-Money Tersimpan: " + nfcCards.joinToString(", ") { c ->
+                val bal = c.lastBalanceRupiah?.let { "Rp $it" } ?: "tanpa saldo chip"
+                "${c.alias} ($bal)"
+            })
+        }
+        sb.appendLine(
+            "- Status Quantum Shield VPN: ${if (vpnState.isRunning) "AKTIF (${vpnState.activeKind.shortBadge}, ${vpnState.appScope.label}, ${vpnState.blockedQueries} pelacak diblokir)" else "NONAKTIF"}"
+        )
+        sb.appendLine(
+            "- Pengaturan Aplikasi: Mode Privasi=${if (app.preferences.hideBalances.value) "Sembunyi" else "Tampil"}, Tema=${app.preferences.themeMode.value.name}"
+        )
+        if (activeReminders.isNotEmpty()) {
+            sb.appendLine("- Pengingat & Tagihan Mendatang:")
+            activeReminders.forEach { r ->
+                val billStr = if (r.isBill && r.billAmount > 0L) " (Tagihan Rp ${r.billAmount})" else ""
+                sb.appendLine("  * ${r.title}$billStr · ${Formatters.dateTime(r.triggerAtEpochMs)}")
+            }
+        }
 
         val events = calTodo.optJSONArray("calendar_today_tomorrow")
         if (events != null && events.length() > 0) {
@@ -93,8 +140,147 @@ class AiToolExecutor(private val app: LifeOsApp) {
             "log_body_weight" -> handleLogBodyWeight(args)
             "toggle_habit" -> handleToggleHabit(args)
             "add_saving_goal" -> handleAddSavingGoal(args)
+            "control_quantum_shield" -> handleControlQuantumShield(args)
+            "control_app_settings" -> handleControlAppSettings(args)
+            "get_detailed_finance_report" -> handleGetDetailedFinanceReport(args) to null
+            "trigger_cloud_sync" -> handleTriggerCloudSync()
             else -> JSONObject().put("error", "Unknown tool: $name") to null
+        }.also { (_, badge) ->
+            if (!badge.isNullOrBlank()) {
+                runCatching { LifeOsWidgetProvider.refreshAll(app.applicationContext) }
+            }
         }
+    }
+
+    private fun handleControlQuantumShield(args: JSONObject): Pair<JSONObject, String?> {
+        val action = args.optString("action", "").uppercase()
+        val cfg = VpnConfigStore(app.applicationContext)
+
+        val kindStr = args.optString("tunnel_kind", "").uppercase()
+        if (kindStr.isNotBlank()) {
+            runCatching { TunnelKind.valueOf(kindStr) }.getOrNull()?.let { cfg.setTunnelKind(it) }
+        }
+        val scopeStr = args.optString("app_scope", "").uppercase()
+        if (scopeStr.isNotBlank()) {
+            runCatching { AppGuardScope.valueOf(scopeStr) }.getOrNull()?.let { cfg.setAppScope(it) }
+        }
+
+        return when (action) {
+            "STOP" -> {
+                LifeOsVpnService.stop(app.applicationContext)
+                JSONObject().put("status", "stopped") to "Quantum Shield dimatikan"
+            }
+            "START" -> {
+                val prep = VpnService.prepare(app.applicationContext)
+                if (prep != null) {
+                    JSONObject().put(
+                        "error",
+                        "Izin VPN Android belum pernah diberikan. Buka ikon Perisai di pojok kanan atas lalu tekan Nyalakan sekali untuk memberi izin sistem."
+                    ) to null
+                } else {
+                    LifeOsVpnService.start(app.applicationContext)
+                    val modeLabel = cfg.getTunnelKind().shortBadge
+                    JSONObject().put("status", "started").put("mode", modeLabel) to "Quantum Shield dinyalakan ($modeLabel)"
+                }
+            }
+            "SET_MODE" -> {
+                LifeOsVpnService.restartIfRunning(app.applicationContext)
+                val desc = "${cfg.getTunnelKind().shortBadge} · ${cfg.getAppScope().label}"
+                JSONObject().put("status", "updated").put("mode", desc) to "Mode Shield: $desc"
+            }
+            else -> JSONObject().put("error", "Aksi Quantum Shield tidak dikenal.") to null
+        }
+    }
+
+    private fun handleControlAppSettings(args: JSONObject): Pair<JSONObject, String?> {
+        val changes = mutableListOf<String>()
+        if (args.has("hide_balances") && !args.isNull("hide_balances")) {
+            val targetHide = args.optBoolean("hide_balances")
+            if (app.preferences.hideBalances.value != targetHide) {
+                app.preferences.togglePrivacyMode()
+            }
+            changes.add(if (targetHide) "Saldo disembunyikan" else "Saldo ditampilkan")
+        }
+        val themeStr = args.optString("theme_mode", "").uppercase()
+        if (themeStr.isNotBlank()) {
+            val pref = when (themeStr) {
+                "DARK" -> ThemeModePref.DARK
+                "LIGHT" -> ThemeModePref.LIGHT
+                else -> ThemeModePref.AUTO
+            }
+            app.preferences.setThemeMode(pref)
+            changes.add("Tema ${pref.name}")
+        }
+        if (changes.isEmpty()) {
+            return JSONObject().put("error", "Tidak ada pengaturan yang diubah.") to null
+        }
+        val summary = changes.joinToString(" · ")
+        return JSONObject().put("status", "ok").put("summary", summary) to summary
+    }
+
+    private suspend fun handleGetDetailedFinanceReport(args: JSONObject): JSONObject {
+        val period = args.optString("period", "MONTH").uppercase()
+        val catQuery = args.optString("category_query", "").trim().lowercase()
+        val walletQuery = args.optString("wallet_query", "").trim().lowercase()
+
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val monthStart = today.withDayOfMonth(1)
+
+        val wallets = app.repository.getWalletsSnapshot().associateBy { it.id }
+        val categories = app.repository.categories.first().associateBy { it.id }
+        val allTxs = app.repository.getAllTransactionsSnapshot()
+
+        val filtered = allTxs.filter { tx ->
+            val d = Instant.ofEpochMilli(tx.occurredAt).atZone(zone).toLocalDate()
+            val matchDate = when (period) {
+                "TODAY" -> d == today
+                "WEEK" -> !d.isBefore(weekStart)
+                else -> !d.isBefore(monthStart)
+            }
+            val wName = wallets[tx.walletId]?.name?.lowercase().orEmpty()
+            val cName = categories[tx.categoryId]?.name?.lowercase().orEmpty()
+            val matchCat = catQuery.isBlank() || cName.contains(catQuery) || tx.categoryId.lowercase().contains(catQuery) || tx.merchant.lowercase().contains(catQuery)
+            val matchWallet = walletQuery.isBlank() || wName.contains(walletQuery) || tx.walletId.lowercase().contains(walletQuery)
+            matchDate && matchCat && matchWallet
+        }
+
+        val totalExpense = filtered.filter { it.type == TxType.EXPENSE }.sumOf { it.amount }
+        val totalIncome = filtered.filter { it.type == TxType.INCOME }.sumOf { it.amount }
+        val itemsArr = JSONArray()
+        filtered.take(15).forEach { tx ->
+            itemsArr.put(
+                JSONObject()
+                    .put("merchant", tx.merchant)
+                    .put("amount", tx.amount)
+                    .put("type", tx.type)
+                    .put("wallet", wallets[tx.walletId]?.name ?: tx.walletId)
+                    .put("category", categories[tx.categoryId]?.name ?: tx.categoryId)
+                    .put("time", Formatters.dateTime(tx.occurredAt))
+            )
+        }
+        return JSONObject()
+            .put("period", period)
+            .put("matched_count", filtered.size)
+            .put("total_expense", totalExpense)
+            .put("total_income", totalIncome)
+            .put("transactions", itemsArr)
+    }
+
+    private suspend fun handleTriggerCloudSync(): Pair<JSONObject, String?> {
+        if (!app.preferences.supabaseConfigured.value) {
+            return JSONObject().put("error", "Sinkronisasi Supabase Cloud belum diatur di menu Sistem.") to null
+        }
+        val res = SupabaseSyncManager.syncNow(app)
+        return res.fold(
+            onSuccess = { report ->
+                JSONObject().put("status", "ok").put("detail", report.toString()) to "Sinkron Cloud selesai"
+            },
+            onFailure = { err ->
+                JSONObject().put("error", err.message ?: "Sinkronisasi Cloud gagal.") to null
+            }
+        )
     }
 
     private suspend fun handleCompleteTodo(args: JSONObject): Pair<JSONObject, String?> {

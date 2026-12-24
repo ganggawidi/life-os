@@ -81,15 +81,17 @@ data class AiChatResult(
 object GeminiClient {
 
     private val MODEL_CANDIDATES = listOf(
-        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
         "gemini-flash-latest",
-        "gemini-3-flash-preview"
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash"
     )
 
     @Volatile
     private var resolvedModel: String? = null
 
-    fun compressUriToBase64Jpeg(context: Context, uri: Uri, maxDim: Int = 1280): Result<String> = runCatching {
+    fun compressUriToBase64Jpeg(context: Context, uri: Uri, maxDim: Int = 1024): Result<String> = runCatching {
         val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Gagal membaca gambar.")
 
@@ -104,7 +106,7 @@ object GeminiClient {
             ?: throw IllegalStateException("Format gambar tidak didukung.")
 
         val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        bmp.compress(Bitmap.CompressFormat.JPEG, 78, out)
         bmp.recycle()
         Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
@@ -186,23 +188,74 @@ object GeminiClient {
                 )
                 .put(
                     "generationConfig",
-                    JSONObject().put("responseMimeType", "application/json")
+                    JSONObject()
+                        .put("responseMimeType", "application/json")
+                        .put("maxOutputTokens", 1024)
                 )
 
-            val responseJson = postGenerateContent(apiKey, reqBody)
+            val responseJson = postGenerateContent(apiKey, reqBody, readTimeoutMs = 35_000)
             val text = extractFirstText(responseJson)
             parseSmartScanJson(text)
         }
     }
 
-    fun parseSmartScanJson(rawJsonText: String): SmartScanResult {
-        val cleaned = rawJsonText
+    private fun extractFirstJsonObject(raw: String): JSONObject {
+        val stripped = raw
             .trim()
             .removePrefix("```json")
+            .removePrefix("```JSON")
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
-        val obj = JSONObject(cleaned)
+        if (stripped.startsWith("[")) {
+            val arr = JSONArray(stripped)
+            if (arr.length() > 0 && arr.optJSONObject(0) != null) {
+                return arr.getJSONObject(0)
+            }
+        }
+        val start = stripped.indexOf('{')
+        val end = stripped.lastIndexOf('}')
+        if (start >= 0 && end > start) {
+            return JSONObject(stripped.substring(start, end + 1))
+        }
+        return JSONObject(stripped)
+    }
+
+    private fun parseFlexibleRupiah(obj: JSONObject, key: String): Long {
+        if (!obj.has(key) || obj.isNull(key)) return 0L
+        val raw = obj.opt(key) ?: return 0L
+        return when (raw) {
+            is Number -> raw.toLong().coerceAtLeast(0L)
+            is String -> {
+                val cleaned = raw.trim()
+                    .replace(Regex("(?i)rp\\.?|\\s"), "")
+                    .replace(Regex(",\\d{1,2}$"), "")
+                    .replace(Regex("\\.\\d{2}$"), "")
+                    .filter { it.isDigit() }
+                cleaned.toLongOrNull() ?: 0L
+            }
+            else -> 0L
+        }
+    }
+
+    private fun normalizeWalletId(raw: String): String {
+        val v = raw.trim().lowercase()
+        return when {
+            v.contains("bca") -> "mybca"
+            v.contains("bri") -> "brimo"
+            v.contains("jago") -> "jago"
+            v.contains("sea") -> "seabank"
+            v.contains("wondr") || v.contains("bni") -> "wondr"
+            v.contains("gopay") || v.contains("gojek") -> "gopay"
+            v.contains("ovo") -> "ovo"
+            v.contains("dana") -> "dana"
+            v.isBlank() -> "cash"
+            else -> v
+        }
+    }
+
+    fun parseSmartScanJson(rawJsonText: String): SmartScanResult {
+        val obj = extractFirstJsonObject(rawJsonText)
         val kind = obj.optString("kind", "RECEIPT").uppercase()
 
         return when (kind) {
@@ -233,20 +286,20 @@ object GeminiClient {
                     for (i in 0 until itemsArr.length()) {
                         val itObj = itemsArr.optJSONObject(i) ?: continue
                         val name = itObj.optString("name", "").trim()
-                        val sub = itObj.optLong("subtotal", 0L)
+                        val sub = parseFlexibleRupiah(itObj, "subtotal")
                         if (name.isNotEmpty() && sub > 0L) {
                             val qty = itObj.optInt("qty", 1).coerceAtLeast(1)
-                            val unit = itObj.optLong("unit_price", sub / qty)
+                            val unit = parseFlexibleRupiah(itObj, "unit_price").takeIf { it > 0L } ?: (sub / qty)
                             add(ScannedReceiptItem(name = name, quantity = qty, unitPrice = unit, subtotal = sub))
                         }
                     }
                 }
-                val parsedTotal = obj.optLong("total_amount", 0L)
+                val parsedTotal = parseFlexibleRupiah(obj, "total_amount")
                 val finalTotal = if (parsedTotal > 0L) parsedTotal else items.sumOf { it.subtotal }
                 SmartScanResult.Receipt(
                     merchant = obj.optString("merchant", "Transaksi Struk").ifBlank { "Transaksi Struk" },
                     totalAmount = finalTotal,
-                    walletId = obj.optString("wallet_id", "cash").ifBlank { "cash" },
+                    walletId = normalizeWalletId(obj.optString("wallet_id", "cash")),
                     categoryId = obj.optString("category_id", "cat_other").ifBlank { "cat_other" },
                     note = obj.optString("note", "").trim(),
                     items = items
@@ -356,16 +409,20 @@ object GeminiClient {
 
     private fun looksLikeWriteIntent(message: String): Boolean {
         val lower = message.lowercase()
-        val writeKeywords = listOf(
+        val controlAndQueryKeywords = listOf(
             "catat", "tambah", "buat", "bikin", "simpan", "masukkan", "input", "tulis",
             "ingatkan", "ingetin", "remind", "alarm", "jadwalkan", "jadwalin", "acara", "meeting", "rapat",
             "beli ", "bayar ", "jajan ", "topup", "top up", "isi saldo", "transfer", "pindah", "kirim ",
             "gaji", "pemasukan", "talang", "lunas", "set saldo", "atur saldo", "set target", "atur target",
             "ubah ", "ganti ", "hapus ", "batalkan", "selesaikan", "tandai ", "centang", "ceklist", "ingat ",
             "makan ", "protein", "kalori", "berat badan", "bb ", "kantong tabungan", "saving goal",
-            "add ", "create ", "log ", "record ", "update ", "delete ", "set "
+            "nyalakan", "nyalain", "matikan", "matiin", "aktifkan", "nonaktifkan", "hidupkan",
+            "vpn", "shield", "warp", "bank guard", "privasi", "sembunyikan", "tampilkan",
+            "tema", "mode gelap", "mode terang", "dark mode", "light mode", "sinkron", "sync",
+            "rincian", "daftar pengeluaran", "kategori", "transaksi ", "detail ",
+            "add ", "create ", "log ", "record ", "update ", "delete ", "set ", "turn on", "turn off"
         )
-        return writeKeywords.any { lower.contains(it) }
+        return controlAndQueryKeywords.any { lower.contains(it) }
     }
 
     suspend fun chatWithTools(
@@ -390,9 +447,9 @@ object GeminiClient {
                 $liveContextSnapshot
 
                 Aturan:
-                - Kamu adalah asisten agentic yang BISA langsung mengeksekusi aksi di aplikasi Life OS melalui tools (Keuangan, Transfer, Saldo, Target Budget, Google Calendar, To-Do, Reminder, Quick Notes, Habit Harian, Nutrisi/Protein, Berat Badan, Kantong Tabungan, dan Memori Pribadi).
-                - Jika pengguna meminta melakukan aksi (mencatat, mengubah, menghapus, memindahkan dana, menjadwalkan ke Google Calendar, mencentang tugas/habit, mengatur saldo/limit, mencatat makanan/berat badan, menyimpan catatan/memori), WAJIB langsung panggil tool yang sesuai tanpa bertanya ulang kecuali data krusial benar-benar tidak ada.
-                - Untuk pertanyaan baca data (saldo, pengeluaran, agenda, To-Do, Gym), langsung jawab cepat berdasarkan RINGKASAN DATA di atas.
+                - Kamu adalah asisten pribadi & pengendali aplikasi "Life OS" yang BISA langsung mengeksekusi aksi lewat tools: Keuangan (catat/ubah/hapus transaksi, transfer, saldo, target budget, laporan detail per kategori/dompet), Google Calendar, To-Do, Reminder, Quick Notes, Habit Harian, Nutrisi/Protein, Berat Badan, Kantong Tabungan, Memori Pribadi, Kontrol Quantum Shield VPN (nyalakan/matikan/ganti mode), Pengaturan Privasi & Tema, serta Sinkronisasi Cloud.
+                - Jika pengguna meminta melakukan aksi atau mengontrol fitur aplikasi, WAJIB langsung panggil tool yang sesuai tanpa bertanya ulang kecuali data krusial benar-benar tidak ada.
+                - Untuk pertanyaan baca data (saldo tiap dompet, pengeluaran terakhir, kategori, agenda, To-Do, kartu NFC e-Money, status VPN, Gym/Huawei Health), jawab cepat & akurat berdasarkan RINGKASAN DATA di atas (atau panggil get_detailed_finance_report jika butuh daftar transaksi spesifik).
             """.trimIndent()
 
             val contents = JSONArray()
@@ -419,7 +476,7 @@ object GeminiClient {
                 val reqBody = JSONObject()
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
                     .put("contents", contents)
-                    .put("generationConfig", JSONObject().put("maxOutputTokens", 512))
+                    .put("generationConfig", JSONObject().put("maxOutputTokens", 1024))
 
                 val streamedText = streamGenerateContent(apiKey, reqBody, onPartialText).trim()
                 return@runCatching AiChatResult(
@@ -431,12 +488,12 @@ object GeminiClient {
             val tools = buildToolDeclarations()
             val actionLabels = mutableListOf<String>()
 
-            for (step in 0 until 3) {
+            for (step in 0 until 4) {
                 val reqBody = JSONObject()
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
                     .put("contents", contents)
                     .put("tools", tools)
-                    .put("generationConfig", JSONObject().put("maxOutputTokens", 512))
+                    .put("generationConfig", JSONObject().put("maxOutputTokens", 1024))
 
                 val respJson = postGenerateContent(apiKey, reqBody)
                 val parts = respJson.optJSONArray("candidates")
@@ -504,7 +561,7 @@ object GeminiClient {
         }
     }
 
-    private fun postGenerateContent(apiKey: String, body: JSONObject): JSONObject {
+    private fun postGenerateContent(apiKey: String, body: JSONObject, readTimeoutMs: Int = 20_000): JSONObject {
         val candidates = buildList {
             resolvedModel?.let { add(it) }
             MODEL_CANDIDATES.forEach { if (!contains(it)) add(it) }
@@ -513,7 +570,7 @@ object GeminiClient {
         var lastError = "Gagal menghubungi Gemini API."
         for (model in candidates) {
             val payloadBytes = buildModelPayloadBytes(body, model)
-            val attempt = runCatching { postRawToModel(apiKey, model, payloadBytes) }
+            val attempt = runCatching { postRawToModel(apiKey, model, payloadBytes, readTimeoutMs) }
             if (attempt.isFailure) {
                 lastError = "Koneksi lambat/timeout pada $model (${attempt.exceptionOrNull()?.message})."
                 continue
@@ -533,7 +590,7 @@ object GeminiClient {
         val discovered = discoverAvailableFlashModel(apiKey)
         if (discovered != null && !candidates.contains(discovered)) {
             val payloadBytes = buildModelPayloadBytes(body, discovered)
-            val attempt = runCatching { postRawToModel(apiKey, discovered, payloadBytes) }
+            val attempt = runCatching { postRawToModel(apiKey, discovered, payloadBytes, readTimeoutMs) }
             if (attempt.isSuccess) {
                 val (code, text) = attempt.getOrThrow()
                 if (code in 200..299) {
@@ -655,13 +712,13 @@ object GeminiClient {
         }
     }
 
-    private fun postRawToModel(apiKey: String, model: String, bytes: ByteArray): Pair<Int, String> {
+    private fun postRawToModel(apiKey: String, model: String, bytes: ByteArray, readTimeoutMs: Int = 20_000): Pair<Int, String> {
         val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 8_000
-            readTimeout = 15_000
+            connectTimeout = 10_000
+            readTimeout = readTimeoutMs
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
         return try {
@@ -996,6 +1053,68 @@ object GeminiClient {
                         )
                         .put("required", JSONArray().put("title").put("target_amount"))
                 )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "control_quantum_shield")
+                .put("description", "Kontrol VPN Quantum Shield di aplikasi: nyalakan, matikan, atau ganti mode (Full-Tunnel WARP / Shield DNS Hemat Baterai / Bank Guard).")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("action", JSONObject().put("type", "STRING").put("enum", JSONArray().put("START").put("STOP").put("SET_MODE")))
+                                .put("tunnel_kind", JSONObject().put("type", "STRING").put("enum", JSONArray().put("FULL_WARP_PQC").put("SHIELD_DNS_PQC")))
+                                .put("app_scope", JSONObject().put("type", "STRING").put("enum", JSONArray().put("ALL_APPS").put("FINANCE_AND_BROWSER")))
+                        )
+                        .put("required", JSONArray().put("action"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "control_app_settings")
+                .put("description", "Ubah pengaturan aplikasi Life OS: sembunyikan/tampilkan saldo (mode privasi) atau ganti tema (AUTO, LIGHT, DARK).")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("hide_balances", JSONObject().put("type", "BOOLEAN"))
+                                .put("theme_mode", JSONObject().put("type", "STRING").put("enum", JSONArray().put("AUTO").put("LIGHT").put("DARK")))
+                        )
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "get_detailed_finance_report")
+                .put("description", "Ambil rincian daftar transaksi & total berdasarkan rentang waktu (TODAY, WEEK, MONTH), kategori, atau dompet tertentu.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("period", JSONObject().put("type", "STRING").put("enum", JSONArray().put("TODAY").put("WEEK").put("MONTH")))
+                                .put("category_query", JSONObject().put("type", "STRING"))
+                                .put("wallet_query", JSONObject().put("type", "STRING"))
+                        )
+                        .put("required", JSONArray().put("period"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "trigger_cloud_sync")
+                .put("description", "Jalankan sinkronisasi 2 arah ke Supabase Cloud sekarang juga.")
+                .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
         )
 
         return JSONArray().put(JSONObject().put("functionDeclarations", decls))
