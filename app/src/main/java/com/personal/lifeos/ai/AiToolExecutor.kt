@@ -79,7 +79,8 @@ class AiToolExecutor(private val app: LifeOsApp) {
         if (activeReminders.isNotEmpty()) {
             sb.appendLine("- Pengingat & Tagihan Mendatang:")
             activeReminders.forEach { r ->
-                val billStr = if (r.isBill && r.billAmount > 0L) " (Tagihan Rp ${r.billAmount})" else ""
+                val billAmt = r.billAmount ?: 0L
+                val billStr = if (r.isBill && billAmt > 0L) " (Tagihan Rp $billAmt)" else ""
                 sb.appendLine("  * ${r.title}$billStr · ${Formatters.dateTime(r.triggerAtEpochMs)}")
             }
         }
@@ -206,7 +207,7 @@ class AiToolExecutor(private val app: LifeOsApp) {
             val pref = when (themeStr) {
                 "DARK" -> ThemeModePref.DARK
                 "LIGHT" -> ThemeModePref.LIGHT
-                else -> ThemeModePref.AUTO
+                else -> ThemeModePref.SYSTEM
             }
             app.preferences.setThemeMode(pref)
             changes.add("Tema ${pref.name}")
