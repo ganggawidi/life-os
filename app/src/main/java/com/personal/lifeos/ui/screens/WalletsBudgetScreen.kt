@@ -1,5 +1,6 @@
 package com.personal.lifeos.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,26 +23,35 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.data.local.CategoryEntity
 import com.personal.lifeos.data.local.ReceivableEntity
 import com.personal.lifeos.data.local.SavingGoalEntity
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.data.local.WalletEntity
+import com.personal.lifeos.notification.BankEmailImapSync
+import com.personal.lifeos.notification.TransactionDeduplicator
 import com.personal.lifeos.ui.FinanceUiState
 import com.personal.lifeos.ui.components.CleanCard
 import com.personal.lifeos.ui.util.Formatters
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -63,6 +73,17 @@ fun WalletsBudgetScreen(
     var settlingReceivable by remember { mutableStateOf<ReceivableEntity?>(null) }
     var showSavingGoalDialog by remember { mutableStateOf(false) }
     var editingSavingGoal by remember { mutableStateOf<SavingGoalEntity?>(null) }
+    var showImapSetupDialog by remember { mutableStateOf(false) }
+    var isSyncingEmail by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val app = context.applicationContext as? LifeOsApp
+    val notifDetectOn by (app?.preferences?.autoNotifFinanceEnabled?.collectAsState() ?: remember { mutableStateOf(true) })
+    val emailDetectOn by (app?.preferences?.autoEmailFinanceEnabled?.collectAsState() ?: remember { mutableStateOf(false) })
+    val imapConfigured by (app?.preferences?.emailImapConfigured?.collectAsState() ?: remember { mutableStateOf(false) })
+    val lastEmailSummary by (app?.preferences?.lastEmailSyncSummary?.collectAsState() ?: remember { mutableStateOf("") })
+    val redundantBlocked by TransactionDeduplicator.redundantBlockedCount.collectAsState()
 
     val expenseCategories = remember(state.categories) {
         state.categories.filter { it.type == TxType.EXPENSE }
@@ -73,6 +94,103 @@ fun WalletsBudgetScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 0. Kontrol Mode Deteksi Transaksi Otomatis (Notifikasi Bank vs Email Bank + Anti-Redundan)
+        item {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Deteksi Otomatis Transaksi", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Aktifkan atau matikan sumber deteksi sesuai kebutuhan. Anti-duplikat lintas kanal aktif otomatis (${redundantBlocked} redundan dicegah sesi ini).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Deteksi via Notifikasi Bank", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = if (notifDetectOn) "Aktif membaca notifikasi 8 bank & e-wallet" else "Nonaktif (notifikasi bank diabaikan)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = notifDetectOn,
+                        onCheckedChange = { app?.preferences?.setAutoNotifFinanceEnabled(it) }
+                    )
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Deteksi via Email Bank", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = if (emailDetectOn) {
+                                "Aktif (baca notifikasi Gmail/Email + pindai IMAP anti-duplikat)"
+                            } else {
+                                "Cocok saat app bank sering tidak memunculkan notifikasi"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = emailDetectOn,
+                        onCheckedChange = { app?.preferences?.setAutoEmailFinanceEnabled(it) }
+                    )
+                }
+
+                if (emailDetectOn) {
+                    Spacer(Modifier.height(10.dp))
+                    if (lastEmailSummary.isNotBlank()) {
+                        Text(
+                            text = lastEmailSummary,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showImapSetupDialog = true },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (imapConfigured) "Ubah IMAP" else "Atur IMAP Email")
+                        }
+                        Button(
+                            enabled = imapConfigured && !isSyncingEmail && app != null,
+                            onClick = {
+                                if (app == null) return@Button
+                                isSyncingEmail = true
+                                scope.launch {
+                                    val res = BankEmailImapSync.syncInboxNow(app)
+                                    isSyncingEmail = false
+                                    res.onSuccess { rep ->
+                                        Toast.makeText(context, rep.summaryMessage, Toast.LENGTH_LONG).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, err.message ?: "Gagal pindai email IMAP.", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1.2f)
+                        ) {
+                            Text(if (isSyncingEmail) "Memindai..." else "Scan Email Sekarang")
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. Wallets List
         item {
             CleanCard(modifier = Modifier.fillMaxWidth()) {
@@ -502,6 +620,84 @@ fun WalletsBudgetScreen(
                         ) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
                     }
                     TextButton(onClick = { showSavingGoalDialog = false }) { Text("Batal") }
+                }
+            }
+        )
+    }
+
+    if (showImapSetupDialog) {
+        var hostStr by remember(showImapSetupDialog) {
+            mutableStateOf(app?.preferences?.getEmailImapHost() ?: "imap.gmail.com")
+        }
+        var emailStr by remember(showImapSetupDialog) {
+            mutableStateOf(app?.preferences?.getEmailImapAddress().orEmpty())
+        }
+        var passStr by remember(showImapSetupDialog) {
+            mutableStateOf(app?.preferences?.getEmailImapAppPassword().orEmpty())
+        }
+        AlertDialog(
+            onDismissRequest = { showImapSetupDialog = false },
+            title = { Text("Atur IMAP Email (Read-Only)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Koneksi terenkripsi TLS (port 993) mode baca-saja (EXAMINE INBOX) sehingga email tidak ditandai terbaca atau terhapus. Untuk Gmail, gunakan App Password 16 huruf dari Google Account -> Keamanan -> Sandi Aplikasi.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = hostStr,
+                        onValueChange = { hostStr = it },
+                        label = { Text("Host IMAP") },
+                        placeholder = { Text("imap.gmail.com") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = emailStr,
+                        onValueChange = { emailStr = it },
+                        label = { Text("Alamat Email") },
+                        placeholder = { Text("nama@gmail.com") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = passStr,
+                        onValueChange = { passStr = it },
+                        label = { Text("App Password IMAP") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (emailStr.isNotBlank() && passStr.isNotBlank()) {
+                            app?.preferences?.saveEmailImapConfig(hostStr, emailStr, passStr)
+                            app?.preferences?.setAutoEmailFinanceEnabled(true)
+                            showImapSetupDialog = false
+                            Toast.makeText(context, "Konfigurasi IMAP disimpan.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Isi email dan App Password terlebih dahulu.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                Row {
+                    if (emailImapConfigured) {
+                        TextButton(
+                            onClick = {
+                                app?.preferences?.clearEmailImapConfig()
+                                showImapSetupDialog = false
+                                Toast.makeText(context, "Konfigurasi IMAP dihapus.", Toast.LENGTH_SHORT).show()
+                            }
+                        ) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
+                    }
+                    TextButton(onClick = { showImapSetupDialog = false }) { Text("Batal") }
                 }
             }
         )

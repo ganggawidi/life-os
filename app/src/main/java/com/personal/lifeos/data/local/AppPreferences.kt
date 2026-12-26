@@ -253,4 +253,59 @@ class AppPreferences(context: Context) {
     fun getActiveWorkoutDraftJson(): String {
         return prefs.getString("active_workout_draft_json", "").orEmpty()
     }
+
+    // Kontrol Deteksi Otomatis Keuangan (Notifikasi Bank vs Email Bank + IMAP)
+    private val _autoNotifFinanceEnabled = MutableStateFlow(prefs.getBoolean("auto_notif_finance_enabled", true))
+    val autoNotifFinanceEnabled: StateFlow<Boolean> = _autoNotifFinanceEnabled.asStateFlow()
+
+    private val _autoEmailFinanceEnabled = MutableStateFlow(prefs.getBoolean("auto_email_finance_enabled", false))
+    val autoEmailFinanceEnabled: StateFlow<Boolean> = _autoEmailFinanceEnabled.asStateFlow()
+
+    private val _emailImapConfigured = MutableStateFlow(
+        prefs.getString("email_imap_addr", "").orEmpty().isNotBlank() &&
+            prefs.getString("email_imap_pass", "").orEmpty().isNotBlank()
+    )
+    val emailImapConfigured: StateFlow<Boolean> = _emailImapConfigured.asStateFlow()
+
+    private val _lastEmailSyncSummary = MutableStateFlow(prefs.getString("email_imap_last_summary", "").orEmpty())
+    val lastEmailSyncSummary: StateFlow<String> = _lastEmailSyncSummary.asStateFlow()
+
+    fun setAutoNotifFinanceEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_notif_finance_enabled", enabled).apply()
+        _autoNotifFinanceEnabled.value = enabled
+    }
+
+    fun setAutoEmailFinanceEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_email_finance_enabled", enabled).apply()
+        _autoEmailFinanceEnabled.value = enabled
+    }
+
+    fun getEmailImapHost(): String = prefs.getString("email_imap_host", "imap.gmail.com").orEmpty().ifBlank { "imap.gmail.com" }
+    fun getEmailImapAddress(): String = prefs.getString("email_imap_addr", "").orEmpty()
+    fun getEmailImapAppPassword(): String = prefs.getString("email_imap_pass", "").orEmpty()
+
+    fun saveEmailImapConfig(host: String, email: String, appPassword: String) {
+        val cleanHost = host.trim().ifBlank { "imap.gmail.com" }
+        val cleanEmail = email.trim()
+        val cleanPass = appPassword.trim()
+        prefs.edit()
+            .putString("email_imap_host", cleanHost)
+            .putString("email_imap_addr", cleanEmail)
+            .putString("email_imap_pass", cleanPass)
+            .apply()
+        _emailImapConfigured.value = cleanEmail.isNotBlank() && cleanPass.isNotBlank()
+    }
+
+    fun clearEmailImapConfig() {
+        prefs.edit()
+            .remove("email_imap_addr")
+            .remove("email_imap_pass")
+            .apply()
+        _emailImapConfigured.value = false
+    }
+
+    fun setLastEmailSyncSummary(summary: String) {
+        prefs.edit().putString("email_imap_last_summary", summary).apply()
+        _lastEmailSyncSummary.value = summary
+    }
 }

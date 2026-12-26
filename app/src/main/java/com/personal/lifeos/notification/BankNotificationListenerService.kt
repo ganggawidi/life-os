@@ -136,9 +136,34 @@ class BankNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // C. 8 Aplikasi Bank & E-Wallet
-        val walletMapping = BankNotificationParser.resolveWallet(pkg) ?: return
+        // C. Deteksi via Notifikasi Email Bank/E-Wallet (Gmail, Samsung Email, Outlook, dll.)
+        val app = applicationContext as? LifeOsApp ?: return
         val postTime = statusNotif.postTime.takeIf { it > 0 } ?: System.currentTimeMillis()
+
+        if (BankEmailParser.isEmailAppPackage(pkg)) {
+            if (!app.preferences.autoEmailFinanceEnabled.value) return
+            val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+            val emailParsed = BankEmailParser.parseEmail(
+                fromHeader = "$title $subText",
+                subject = title,
+                body = body,
+                receivedAtMs = postTime,
+                uniqueSourceTag = "EMAIL_NOTIF:${postTime / 60_000L}"
+            ) ?: return
+            persistParsedFinanceCandidate(
+                app = app,
+                parsed = emailParsed.parsed,
+                postTime = postTime,
+                uniqueSourceTag = emailParsed.uniqueSourceTag,
+                referenceNumber = emailParsed.referenceNumber,
+                sourceNote = "Deteksi Email Masuk"
+            )
+            return
+        }
+
+        // D. 8 Aplikasi Bank & E-Wallet (hormati saklar mode deteksi notifikasi di Keuangan)
+        if (!app.preferences.autoNotifFinanceEnabled.value) return
+        val walletMapping = BankNotificationParser.resolveWallet(pkg) ?: return
 
         val eval = BankNotificationParser.evaluate(
             packageName = pkg,
@@ -146,8 +171,6 @@ class BankNotificationListenerService : NotificationListenerService() {
             body = body,
             receivedAtMs = postTime
         )
-
-        val app = applicationContext as? LifeOsApp ?: return
 
         val parsed = when (eval) {
             is BankNotifResult.Ignored -> {
@@ -176,7 +199,26 @@ class BankNotificationListenerService : NotificationListenerService() {
             is BankNotifResult.Matched -> eval.parsed
         }
 
-        val fingerprint = "${parsed.packageName}|${parsed.amount}|${parsed.type}|${parsed.merchant}"
+        val refNum = BankEmailParser.extractReferenceNumber(parsed.rawText)
+        persistParsedFinanceCandidate(
+            app = app,
+            parsed = parsed,
+            postTime = postTime,
+            uniqueSourceTag = null,
+            referenceNumber = refNum,
+            sourceNote = ""
+        )
+    }
+
+    private fun persistParsedFinanceCandidate(
+        app: LifeOsApp,
+        parsed: ParsedBankNotification,
+        postTime: Long,
+        uniqueSourceTag: String?,
+        referenceNumber: String?,
+        sourceNote: String
+    ) {
+        val fingerprint = "${parsed.walletId}|${parsed.amount}|${parsed.type}|${parsed.merchant}"
         val lastSeen = recentFingerprints[fingerprint]
         if (lastSeen != null && kotlin.math.abs(postTime - lastSeen) < 20_000L) return
         recentFingerprints[fingerprint] = postTime
@@ -184,15 +226,23 @@ class BankNotificationListenerService : NotificationListenerService() {
         app.appScope.launch {
             app.repository.ensureSeeded()
 
-            // Cegah duplikasi dari pemindaian ulang notifikasi aktif jika sudah tercatat di SQLite
-            val existingNearSameTime = app.database.financeDao()
-                .getTransactionsSince(postTime - 5_000L)
-                .any { tx ->
-                    tx.walletId == parsed.walletId &&
-                        tx.amount == parsed.amount &&
-                        kotlin.math.abs(tx.occurredAt - postTime) <= 5_000L
-                }
-            if (existingNearSameTime) return@launch
+            // Cegah duplikasi lintas kanal (Notifikasi Bank vs Email Bank vs IMAP vs Manual)
+            val recentTxs = app.database.financeDao().getTransactionsSince(postTime - 30 * 60_000L)
+            val dedup = TransactionDeduplicator.evaluateRedundancy(
+                existingTransactions = recentTxs,
+                candidateWalletId = parsed.walletId,
+                candidateAmount = parsed.amount,
+                candidateType = parsed.type,
+                candidateMerchant = parsed.merchant,
+                candidateTimeMs = parsed.receivedAtMs,
+                uniqueSourceTag = uniqueSourceTag,
+                referenceNumber = referenceNumber
+            )
+            if (dedup.isRedundant) {
+                TransactionDeduplicator.incrementRedundantBlocked()
+                appendLog("${parsed.walletDisplayName}: dilewati (${dedup.reason})")
+                return@launch
+            }
 
             val merged = app.repository.tryMergeInternalTransfer(
                 incomingWalletId = parsed.walletId,
@@ -239,6 +289,7 @@ class BankNotificationListenerService : NotificationListenerService() {
                 amount = parsed.amount,
                 type = finalType,
                 merchant = parsed.merchant,
+                note = sourceNote,
                 source = TxSource.NOTIF_AUTO,
                 rawNotification = parsed.rawText,
                 occurredAt = parsed.receivedAtMs
