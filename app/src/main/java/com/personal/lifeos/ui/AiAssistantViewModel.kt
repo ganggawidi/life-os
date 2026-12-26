@@ -142,6 +142,9 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                         transient.value = transient.value.copy(streamingReply = partial)
                     }
                 },
+                onToolStep = { stepLabel ->
+                    transient.value = transient.value.copy(streamingReply = stepLabel)
+                },
                 toolExecutor = toolExecutor::execute
             )
 

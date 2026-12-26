@@ -30,14 +30,20 @@ internal object TotpQrDecoder {
         scaled.getPixels(pixels, 0, w, 0, 0, w, h)
 
         val source = RGBLuminanceSource(w, h, pixels)
-        val binary = BinaryBitmap(HybridBinarizer(source))
         val hints = mapOf(
             DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
             DecodeHintType.TRY_HARDER to true
         )
+        val reader = MultiFormatReader()
+        // 1. Standard HybridBinarizer
+        runCatching {
+            reader.decode(BinaryBitmap(HybridBinarizer(source)), hints).text?.trim()
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+
+        // 2. Inverted luminance (untuk QR code pada layar dark mode)
         return runCatching {
-            MultiFormatReader().decode(binary, hints).text?.trim()
-        }.getOrNull()
+            reader.decode(BinaryBitmap(HybridBinarizer(source.invert())), hints).text?.trim()
+        }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     fun decodeTotpSeedFromBitmap(bitmap: Bitmap): String? {

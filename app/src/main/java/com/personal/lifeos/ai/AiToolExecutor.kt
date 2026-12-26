@@ -8,6 +8,8 @@ import com.personal.lifeos.data.local.ThemeModePref
 import com.personal.lifeos.data.local.TxSource
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.nfc.NfcCardStore
+import com.personal.lifeos.notification.BankEmailImapSync
+import com.personal.lifeos.notification.TransactionDeduplicator
 import com.personal.lifeos.sync.SupabaseSyncManager
 import com.personal.lifeos.ui.util.Formatters
 import com.personal.lifeos.vpn.AppGuardScope
@@ -74,7 +76,11 @@ class AiToolExecutor(private val app: LifeOsApp) {
             "- Status Quantum Shield VPN: ${if (vpnState.isRunning) "AKTIF (${vpnState.activeKind.shortBadge}, ${vpnState.appScope.label}, ${vpnState.blockedQueries} pelacak diblokir)" else "NONAKTIF"}"
         )
         sb.appendLine(
-            "- Pengaturan Aplikasi: Mode Privasi=${if (app.preferences.hideBalances.value) "Sembunyi" else "Tampil"}, Tema=${app.preferences.themeMode.value.name}"
+            "- Pengaturan Aplikasi: Mode Privasi=${if (app.preferences.hideBalances.value) "Sembunyi" else "Tampil"}, " +
+                "Tema=${app.preferences.themeMode.value.name}, " +
+                "Deteksi Notif Bank=${if (app.preferences.autoNotifFinanceEnabled.value) "AKTIF" else "NONAKTIF"}, " +
+                "Deteksi Email Bank=${if (app.preferences.autoEmailFinanceEnabled.value) "AKTIF" else "NONAKTIF"} " +
+                "(IMAP=${if (app.preferences.emailImapConfigured.value) "Siap" else "Belum diatur"})"
         )
         if (activeReminders.isNotEmpty()) {
             sb.appendLine("- Pengingat & Tagihan Mendatang:")
@@ -145,6 +151,17 @@ class AiToolExecutor(private val app: LifeOsApp) {
             "control_app_settings" -> handleControlAppSettings(args)
             "get_detailed_finance_report" -> handleGetDetailedFinanceReport(args) to null
             "trigger_cloud_sync" -> handleTriggerCloudSync()
+            "search_transactions" -> handleSearchTransactions(args) to null
+            "update_or_delete_transaction" -> handleUpdateOrDeleteTransaction(args)
+            "manage_todo" -> handleManageTodo(args)
+            "manage_note" -> handleManageNote(args)
+            "manage_reminder" -> handleManageReminder(args)
+            "set_category_budget" -> handleSetCategoryBudget(args)
+            "add_wallet" -> handleAddWallet(args)
+            "settle_receivable" -> handleSettleReceivable(args)
+            "control_finance_detection" -> handleControlFinanceDetection(args)
+            "navigate_app_screen" -> handleNavigateAppScreen(args)
+            "read_system_status" -> handleReadSystemStatus() to null
             else -> JSONObject().put("error", "Unknown tool: $name") to null
         }.also { (_, badge) ->
             if (!badge.isNullOrBlank()) {
@@ -650,5 +667,317 @@ class AiToolExecutor(private val app: LifeOsApp) {
             .put("today_spo2", todayHealth?.spo2Percent ?: 0)
             .put("today_stress", todayHealth?.stressScore ?: 0)
             .put("goals", goalsArr)
+    }
+
+    private suspend fun handleSearchTransactions(args: JSONObject): JSONObject {
+        val query = args.optString("query", "").trim().lowercase()
+        val walletQuery = args.optString("wallet_query", "").trim().lowercase()
+        val limit = args.optInt("limit", 12).coerceIn(1, 30)
+
+        val wallets = app.repository.getWalletsSnapshot().associateBy { it.id }
+        val all = app.repository.getAllTransactionsSnapshot()
+        val matched = all.filter { tx ->
+            val wName = wallets[tx.walletId]?.name?.lowercase().orEmpty()
+            val qOk = query.isBlank() ||
+                tx.merchant.lowercase().contains(query) ||
+                tx.note.lowercase().contains(query) ||
+                tx.categoryId.lowercase().contains(query)
+            val wOk = walletQuery.isBlank() ||
+                wName.contains(walletQuery) ||
+                tx.walletId.lowercase().contains(walletQuery)
+            qOk && wOk
+        }.take(limit)
+
+        val arr = JSONArray()
+        matched.forEach { tx ->
+            arr.put(
+                JSONObject()
+                    .put("id", tx.id)
+                    .put("merchant", tx.merchant)
+                    .put("amount", tx.amount)
+                    .put("type", tx.type)
+                    .put("wallet", wallets[tx.walletId]?.name ?: tx.walletId)
+                    .put("category_id", tx.categoryId)
+                    .put("note", tx.note)
+                    .put("date", Formatters.dateTime(tx.occurredAt))
+            )
+        }
+        return JSONObject()
+            .put("count", matched.size)
+            .put("transactions", arr)
+    }
+
+    private suspend fun handleUpdateOrDeleteTransaction(args: JSONObject): Pair<JSONObject, String?> {
+        val action = args.optString("action", "UPDATE").uppercase()
+        val txId = args.optString("transaction_id", "").trim()
+        val merchantQuery = args.optString("merchant_query", "").trim().lowercase()
+
+        val all = app.repository.getAllTransactionsSnapshot()
+        val target = when {
+            txId.isNotBlank() -> all.firstOrNull { it.id == txId }
+            merchantQuery.isNotBlank() -> all.firstOrNull {
+                it.merchant.lowercase().contains(merchantQuery) || it.note.lowercase().contains(merchantQuery)
+            }
+            else -> all.firstOrNull()
+        } ?: return JSONObject().put("error", "Transaksi yang diminta tidak ditemukan.") to null
+
+        if (action == "DELETE") {
+            app.repository.deleteTransaction(target.id)
+            return JSONObject()
+                .put("status", "deleted")
+                .put("merchant", target.merchant)
+                .put("amount", target.amount) to "Hapus transaksi: ${target.merchant} (${Formatters.rupiah(target.amount)})"
+        }
+
+        val updated = target.copy(
+            amount = args.optLong("new_amount", target.amount).takeIf { it > 0L } ?: target.amount,
+            merchant = args.optString("new_merchant", "").trim().ifBlank { target.merchant },
+            type = args.optString("new_type", "").trim().uppercase().ifBlank { target.type },
+            categoryId = args.optString("new_category_id", "").trim().ifBlank { target.categoryId },
+            note = if (args.has("new_note")) args.optString("new_note", target.note) else target.note
+        )
+        app.repository.updateTransaction(updated)
+        return JSONObject()
+            .put("status", "updated")
+            .put("id", updated.id)
+            .put("merchant", updated.merchant)
+            .put("amount", updated.amount)
+            .put("type", updated.type) to "Ubah transaksi: ${updated.merchant} (${Formatters.rupiah(updated.amount)})"
+    }
+
+    private suspend fun handleManageTodo(args: JSONObject): Pair<JSONObject, String?> {
+        val action = args.optString("action", "LIST").uppercase()
+        val query = args.optString("query", "").trim().lowercase()
+        val todos = app.productivityRepository.todos.first()
+
+        if (action == "LIST") {
+            val arr = JSONArray()
+            todos.filter { !it.isCompleted }.take(15).forEach { t ->
+                arr.put(JSONObject().put("id", t.id).put("title", t.title).put("project", t.project))
+            }
+            return JSONObject().put("active_todos", arr) to null
+        }
+
+        val target = todos.firstOrNull { !it.isCompleted && (query.isBlank() || it.title.lowercase().contains(query)) }
+            ?: todos.firstOrNull { query.isNotBlank() && it.title.lowercase().contains(query) }
+            ?: return JSONObject().put("error", "To-Do '$query' tidak ditemukan.") to null
+
+        return when (action) {
+            "COMPLETE" -> {
+                if (!target.isCompleted) app.productivityRepository.toggleTodoCompleted(target)
+                JSONObject().put("status", "completed").put("title", target.title) to "Selesai To-Do: ${target.title}"
+            }
+            "DELETE" -> {
+                app.productivityRepository.deleteTodo(target.id)
+                JSONObject().put("status", "deleted").put("title", target.title) to "Hapus To-Do: ${target.title}"
+            }
+            "RENAME" -> {
+                val newTitle = args.optString("new_title", "").trim()
+                if (newTitle.isBlank()) return JSONObject().put("error", "Judul baru kosong.") to null
+                app.productivityRepository.saveTodo(
+                    existingId = target.id,
+                    title = newTitle,
+                    notes = target.notes,
+                    project = target.project,
+                    priority = target.priority,
+                    dueDateEpochMs = target.dueDateEpochMs
+                )
+                JSONObject().put("status", "renamed").put("title", newTitle) to "Ubah To-Do: $newTitle"
+            }
+            else -> JSONObject().put("error", "Aksi To-Do tidak dikenali.") to null
+        }
+    }
+
+    private suspend fun handleManageNote(args: JSONObject): Pair<JSONObject, String?> {
+        val action = args.optString("action", "SEARCH").uppercase()
+        val query = args.optString("query", "").trim().lowercase()
+        val notes = app.productivityRepository.notes.first()
+
+        if (action == "SEARCH") {
+            val matched = notes.filter {
+                query.isBlank() || it.title.lowercase().contains(query) || it.content.lowercase().contains(query)
+            }.take(8)
+            val arr = JSONArray()
+            matched.forEach { n ->
+                arr.put(
+                    JSONObject()
+                        .put("id", n.id)
+                        .put("title", n.title)
+                        .put("folder", n.folder)
+                        .put("pinned", n.isPinned)
+                        .put("content", n.content.take(400))
+                )
+            }
+            return JSONObject().put("notes", arr) to null
+        }
+
+        val target = notes.firstOrNull {
+            query.isNotBlank() && (it.title.lowercase().contains(query) || it.content.lowercase().contains(query))
+        } ?: return JSONObject().put("error", "Catatan '$query' tidak ditemukan.") to null
+
+        return when (action) {
+            "DELETE" -> {
+                app.productivityRepository.deleteNote(target.id)
+                JSONObject().put("status", "deleted").put("title", target.title) to "Hapus catatan: ${target.title}"
+            }
+            "TOGGLE_PIN" -> {
+                app.productivityRepository.toggleNotePin(target)
+                JSONObject().put("status", "toggled_pin").put("title", target.title) to "Pin catatan: ${target.title}"
+            }
+            "UPDATE" -> {
+                val newContent = args.optString("new_content", "").trim()
+                if (newContent.isBlank()) return JSONObject().put("error", "Isi baru kosong.") to null
+                app.productivityRepository.saveNote(
+                    existingId = target.id,
+                    title = target.title,
+                    content = newContent,
+                    folder = target.folder,
+                    isPinned = target.isPinned
+                )
+                JSONObject().put("status", "updated").put("title", target.title) to "Perbarui catatan: ${target.title}"
+            }
+            else -> JSONObject().put("error", "Aksi catatan tidak dikenali.") to null
+        }
+    }
+
+    private suspend fun handleManageReminder(args: JSONObject): Pair<JSONObject, String?> {
+        val action = args.optString("action", "LIST").uppercase()
+        val query = args.optString("query", "").trim().lowercase()
+        val reminders = app.productivityRepository.reminders.first()
+
+        if (action == "LIST") {
+            val arr = JSONArray()
+            reminders.filter { !it.isCompleted }.take(12).forEach { r ->
+                arr.put(
+                    JSONObject()
+                        .put("id", r.id)
+                        .put("title", r.title)
+                        .put("is_bill", r.isBill)
+                        .put("bill_amount", r.billAmount ?: 0L)
+                        .put("time", Formatters.dateTime(r.triggerAtEpochMs))
+                )
+            }
+            return JSONObject().put("reminders", arr) to null
+        }
+
+        val target = reminders.firstOrNull { !it.isCompleted && (query.isBlank() || it.title.lowercase().contains(query)) }
+            ?: reminders.firstOrNull { query.isNotBlank() && it.title.lowercase().contains(query) }
+            ?: return JSONObject().put("error", "Reminder '$query' tidak ditemukan.") to null
+
+        return when (action) {
+            "COMPLETE" -> {
+                app.productivityRepository.completeOrAdvanceReminder(target.id)
+                JSONObject().put("status", "completed").put("title", target.title) to "Selesai Reminder: ${target.title}"
+            }
+            "DELETE" -> {
+                app.productivityRepository.deleteReminder(target.id)
+                JSONObject().put("status", "deleted").put("title", target.title) to "Hapus Reminder: ${target.title}"
+            }
+            else -> JSONObject().put("error", "Aksi reminder tidak dikenali.") to null
+        }
+    }
+
+    private suspend fun handleSetCategoryBudget(args: JSONObject): Pair<JSONObject, String?> {
+        val q = args.optString("category_query", "").trim().lowercase()
+        val budget = args.optLong("monthly_budget", 0L).coerceAtLeast(0L)
+        app.repository.ensureSeeded()
+        val cats = app.repository.getCategoriesSnapshot()
+        val target = cats.firstOrNull { it.name.lowercase().contains(q) || it.id.lowercase().contains(q) }
+            ?: return JSONObject().put("error", "Kategori '$q' tidak ditemukan.") to null
+
+        app.database.financeDao().upsertCategory(
+            target.copy(monthlyBudget = budget, updatedAt = System.currentTimeMillis(), isDirtyForSync = true)
+        )
+        return JSONObject()
+            .put("status", "ok")
+            .put("category", target.name)
+            .put("monthly_budget", budget) to "Budget ${target.name}: ${Formatters.rupiah(budget)}/bln"
+    }
+
+    private suspend fun handleAddWallet(args: JSONObject): Pair<JSONObject, String?> {
+        val name = args.optString("name", "").trim()
+        if (name.isBlank()) return JSONObject().put("error", "Nama dompet tidak boleh kosong.") to null
+        val type = args.optString("wallet_type", "BANK").uppercase().takeIf { it in setOf("BANK", "EWALLET", "CASH") } ?: "BANK"
+        val bal = args.optLong("initial_balance", 0L)
+        app.repository.addCustomWallet(name, type, bal)
+        return JSONObject()
+            .put("status", "ok")
+            .put("name", name)
+            .put("type", type)
+            .put("balance", bal) to "Dompet baru: $name (${Formatters.rupiah(bal)})"
+    }
+
+    private suspend fun handleSettleReceivable(args: JSONObject): Pair<JSONObject, String?> {
+        val personQ = args.optString("person_query", "").trim().lowercase()
+        val walletQ = args.optString("receiving_wallet", "mybca").trim().lowercase()
+        val list = app.repository.receivables.first().filter { !it.isSettled }
+        val target = list.firstOrNull {
+            personQ.isBlank() || it.personName.lowercase().contains(personQ) || it.description.lowercase().contains(personQ)
+        } ?: return JSONObject().put("error", "Talangan aktif untuk '$personQ' tidak ditemukan.") to null
+
+        val wallets = app.repository.getWalletsSnapshot()
+        val recvWallet = wallets.firstOrNull {
+            it.id.equals(walletQ, ignoreCase = true) || it.name.lowercase().contains(walletQ)
+        } ?: wallets.firstOrNull() ?: return JSONObject().put("error", "Dompet tujuan tidak ditemukan.") to null
+
+        app.repository.settleReceivable(target.id, recvWallet.id)
+        return JSONObject()
+            .put("status", "settled")
+            .put("person", target.personName)
+            .put("amount", target.amount)
+            .put("wallet", recvWallet.name) to "Talangan ${target.personName} lunas -> ${recvWallet.name}"
+    }
+
+    private suspend fun handleControlFinanceDetection(args: JSONObject): Pair<JSONObject, String?> {
+        val changes = mutableListOf<String>()
+        if (args.has("auto_notif_enabled")) {
+            val enabled = args.optBoolean("auto_notif_enabled", true)
+            app.preferences.setAutoNotifFinanceEnabled(enabled)
+            changes.add("Notif Bank ${if (enabled) "ON" else "OFF"}")
+        }
+        if (args.has("auto_email_enabled")) {
+            val enabled = args.optBoolean("auto_email_enabled", false)
+            app.preferences.setAutoEmailFinanceEnabled(enabled)
+            changes.add("Email Bank ${if (enabled) "ON" else "OFF"}")
+        }
+        var scanMsg = ""
+        if (args.optBoolean("scan_imap_now", false)) {
+            val res = BankEmailImapSync.syncInboxNow(app)
+            scanMsg = res.fold(
+                onSuccess = { it.summaryMessage },
+                onFailure = { it.message ?: "Gagal pindai IMAP." }
+            )
+            changes.add("Scan IMAP")
+        }
+        val summary = changes.joinToString(" · ").ifBlank { "Status deteksi dicek" }
+        return JSONObject()
+            .put("status", "ok")
+            .put("auto_notif_enabled", app.preferences.autoNotifFinanceEnabled.value)
+            .put("auto_email_enabled", app.preferences.autoEmailFinanceEnabled.value)
+            .put("imap_scan_result", scanMsg) to summary
+    }
+
+    private fun handleNavigateAppScreen(args: JSONObject): Pair<JSONObject, String?> {
+        val dest = args.optString("destination", "DASHBOARD").trim().uppercase()
+        AiNavigationBus.navigateTo(dest)
+        return JSONObject().put("status", "navigated").put("destination", dest) to "Buka layar: $dest"
+    }
+
+    private fun handleReadSystemStatus(): JSONObject {
+        val vpn = VpnStateHolder.state.value
+        val nfcCount = runCatching { NfcCardStore(app.applicationContext).loadAll().size }.getOrDefault(0)
+        return JSONObject()
+            .put("auto_notif_finance", app.preferences.autoNotifFinanceEnabled.value)
+            .put("auto_email_finance", app.preferences.autoEmailFinanceEnabled.value)
+            .put("email_imap_configured", app.preferences.emailImapConfigured.value)
+            .put("last_email_sync", app.preferences.lastEmailSyncSummary.value)
+            .put("redundant_blocked_session", TransactionDeduplicator.redundantBlockedCount.value)
+            .put("quantum_shield_running", vpn.isRunning)
+            .put("quantum_shield_mode", vpn.activeKind.shortBadge)
+            .put("supabase_configured", app.preferences.supabaseConfigured.value)
+            .put("hide_balances", app.preferences.hideBalances.value)
+            .put("theme_mode", app.preferences.themeMode.value.name)
+            .put("nfc_cards_saved", nfcCount)
+            .put("ai_dot_enabled", app.preferences.aiDotEnabled.value)
     }
 }

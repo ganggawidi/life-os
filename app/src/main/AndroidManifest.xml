@@ -12,6 +12,7 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.NFC" />
 
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
@@ -100,6 +101,12 @@
         <receiver
             android:name=".notification.NotificationActionReceiver"
             android:exported="false" />
+
+        <!-- System-Wide Floating AI Agent Dot Overlay -->
+        <service
+            android:name=".ai.AiFloatingOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse" />
 
         <!-- AlarmManager Reminder, Snooze/Complete & Boot Rescheduler -->
         <receiver

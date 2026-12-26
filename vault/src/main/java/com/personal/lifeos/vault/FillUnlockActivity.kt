@@ -1,17 +1,23 @@
 package com.personal.lifeos.vault
 
 import android.app.assist.AssistStructure
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.PersistableBundle
 import android.os.SystemClock
 import android.service.autofill.Dataset
 import android.view.WindowManager
 import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
@@ -172,6 +178,28 @@ class FillUnlockActivity : ComponentActivity() {
                             )
                             fields.username?.let { dsBuilder.setValue(it, AutofillValue.forText(login.username)) }
                             fields.password?.let { dsBuilder.setValue(it, AutofillValue.forText(login.password)) }
+                            // Auto-salin kode 2FA (TOTP) ke clipboard (ditandai sensitif) agar tinggal tempel
+                            val seed = login.totpSeed?.takeIf { it.isNotBlank() }
+                            if (seed != null) {
+                                val code = runCatching { totp(seed, System.currentTimeMillis() / 1000L) }.getOrNull()
+                                if (!code.isNullOrBlank()) {
+                                    val cm = getSystemService(ClipboardManager::class.java)
+                                    val clip = ClipData.newPlainText("Life OS Vault 2FA", code).apply {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            description.extras = PersistableBundle().apply {
+                                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                            }
+                                        }
+                                    }
+                                    cm?.setPrimaryClip(clip)
+                                    val formatted = if (code.length == 6) "${code.substring(0, 3)} ${code.substring(3)}" else code
+                                    Toast.makeText(
+                                        applicationContext,
+                                        "Kode 2FA ($formatted) disalin otomatis — tinggal tempel",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
                             setResult(
                                 RESULT_OK,
                                 Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dsBuilder.build())

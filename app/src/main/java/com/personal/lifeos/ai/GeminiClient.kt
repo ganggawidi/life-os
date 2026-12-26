@@ -81,11 +81,11 @@ data class AiChatResult(
 object GeminiClient {
 
     private val MODEL_CANDIDATES = listOf(
-        "gemini-3.5-flash-lite",
         "gemini-3.6-flash",
+        "gemini-2.5-flash",
         "gemini-flash-latest",
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-flash"
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite"
     )
 
     @Volatile
@@ -407,53 +407,40 @@ object GeminiClient {
         }
     }
 
-    private fun looksLikeWriteIntent(message: String): Boolean {
-        val lower = message.lowercase()
-        val controlAndQueryKeywords = listOf(
-            "catat", "tambah", "buat", "bikin", "simpan", "masukkan", "input", "tulis",
-            "ingatkan", "ingetin", "remind", "alarm", "jadwalkan", "jadwalin", "acara", "meeting", "rapat",
-            "beli ", "bayar ", "jajan ", "topup", "top up", "isi saldo", "transfer", "pindah", "kirim ",
-            "gaji", "pemasukan", "talang", "lunas", "set saldo", "atur saldo", "set target", "atur target",
-            "ubah ", "ganti ", "hapus ", "batalkan", "selesaikan", "tandai ", "centang", "ceklist", "ingat ",
-            "makan ", "protein", "kalori", "berat badan", "bb ", "kantong tabungan", "saving goal",
-            "nyalakan", "nyalain", "matikan", "matiin", "aktifkan", "nonaktifkan", "hidupkan",
-            "vpn", "shield", "warp", "bank guard", "privasi", "sembunyikan", "tampilkan",
-            "tema", "mode gelap", "mode terang", "dark mode", "light mode", "sinkron", "sync",
-            "rincian", "daftar pengeluaran", "kategori", "transaksi ", "detail ",
-            "add ", "create ", "log ", "record ", "update ", "delete ", "set ", "turn on", "turn off"
-        )
-        return controlAndQueryKeywords.any { lower.contains(it) }
-    }
-
     suspend fun chatWithTools(
         apiKey: String,
         userMessage: String,
         liveContextSnapshot: String,
         recentHistory: List<Pair<Boolean, String>>,
         onPartialText: ((String) -> Unit)? = null,
+        onToolStep: ((String) -> Unit)? = null,
         toolExecutor: suspend (toolName: String, args: JSONObject) -> Pair<JSONObject, String?>
     ): Result<AiChatResult> = withContext(Dispatchers.IO) {
         runCatching {
             if (apiKey.isBlank()) {
-                throw IllegalStateException("Gemini API Key belum diisi. Masuk ke ikon Pengaturan (Sistem) untuk menempelkan API Key gratis dari aistudio.google.com.")
+                throw IllegalStateException("Gemini API Key belum diisi. Masuk ke ikon Pengaturan (Sistem) untuk menempelkan API Key dari aistudio.google.com.")
             }
 
-            val needsTools = looksLikeWriteIntent(userMessage)
             val systemPrompt = """
-                Kamu adalah Personal AI untuk aplikasi pribadi "Life OS" di HP Android milik pengguna di Indonesia.
-                Gaya komunikasi: ringkas, jelas, langsung ke poin, natural Bahasa Indonesia, tanpa basa-basi berlebihan.
+                Kamu adalah **Life OS AI Agent** — asisten otonom penuh yang menguasai dan mengendalikan seluruh sistem aplikasi pribadi "Life OS" di HP Android pengguna di Indonesia.
+                Gaya komunikasi: ringkas, tegas, jelas, langsung ke poin, natural Bahasa Indonesia, tanpa basa-basi.
                 Waktu lokal saat ini: ${ZonedDateTime.now()}.
 
                 $liveContextSnapshot
 
-                Aturan:
-                - Kamu adalah asisten pribadi & pengendali aplikasi "Life OS" yang BISA langsung mengeksekusi aksi lewat tools: Keuangan (catat/ubah/hapus transaksi, transfer, saldo, target budget, laporan detail per kategori/dompet), Google Calendar, To-Do, Reminder, Quick Notes, Habit Harian, Nutrisi/Protein, Berat Badan, Kantong Tabungan, Memori Pribadi, Kontrol Quantum Shield VPN (nyalakan/matikan/ganti mode), Pengaturan Privasi & Tema, serta Sinkronisasi Cloud.
-                - Jika pengguna meminta melakukan aksi atau mengontrol fitur aplikasi, WAJIB langsung panggil tool yang sesuai tanpa bertanya ulang kecuali data krusial benar-benar tidak ada.
-                - Untuk pertanyaan baca data (saldo tiap dompet, pengeluaran terakhir, kategori, agenda, To-Do, kartu NFC e-Money, status VPN, Gym/Huawei Health), jawab cepat & akurat berdasarkan RINGKASAN DATA di atas (atau panggil get_detailed_finance_report jika butuh daftar transaksi spesifik).
+                Prinsip Kerja Agent:
+                - Kamu memiliki akses penuh BACA, TULIS, UBAH, HAPUS, dan EKSEKUSI ke seluruh sistem:
+                  1. Keuangan: catat/cari/ubah/hapus transaksi spesifik mana pun, transfer antar dompet, atur saldo dompet, tambah dompet baru, atur target pengeluaran & budget per kategori, lunasi talangan/piutang, buat kantong tabungan, laporan keuangan detail, serta kontrol deteksi otomatis (Notifikasi Bank ON/OFF, Email Bank ON/OFF, dan pindai IMAP Email sekarang).
+                  2. Produktivitas: Google Calendar, To-Do (tambah/selesaikan/ubah/hapus), Reminder & Bill Radar (tambah/selesaikan/hapus), Quick Notes (buat/cari/ubah/hapus), Habit Harian, dan Memori Pribadi.
+                  3. Gym & Kesehatan: catat nutrisi/protein/kalori, berat badan, dan ringkasan Watch Fit 4 / Huawei Health.
+                  4. Keamanan & Sistem: kontrol Quantum Shield VPN (nyalakan/matikan/ganti mode WARP/DNS/Bank Guard), mode privasi saldo, tema aplikasi, sinkronisasi Supabase Cloud, dan navigasi membuka layar apa pun (Vault, VPN, NFC, Keuangan, Gym, Pengaturan).
+                - WAJIB langsung mengeksekusi tool yang relevan tanpa bertanya ulang, dan boleh merangkai beberapa tool berurutan dalam satu permintaan (misal: cari transaksi dulu lalu ubah/hapus, atau catat pengeluaran lalu nyalakan VPN).
+                - Jangan pernah mengaku "tidak punya akses" atau "hanya bisa memberi saran" jika tool-nya tersedia di atas — langsung eksekusi!
+                - Setelah selesai mengeksekusi tool, laporkan hasil konkretnya secara singkat.
             """.trimIndent()
 
             val contents = JSONArray()
-            for ((isUser, text) in recentHistory.takeLast(4)) {
+            for ((isUser, text) in recentHistory.takeLast(6)) {
                 if (!isUser && (text.startsWith("Gemini API error") || text.startsWith("Koneksi lambat") || text.equals("timeout", ignoreCase = true))) {
                     continue
                 }
@@ -470,30 +457,15 @@ object GeminiClient {
             )
 
             var finalReply = "Maaf, saya belum bisa memproses permintaan tersebut."
-
-            // Fast path: pertanyaan/analisis tanpa deklarasi tools + real-time SSE streaming
-            if (!needsTools) {
-                val reqBody = JSONObject()
-                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
-                    .put("contents", contents)
-                    .put("generationConfig", JSONObject().put("maxOutputTokens", 1024))
-
-                val streamedText = streamGenerateContent(apiKey, reqBody, onPartialText).trim()
-                return@runCatching AiChatResult(
-                    replyText = streamedText.ifBlank { finalReply },
-                    actionSummaries = emptyList()
-                )
-            }
-
             val tools = buildToolDeclarations()
             val actionLabels = mutableListOf<String>()
 
-            for (step in 0 until 4) {
+            for (step in 0 until 6) {
                 val reqBody = JSONObject()
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
                     .put("contents", contents)
                     .put("tools", tools)
-                    .put("generationConfig", JSONObject().put("maxOutputTokens", 1024))
+                    .put("generationConfig", JSONObject().put("maxOutputTokens", 1200))
 
                 val respJson = postGenerateContent(apiKey, reqBody)
                 val parts = respJson.optJSONArray("candidates")
@@ -512,6 +484,7 @@ object GeminiClient {
 
                 if (functionCalls.isEmpty()) {
                     finalReply = textChunks.joinToString("\n").trim().ifBlank { finalReply }
+                    onPartialText?.invoke(finalReply)
                     break
                 }
 
@@ -521,8 +494,12 @@ object GeminiClient {
                 for (fc in functionCalls) {
                     val name = fc.optString("name", "")
                     val args = fc.optJSONObject("args") ?: JSONObject()
+                    onToolStep?.invoke("Menjalankan: ${humanToolLabel(name)}...")
                     val (resultObj, label) = toolExecutor(name, args)
-                    if (!label.isNullOrBlank()) actionLabels.add(label)
+                    if (!label.isNullOrBlank()) {
+                        actionLabels.add(label)
+                        onToolStep?.invoke("Selesai: $label")
+                    }
 
                     responseParts.put(
                         JSONObject().put(
@@ -538,6 +515,28 @@ object GeminiClient {
 
             AiChatResult(replyText = finalReply, actionSummaries = actionLabels)
         }
+    }
+
+    private fun humanToolLabel(name: String): String = when (name) {
+        "add_transaction" -> "Catat transaksi"
+        "search_transactions" -> "Cari transaksi"
+        "update_or_delete_transaction" -> "Ubah/hapus transaksi"
+        "set_wallet_balance" -> "Atur saldo dompet"
+        "add_wallet" -> "Tambah dompet baru"
+        "set_expense_limit" -> "Atur batas pengeluaran"
+        "set_category_budget" -> "Atur budget kategori"
+        "settle_receivable" -> "Lunasi talangan"
+        "control_finance_detection" -> "Kontrol deteksi bank/email"
+        "control_quantum_shield" -> "Kontrol Quantum Shield VPN"
+        "control_app_settings" -> "Ubah pengaturan sistem"
+        "navigate_app_screen" -> "Buka layar aplikasi"
+        "trigger_cloud_sync" -> "Sinkronisasi Supabase Cloud"
+        "manage_todo", "add_todo", "complete_todo" -> "Kelola To-Do"
+        "manage_note", "add_note" -> "Kelola Quick Notes"
+        "manage_reminder", "add_reminder" -> "Kelola Reminder"
+        "add_calendar_event" -> "Jadwalkan Google Calendar"
+        "read_system_status" -> "Baca status sistem"
+        else -> name.replace('_', ' ')
     }
 
     suspend fun summarizeBriefing(apiKey: String, rawStats: String): Result<String> = withContext(Dispatchers.IO) {
@@ -1114,6 +1113,216 @@ object GeminiClient {
             JSONObject()
                 .put("name", "trigger_cloud_sync")
                 .put("description", "Jalankan sinkronisasi 2 arah ke Supabase Cloud sekarang juga.")
+                .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "search_transactions")
+                .put("description", "Cari daftar transaksi berdasarkan kata kunci merchant/catatan, dompet, atau jenis. Mengembalikan ID transaksi agar bisa diubah atau dihapus.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("query", JSONObject().put("type", "STRING").put("description", "Kata kunci merchant/catatan"))
+                                .put("wallet_query", JSONObject().put("type", "STRING"))
+                                .put("limit", JSONObject().put("type", "INTEGER"))
+                        )
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "update_or_delete_transaction")
+                .put("description", "Ubah atau hapus transaksi spesifik mana pun berdasarkan transaction_id atau kata kunci merchant.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("action", JSONObject().put("type", "STRING").put("enum", JSONArray().put("UPDATE").put("DELETE")))
+                                .put("transaction_id", JSONObject().put("type", "STRING"))
+                                .put("merchant_query", JSONObject().put("type", "STRING"))
+                                .put("new_amount", JSONObject().put("type", "NUMBER"))
+                                .put("new_merchant", JSONObject().put("type", "STRING"))
+                                .put("new_type", JSONObject().put("type", "STRING").put("enum", JSONArray().put("EXPENSE").put("INCOME").put("TRANSFER").put("RECEIVABLE")))
+                                .put("new_category_id", JSONObject().put("type", "STRING"))
+                                .put("new_note", JSONObject().put("type", "STRING"))
+                        )
+                        .put("required", JSONArray().put("action"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "manage_todo")
+                .put("description", "Kelola To-Do: cari, selesaikan, ubah judul/prioritas, atau hapus To-Do tertentu.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("action", JSONObject().put("type", "STRING").put("enum", JSONArray().put("LIST").put("COMPLETE").put("DELETE").put("RENAME")))
+                                .put("query", JSONObject().put("type", "STRING"))
+                                .put("new_title", JSONObject().put("type", "STRING"))
+                        )
+                        .put("required", JSONArray().put("action"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "manage_note")
+                .put("description", "Kelola Quick Notes: baca isi catatan, cari catatan, perbarui isi/pin, atau hapus catatan.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("action", JSONObject().put("type", "STRING").put("enum", JSONArray().put("SEARCH").put("UPDATE").put("DELETE").put("TOGGLE_PIN")))
+                                .put("query", JSONObject().put("type", "STRING"))
+                                .put("new_content", JSONObject().put("type", "STRING"))
+                        )
+                        .put("required", JSONArray().put("action"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "manage_reminder")
+                .put("description", "Kelola Pengingat & Tagihan (Bill Radar): daftar, tandai selesai/lunas, atau hapus pengingat.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("action", JSONObject().put("type", "STRING").put("enum", JSONArray().put("LIST").put("COMPLETE").put("DELETE")))
+                                .put("query", JSONObject().put("type", "STRING"))
+                        )
+                        .put("required", JSONArray().put("action"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "set_category_budget")
+                .put("description", "Atur anggaran bulanan (monthly budget) untuk kategori pengeluaran tertentu (Makan, Transport, Tagihan, Belanja, dll).")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("category_query", JSONObject().put("type", "STRING"))
+                                .put("monthly_budget", JSONObject().put("type", "NUMBER"))
+                        )
+                        .put("required", JSONArray().put("category_query").put("monthly_budget"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "add_wallet")
+                .put("description", "Buat dompet/rekening baru di Keuangan Life OS.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("name", JSONObject().put("type", "STRING"))
+                                .put("wallet_type", JSONObject().put("type", "STRING").put("enum", JSONArray().put("BANK").put("EWALLET").put("CASH")))
+                                .put("initial_balance", JSONObject().put("type", "NUMBER"))
+                        )
+                        .put("required", JSONArray().put("name"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "settle_receivable")
+                .put("description", "Tandai talangan/piutang (split bill) dari seseorang sudah lunas masuk ke dompet tertentu.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("person_query", JSONObject().put("type", "STRING"))
+                                .put("receiving_wallet", JSONObject().put("type", "STRING"))
+                        )
+                        .put("required", JSONArray().put("person_query"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "control_finance_detection")
+                .put("description", "Kontrol mode deteksi transaksi otomatis Keuangan: aktifkan/matikan Deteksi Notifikasi Bank, Deteksi Email Bank, atau jalankan Scan Email IMAP sekarang juga.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("auto_notif_enabled", JSONObject().put("type", "BOOLEAN"))
+                                .put("auto_email_enabled", JSONObject().put("type", "BOOLEAN"))
+                                .put("scan_imap_now", JSONObject().put("type", "BOOLEAN"))
+                        )
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "navigate_app_screen")
+                .put("description", "Buka langsung layar atau modul tertentu di aplikasi Life OS.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put(
+                                    "destination",
+                                    JSONObject().put("type", "STRING").put(
+                                        "enum",
+                                        JSONArray()
+                                            .put("DASHBOARD")
+                                            .put("FINANCE")
+                                            .put("GYM")
+                                            .put("PRODUCTIVITY")
+                                            .put("VAULT")
+                                            .put("QUANTUM_SHIELD")
+                                            .put("NFC_READER")
+                                            .put("SCANNER")
+                                            .put("SETTINGS")
+                                    )
+                                )
+                        )
+                        .put("required", JSONArray().put("destination"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "read_system_status")
+                .put("description", "Baca status teknis lengkap sistem Life OS (deteksi notif/email, IMAP, Quantum Shield VPN, sinkronisasi Supabase, kartu NFC, AI Dot).")
                 .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
         )
 

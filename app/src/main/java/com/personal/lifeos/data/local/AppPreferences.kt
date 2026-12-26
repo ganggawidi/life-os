@@ -308,4 +308,21 @@ class AppPreferences(context: Context) {
         prefs.edit().putString("email_imap_last_summary", summary).apply()
         _lastEmailSyncSummary.value = summary
     }
+
+    // Floating AI Agent Dot (In-App + System-Wide Overlay)
+    private val _aiDotEnabled = MutableStateFlow(prefs.getBoolean("ai_dot_enabled", true))
+    val aiDotEnabled: StateFlow<Boolean> = _aiDotEnabled.asStateFlow()
+
+    private val _aiOverlayDotEnabled = MutableStateFlow(prefs.getBoolean("ai_overlay_dot_enabled", false))
+    val aiOverlayDotEnabled: StateFlow<Boolean> = _aiOverlayDotEnabled.asStateFlow()
+
+    fun setAiDotEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("ai_dot_enabled", enabled).apply()
+        _aiDotEnabled.value = enabled
+    }
+
+    fun setAiOverlayDotEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("ai_overlay_dot_enabled", enabled).apply()
+        _aiOverlayDotEnabled.value = enabled
+    }
 }

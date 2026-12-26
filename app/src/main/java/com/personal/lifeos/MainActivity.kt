@@ -79,6 +79,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.personal.lifeos.ai.AiFloatingOverlayService
+import com.personal.lifeos.ai.AiNavigationBus
 import com.personal.lifeos.calendar.GoogleCalendarBridge
 import com.personal.lifeos.data.local.BiometricLockMode
 import com.personal.lifeos.data.local.NoteEntity
@@ -95,6 +97,7 @@ import com.personal.lifeos.ui.AiAssistantViewModel
 import com.personal.lifeos.ui.FinanceViewModel
 import com.personal.lifeos.ui.GymViewModel
 import com.personal.lifeos.ui.ProductivityViewModel
+import com.personal.lifeos.ui.components.FloatingAiDotOverlay
 import com.personal.lifeos.ui.components.SmartScannerSheet
 import com.personal.lifeos.ui.components.TransactionEditorSheet
 import com.personal.lifeos.ui.screens.AiAssistantScreen
@@ -145,6 +148,7 @@ class MainActivity : ComponentActivity() {
     private val pendingStravaCode = MutableStateFlow<String?>(null)
     private val pendingSharedImageUri = MutableStateFlow<Uri?>(null)
     private val pendingWidgetAction = MutableStateFlow<String?>(null)
+    private val pendingOpenAiDot = MutableStateFlow(false)
 
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -155,6 +159,9 @@ class MainActivity : ComponentActivity() {
         }
         intent?.getStringExtra(LifeOsWidgetProvider.EXTRA_WIDGET_ACTION)?.let {
             pendingWidgetAction.value = it
+        }
+        if (intent?.getBooleanExtra(AiFloatingOverlayService.EXTRA_OPEN_AI_DOT, false) == true) {
+            pendingOpenAiDot.value = true
         }
         StravaSyncManager.extractCodeFromCallbackUri(intent?.data)?.let {
             pendingStravaCode.value = it
@@ -174,6 +181,10 @@ class MainActivity : ComponentActivity() {
             val stravaCode by pendingStravaCode.collectAsStateWithLifecycle()
             val sharedImgUri by pendingSharedImageUri.collectAsStateWithLifecycle()
             val widgetAction by pendingWidgetAction.collectAsStateWithLifecycle()
+            val aiDotEnabled by appInstance.preferences.aiDotEnabled.collectAsStateWithLifecycle()
+            val aiNavDest by AiNavigationBus.pendingDestination.collectAsStateWithLifecycle()
+            val openAiDotFlag by pendingOpenAiDot.collectAsStateWithLifecycle()
+            var showAiDotSheet by remember { mutableStateOf(false) }
 
             LifeOsTheme(themePref = finState.themeMode) {
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -305,6 +316,67 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     pendingWidgetAction.value = null
+                }
+
+                LaunchedEffect(openAiDotFlag) {
+                    if (openAiDotFlag) {
+                        showAiDotSheet = true
+                        pendingOpenAiDot.value = false
+                    }
+                }
+
+                LaunchedEffect(aiNavDest) {
+                    val dest = aiNavDest ?: return@LaunchedEffect
+                    showAiDotSheet = false
+                    when (dest) {
+                        "DASHBOARD" -> {
+                            showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
+                            selectedTab = 0
+                        }
+                        "FINANCE" -> {
+                            showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
+                            selectedTab = 1
+                        }
+                        "PRODUCTIVITY" -> {
+                            showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
+                            selectedTab = 2
+                        }
+                        "GYM" -> {
+                            showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
+                            selectedTab = 4
+                        }
+                        "QUANTUM_SHIELD" -> {
+                            showSettingsPage = false; showAiPage = false; showNfcPage = false
+                            showVpnPage = true
+                        }
+                        "NFC_READER" -> {
+                            showSettingsPage = false; showAiPage = false; showVpnPage = false
+                            showNfcPage = true
+                        }
+                        "SCANNER" -> {
+                            showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
+                            aiViewModel.clearScanState()
+                            showScannerSheet = true
+                        }
+                        "SETTINGS" -> {
+                            showAiPage = false; showVpnPage = false; showNfcPage = false
+                            showSettingsPage = true
+                        }
+                        "VAULT" -> {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                val p = appInstance.preferences
+                                startActivity(
+                                    Intent(this@MainActivity, com.personal.lifeos.vault.VaultActivity::class.java)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, finState.themeMode.name)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p.getSupabaseUrl())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p.getSupabaseAnonKey())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p.getSupabaseEmail())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p.getSupabasePassword())
+                                )
+                            }
+                        }
+                    }
+                    AiNavigationBus.consume()
                 }
 
                 if (bioMode == BiometricLockMode.FULL_APP && !isBiometricUnlocked) {
@@ -1051,6 +1123,22 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 }
+
+                // Floating Draggable AI Agent Dot (asisten otonom melayang di seluruh layar Life OS)
+                if (aiDotEnabled && !showAiPage && (bioMode != BiometricLockMode.FULL_APP || isBiometricUnlocked)) {
+                    FloatingAiDotOverlay(
+                        aiState = aiState,
+                        sheetVisible = showAiDotSheet,
+                        onSetSheetVisible = { showAiDotSheet = it },
+                        onSendPrompt = aiViewModel::sendUserPrompt,
+                        onOpenFullChat = {
+                            showSettingsPage = false
+                            showVpnPage = false
+                            showNfcPage = false
+                            showAiPage = true
+                        }
+                    )
+                }
             }
         }
     }
@@ -1062,6 +1150,9 @@ class MainActivity : ComponentActivity() {
         }
         intent.getStringExtra(LifeOsWidgetProvider.EXTRA_WIDGET_ACTION)?.let {
             pendingWidgetAction.value = it
+        }
+        if (intent.getBooleanExtra(AiFloatingOverlayService.EXTRA_OPEN_AI_DOT, false)) {
+            pendingOpenAiDot.value = true
         }
         StravaSyncManager.extractCodeFromCallbackUri(intent.data)?.let {
             pendingStravaCode.value = it

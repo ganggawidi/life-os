@@ -288,6 +288,65 @@ fun SettingsScreen(
                         onCheckedChange = onToggleProactiveBriefings
                     )
                 }
+                Spacer(Modifier.height(10.dp))
+                val aiApp = remember(context) { context.applicationContext as LifeOsApp }
+                val aiDotOn by aiApp.preferences.aiDotEnabled.collectAsState()
+                val aiOverlayOn by aiApp.preferences.aiOverlayDotEnabled.collectAsState()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Floating AI Agent Dot", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Titik AI melayang di dalam Life OS untuk perintah suara/teks instan",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = aiDotOn,
+                        onCheckedChange = { aiApp.preferences.setAiDotEnabled(it) }
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("AI Dot di Atas Aplikasi Lain", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Tetap melayang saat buka WhatsApp, myBCA, atau browser (butuh izin Overlay)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = aiOverlayOn,
+                        onCheckedChange = { enable ->
+                            if (enable) {
+                                if (android.provider.Settings.canDrawOverlays(context)) {
+                                    aiApp.preferences.setAiOverlayDotEnabled(true)
+                                    com.personal.lifeos.ai.AiFloatingOverlayService.start(context)
+                                } else {
+                                    context.startActivity(
+                                        Intent(
+                                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:${context.packageName}")
+                                        )
+                                    )
+                                }
+                            } else {
+                                aiApp.preferences.setAiOverlayDotEnabled(false)
+                                com.personal.lifeos.ai.AiFloatingOverlayService.stop(context)
+                            }
+                        }
+                    )
+                }
             }
         }
 
