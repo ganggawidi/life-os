@@ -688,7 +688,7 @@ fun WalletsBudgetScreen(
             },
             dismissButton = {
                 Row {
-                    if (emailImapConfigured) {
+                    if (imapConfigured) {
                         TextButton(
                             onClick = {
                                 app?.preferences?.clearEmailImapConfig()
