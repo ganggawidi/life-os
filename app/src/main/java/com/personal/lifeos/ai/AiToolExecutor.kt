@@ -36,11 +36,11 @@ class AiToolExecutor(private val app: LifeOsApp) {
      * Membuat ringkasan konteks lokal (< 5 ms) agar pertanyaan baca data (agenda besok, sisa budget, gym)
      * bisa langsung dijawab Gemini dalam 1 kali kirim (~1-2 detik) tanpa bolak-balik tool-calling!
      */
-    suspend fun buildLiveContextSnapshot(): String {
+    suspend fun buildLiveContextSnapshot(incomingUserMessage: String = ""): String {
         val fin = handleGetFinanceSummary()
         val calTodo = handleGetTodosAndCalendar()
         val gym = handleGetGymSummary()
-        val memories = app.database.aiAndReceiptDao().getMemoriesSnapshot()
+        val allMemories = app.database.aiAndReceiptDao().getAllMemoriesSnapshot()
         val wallets = app.repository.getWalletsSnapshot()
         val recentTxs = app.repository.getAllTransactionsSnapshot().take(5)
         val nfcCards = runCatching { NfcCardStore(app.applicationContext).loadAll() }.getOrDefault(emptyList())
@@ -119,10 +119,18 @@ class AiToolExecutor(private val app: LifeOsApp) {
                 "Tidur ${gym.optInt("today_sleep_minutes")} menit (skor ${gym.optInt("today_sleep_score")}), " +
                 "Resting HR ${gym.optInt("today_resting_hr")} bpm, SpO2 ${gym.optInt("today_spo2")}%, Stres ${gym.optInt("today_stress")}."
         )
-        if (memories.isNotEmpty()) {
-            sb.appendLine("MEMORI PRIBADI PENGGUNA (Jangka Panjang):")
-            memories.take(12).forEach { m ->
-                sb.appendLine("- ${m.fact}")
+        val hotMemoryBlock = PersonalAssistantMemory.buildHotWorkingMemoryPrompt(allMemories)
+        if (hotMemoryBlock.isNotBlank()) {
+            sb.appendLine(hotMemoryBlock)
+        }
+        if (incomingUserMessage.isNotBlank()) {
+            val decoded = PersonalAssistantMemory.decodeShorthandMatches(incomingUserMessage, allMemories)
+            if (decoded.isNotEmpty()) {
+                sb.appendLine("DEKODE OTOMATIS ISTILAH/PANGGILAN PADA PESAN INI:")
+                decoded.forEach { d ->
+                    val ctx = if (d.context.isNotBlank()) " (${d.context})" else ""
+                    sb.appendLine("- [${d.type.label}] ${d.key} => ${d.meaning}$ctx")
+                }
             }
         }
         return sb.toString().trim()
@@ -162,6 +170,9 @@ class AiToolExecutor(private val app: LifeOsApp) {
             "control_finance_detection" -> handleControlFinanceDetection(args)
             "navigate_app_screen" -> handleNavigateAppScreen(args)
             "read_system_status" -> handleReadSystemStatus() to null
+            "save_personal_glossary" -> handleSavePersonalGlossary(args)
+            "search_personal_memory" -> handleSearchPersonalMemory(args) to null
+            "get_personal_briefing" -> handleGetPersonalBriefing() to null
             else -> JSONObject().put("error", "Unknown tool: $name") to null
         }.also { (_, badge) ->
             if (!badge.isNullOrBlank()) {
@@ -979,5 +990,119 @@ class AiToolExecutor(private val app: LifeOsApp) {
             .put("theme_mode", app.preferences.themeMode.value.name)
             .put("nfc_cards_saved", nfcCount)
             .put("ai_dot_enabled", app.preferences.aiDotEnabled.value)
+    }
+
+    private suspend fun handleSavePersonalGlossary(args: JSONObject): Pair<JSONObject, String?> {
+        val type = AssistantMemoryType.fromTag(args.optString("type", "FACT"))
+        val tier = AssistantMemoryTier.fromTag(args.optString("tier", "HOT"))
+        val key = args.optString("key", "").trim()
+        val meaning = args.optString("meaning", "").trim()
+        val context = args.optString("context", "").trim()
+        val aliases = args.optString("aliases", "")
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+
+        if (key.isBlank() || meaning.isBlank()) {
+            return JSONObject().put("error", "Key dan meaning wajib diisi.") to null
+        }
+
+        // Perbarui jika key yang sama sudah ada (agar tidak menumpuk duplikat)
+        val existingAll = app.database.aiAndReceiptDao().getAllMemoriesSnapshot()
+        val existingMatch = existingAll.firstOrNull { ent ->
+            val decoded = PersonalAssistantMemory.decode(ent)
+            decoded.key.equals(key, ignoreCase = true) && decoded.type == type
+        }
+        val encoded = PersonalAssistantMemory.encode(tier, type, key, meaning, context, aliases)
+        app.database.aiAndReceiptDao().insertMemory(
+            AiMemoryEntity(
+                id = existingMatch?.id ?: UUID.randomUUID().toString(),
+                fact = encoded,
+                createdAtEpochMs = System.currentTimeMillis()
+            )
+        )
+        return JSONObject()
+            .put("status", "saved")
+            .put("tier", tier.tag)
+            .put("type", type.tag)
+            .put("key", key)
+            .put("meaning", meaning) to "Memori [${type.label}]: $key = $meaning"
+    }
+
+    private suspend fun handleSearchPersonalMemory(args: JSONObject): JSONObject {
+        val query = args.optString("query", "").trim()
+        val all = app.database.aiAndReceiptDao().getAllMemoriesSnapshot()
+        val matched = PersonalAssistantMemory.search(all, query)
+        val arr = JSONArray()
+        matched.forEach { m ->
+            arr.put(
+                JSONObject()
+                    .put("id", m.id)
+                    .put("tier", m.tier.tag)
+                    .put("type", m.type.tag)
+                    .put("key", m.key)
+                    .put("meaning", m.meaning)
+                    .put("context", m.context)
+                    .put("aliases", m.aliases.joinToString(", "))
+            )
+        }
+        return JSONObject()
+            .put("count", matched.size)
+            .put("entries", arr)
+    }
+
+    private suspend fun handleGetPersonalBriefing(): JSONObject {
+        val now = System.currentTimeMillis()
+        val todos = app.productivityRepository.todos.first().filter { !it.isCompleted }
+        val overdueTodos = todos.filter { it.dueDateEpochMs != null && it.dueDateEpochMs < now }
+        val activeTodosArr = JSONArray()
+        todos.sortedByDescending { it.priority }.take(10).forEach { t ->
+            activeTodosArr.put(
+                JSONObject()
+                    .put("title", t.title)
+                    .put("project", t.project)
+                    .put("priority", t.priority)
+                    .put("overdue", t.dueDateEpochMs != null && t.dueDateEpochMs < now)
+                    .put("due", t.dueDateEpochMs?.let(Formatters::dateTime) ?: "Tanpa tenggat")
+            )
+        }
+
+        // Waiting On: daftar talangan/piutang yang belum dibayar + jumlah hari menunggu
+        val waitingOnArr = JSONArray()
+        val receivables = app.repository.receivables.first().filter { !it.isSettled }
+        receivables.forEach { r ->
+            val daysWaiting = ((now - r.createdAtEpochMs) / 86_400_000L).coerceAtLeast(0L)
+            waitingOnArr.put(
+                JSONObject()
+                    .put("person", r.personName)
+                    .put("description", r.description)
+                    .put("amount", r.amount)
+                    .put("days_waiting", daysWaiting)
+            )
+        }
+
+        val fin = handleGetFinanceSummary()
+        val calTodo = handleGetTodosAndCalendar()
+        val reminders = app.productivityRepository.reminders.first().filter { !it.isCompleted }.take(5)
+        val remArr = JSONArray()
+        reminders.forEach { r ->
+            remArr.put(
+                JSONObject()
+                    .put("title", r.title)
+                    .put("is_bill", r.isBill)
+                    .put("bill_amount", r.billAmount ?: 0L)
+                    .put("time", Formatters.dateTime(r.triggerAtEpochMs))
+            )
+        }
+
+        return JSONObject()
+            .put("overdue_todo_count", overdueTodos.size)
+            .put("active_todos", activeTodosArr)
+            .put("waiting_on_receivables", waitingOnArr)
+            .put("calendar_today_tomorrow", calTodo.optJSONArray("calendar_today_tomorrow") ?: JSONArray())
+            .put("upcoming_reminders_bills", remArr)
+            .put("weekly_remaining", fin.optLong("weekly_remaining"))
+            .put("monthly_remaining", fin.optLong("monthly_remaining"))
+            .put("total_balance", fin.optLong("total_balance"))
     }
 }

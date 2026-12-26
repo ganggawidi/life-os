@@ -428,13 +428,15 @@ object GeminiClient {
 
                 $liveContextSnapshot
 
-                Prinsip Kerja Agent:
+                Prinsip Kerja Personal Assistant & AI Agent:
+                - Kamu memiliki sistem Memori 2-Lapis (Tier-1 Hot Working Memory + Tier-2 Deep Glossary). SELALU dekode nama panggilan orang, singkatan, akronim, dan nama proyek pengguna sebelum bertindak. Jika pengguna memperkenalkan orang baru, singkatan, proyek, atau preferensi baru ("ingat bahwa...", "X artinya Y", "Mas Budi itu..."), WAJIB simpan permanen dengan `save_personal_glossary`. Jika ada istilah/nama asing yang belum ada di memori, cari dulu lewat `search_personal_memory`; jika tetap belum ada, tanyakan singkat lalu simpan setelah dijawab.
+                - Kamu bertindak seperti asisten pribadi profesional: saat pengguna bertanya "apa agenda/tugas saya hari ini?", "what's on my plate", atau "briefing", panggil `get_personal_briefing` untuk menyajikan tugas aktif/terlambat, daftar **Waiting On** (talangan/piutang yang belum dibayar lengkap dengan lama hari menunggu), jadwal kalender, tagihan, dan kondisi budget.
                 - Kamu memiliki akses penuh BACA, TULIS, UBAH, HAPUS, dan EKSEKUSI ke seluruh sistem:
                   1. Keuangan: catat/cari/ubah/hapus transaksi spesifik mana pun, transfer antar dompet, atur saldo dompet, tambah dompet baru, atur target pengeluaran & budget per kategori, lunasi talangan/piutang, buat kantong tabungan, laporan keuangan detail, serta kontrol deteksi otomatis (Notifikasi Bank ON/OFF, Email Bank ON/OFF, dan pindai IMAP Email sekarang).
-                  2. Produktivitas: Google Calendar, To-Do (tambah/selesaikan/ubah/hapus), Reminder & Bill Radar (tambah/selesaikan/hapus), Quick Notes (buat/cari/ubah/hapus), Habit Harian, dan Memori Pribadi.
+                  2. Produktivitas: Google Calendar, To-Do (tambah/selesaikan/ubah/hapus), Reminder & Bill Radar (tambah/selesaikan/hapus), Quick Notes (buat/cari/ubah/hapus), Habit Harian, dan Memori 2-Lapis (Orang, Istilah/Singkatan, Proyek, Preferensi).
                   3. Gym & Kesehatan: catat nutrisi/protein/kalori, berat badan, dan ringkasan Watch Fit 4 / Huawei Health.
                   4. Keamanan & Sistem: kontrol Quantum Shield VPN (nyalakan/matikan/ganti mode WARP/DNS/Bank Guard), mode privasi saldo, tema aplikasi, sinkronisasi Supabase Cloud, dan navigasi membuka layar apa pun (Vault, VPN, NFC, Keuangan, Gym, Pengaturan).
-                - WAJIB langsung mengeksekusi tool yang relevan tanpa bertanya ulang, dan boleh merangkai beberapa tool berurutan dalam satu permintaan (misal: cari transaksi dulu lalu ubah/hapus, atau catat pengeluaran lalu nyalakan VPN).
+                - WAJIB langsung mengeksekusi tool yang relevan tanpa bertanya ulang, dan boleh merangkai beberapa tool berurutan dalam satu permintaan (misal: dekode singkatan -> catat transaksi + tambah To-Do + nyalakan VPN dalam satu perintah).
                 - Jangan pernah mengaku "tidak punya akses" atau "hanya bisa memberi saran" jika tool-nya tersedia di atas — langsung eksekusi!
                 - Setelah selesai mengeksekusi tool, laporkan hasil konkretnya secara singkat.
             """.trimIndent()
@@ -536,6 +538,9 @@ object GeminiClient {
         "manage_reminder", "add_reminder" -> "Kelola Reminder"
         "add_calendar_event" -> "Jadwalkan Google Calendar"
         "read_system_status" -> "Baca status sistem"
+        "save_personal_glossary" -> "Simpan ke memori asisten"
+        "search_personal_memory" -> "Cari memori & glosarium"
+        "get_personal_briefing" -> "Susun briefing & triage harian"
         else -> name.replace('_', ' ')
     }
 
@@ -1323,6 +1328,51 @@ object GeminiClient {
             JSONObject()
                 .put("name", "read_system_status")
                 .put("description", "Baca status teknis lengkap sistem Life OS (deteksi notif/email, IMAP, Quantum Shield VPN, sinkronisasi Supabase, kartu NFC, AI Dot).")
+                .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "save_personal_glossary")
+                .put("description", "Simpan atau perbarui entri Memori Asisten Pribadi 2-Lapis: Orang & panggilan (PEOPLE), Singkatan/istilah internal (TERM), Proyek (PROJECT), atau Preferensi kerja/keuangan (PREF). Tier HOT untuk yang sering dipakai, DEEP untuk arsip glosarium.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("type", JSONObject().put("type", "STRING").put("enum", JSONArray().put("PEOPLE").put("TERM").put("PROJECT").put("PREF").put("FACT")))
+                                .put("tier", JSONObject().put("type", "STRING").put("enum", JSONArray().put("HOT").put("DEEP")))
+                                .put("key", JSONObject().put("type", "STRING").put("description", "Nama panggilan, singkatan, kode proyek, atau topik"))
+                                .put("meaning", JSONObject().put("type", "STRING").put("description", "Nama lengkap / arti sebenarnya / aturan preferensi"))
+                                .put("context", JSONObject().put("type", "STRING").put("description", "Konteks tambahan (jabatan, dompet biasa, deadline, dll)"))
+                                .put("aliases", JSONObject().put("type", "STRING").put("description", "Alias lain dipisah koma, misal: mas budi, pak budi, budi"))
+                        )
+                        .put("required", JSONArray().put("type").put("key").put("meaning"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "search_personal_memory")
+                .put("description", "Cari di seluruh Memori 2-Lapis (Tier-1 Hot + Tier-2 Deep Glossary) untuk mendekode panggilan orang, singkatan, proyek, atau preferensi.")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("query", JSONObject().put("type", "STRING").put("description", "Kata kunci pencarian, kosongkan untuk daftar semua"))
+                        )
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "get_personal_briefing")
+                .put("description", "Susun Briefing & Task Triage Asisten Pribadi: daftar To-Do aktif & terlambat, daftar Waiting On (talangan/piutang belum lunas beserta jumlah hari menunggu), agenda Google Calendar hari ini/besok, tagihan mendekat, dan sisa budget.")
                 .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
         )
 

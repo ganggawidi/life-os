@@ -82,6 +82,9 @@ interface AiAndReceiptDao {
     @Query("SELECT * FROM ai_memories ORDER BY createdAtEpochMs DESC LIMIT 25")
     suspend fun getMemoriesSnapshot(): List<AiMemoryEntity>
 
+    @Query("SELECT * FROM ai_memories ORDER BY createdAtEpochMs DESC")
+    suspend fun getAllMemoriesSnapshot(): List<AiMemoryEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMemory(memory: AiMemoryEntity)
 

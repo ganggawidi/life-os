@@ -212,6 +212,7 @@ fun FloatingAiDotOverlay(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val quickCommands = listOf(
+                        "Briefing & triage tugas hari ini",
                         "Cek saldo & sisa minggu ini",
                         "Scan email bank sekarang",
                         "Nyalakan Quantum Shield VPN",
