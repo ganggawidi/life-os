@@ -1,8 +1,10 @@
 package com.personal.lifeos.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,20 +14,41 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Contactless
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,16 +58,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.personal.lifeos.LifeOsApp
+import com.personal.lifeos.data.FinanceCategoryCatalog
 import com.personal.lifeos.data.local.CategoryEntity
 import com.personal.lifeos.data.local.ReceivableEntity
 import com.personal.lifeos.data.local.SavingGoalEntity
-import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.data.local.WalletEntity
 import com.personal.lifeos.notification.BankEmailImapSync
 import com.personal.lifeos.notification.TransactionDeduplicator
@@ -53,7 +77,7 @@ import com.personal.lifeos.ui.components.CleanCard
 import com.personal.lifeos.ui.util.Formatters
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun WalletsBudgetScreen(
     state: FinanceUiState,
@@ -74,6 +98,7 @@ fun WalletsBudgetScreen(
     var showSavingGoalDialog by remember { mutableStateOf(false) }
     var editingSavingGoal by remember { mutableStateOf<SavingGoalEntity?>(null) }
     var showImapSetupDialog by remember { mutableStateOf(false) }
+    var showWalletSettingsSheet by remember { mutableStateOf(false) }
     var isSyncingEmail by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
@@ -81,239 +106,190 @@ fun WalletsBudgetScreen(
     val app = context.applicationContext as? LifeOsApp
     val notifDetectOn by (app?.preferences?.autoNotifFinanceEnabled?.collectAsState() ?: remember { mutableStateOf(true) })
     val emailDetectOn by (app?.preferences?.autoEmailFinanceEnabled?.collectAsState() ?: remember { mutableStateOf(false) })
+    val confirmQueueOn by (app?.preferences?.confirmAutoFinanceQueueEnabled?.collectAsState() ?: remember { mutableStateOf(true) })
     val imapConfigured by (app?.preferences?.emailImapConfigured?.collectAsState() ?: remember { mutableStateOf(false) })
     val lastEmailSummary by (app?.preferences?.lastEmailSyncSummary?.collectAsState() ?: remember { mutableStateOf("") })
     val redundantBlocked by TransactionDeduplicator.redundantBlockedCount.collectAsState()
 
     val expenseCategories = remember(state.categories) {
-        state.categories.filter { it.type == TxType.EXPENSE }
+        FinanceCategoryCatalog.activeExpenseCategories(state.categories)
+    }
+    val unsettledReceivables = remember(state.receivables) {
+        state.receivables.filter { !it.isSettled }
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 0. Kontrol Mode Deteksi Transaksi Otomatis (Notifikasi Bank vs Email Bank + Anti-Redundan)
-        item {
-            CleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Deteksi Otomatis Transaksi", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = "Aktifkan atau matikan sumber deteksi sesuai kebutuhan. Anti-duplikat lintas kanal aktif otomatis (${redundantBlocked} redundan dicegah sesi ini).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Deteksi via Notifikasi Bank", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                        Text(
-                            text = if (notifDetectOn) "Aktif membaca notifikasi 8 bank & e-wallet" else "Nonaktif (notifikasi bank diabaikan)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+        // 1. Hero Total Balance + Compact Action Bar (Pengaturan Dompet, NFC, +Pocket)
+        item(key = "wallet_hero") {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Total Saldo Pocket",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = Formatters.rupiah(state.totalBalance, hide = state.hideBalances),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f)
+                        ) {
+                            IconButton(onClick = { showWalletSettingsSheet = true }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Tune,
+                                    contentDescription = "Pengaturan Dompet",
+                                    tint = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                        }
                     }
-                    Switch(
-                        checked = notifDetectOn,
-                        onCheckedChange = { app?.preferences?.setAutoNotifFinanceEnabled(it) }
-                    )
-                }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Deteksi via Email Bank", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                        Text(
-                            text = if (emailDetectOn) {
-                                "Aktif (baca notifikasi Gmail/Email + pindai IMAP anti-duplikat)"
-                            } else {
-                                "Cocok saat app bank sering tidak memunculkan notifikasi"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.12f),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = "Dana Bebas",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
+                                )
+                                Text(
+                                    text = Formatters.rupiah(state.freeCashBalance, hide = state.hideBalances),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.12f),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = "Kantong Tabungan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
+                                )
+                                Text(
+                                    text = Formatters.rupiah(state.totalAllocatedSavings, hide = state.hideBalances),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
-                    Switch(
-                        checked = emailDetectOn,
-                        onCheckedChange = { app?.preferences?.setAutoEmailFinanceEnabled(it) }
-                    )
-                }
 
-                if (emailDetectOn) {
-                    Spacer(Modifier.height(10.dp))
-                    if (lastEmailSummary.isNotBlank()) {
-                        Text(
-                            text = lastEmailSummary,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
+                    Spacer(Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = { showImapSetupDialog = true },
-                            modifier = Modifier.weight(1f)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { showWalletSettingsSheet = true }
                         ) {
-                            Text(if (imapConfigured) "Ubah IMAP" else "Atur IMAP Email")
-                        }
-                        Button(
-                            enabled = imapConfigured && !isSyncingEmail && app != null,
-                            onClick = {
-                                if (app == null) return@Button
-                                isSyncingEmail = true
-                                scope.launch {
-                                    val res = BankEmailImapSync.syncInboxNow(app)
-                                    isSyncingEmail = false
-                                    res.onSuccess { rep ->
-                                        Toast.makeText(context, rep.summaryMessage, Toast.LENGTH_LONG).show()
-                                    }.onFailure { err ->
-                                        Toast.makeText(context, err.message ?: "Gagal pindai email IMAP.", Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            },
-                            modifier = Modifier.weight(1.2f)
-                        ) {
-                            Text(if (isSyncingEmail) "Memindai..." else "Scan Email Sekarang")
-                        }
-                    }
-                }
-            }
-        }
-
-        // 1. Wallets List
-        item {
-            CleanCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Daftar Dompet (${state.wallets.size})", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onOpenNfcCardReader) {
-                            Text("Tap NFC")
-                        }
-                        OutlinedButton(onClick = { showAddWallet = true }) {
-                            Text("+ Dompet")
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                state.wallets.forEachIndexed { idx, w ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onEditWalletBalance(w) }
-                            .padding(vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(w.name, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = if (w.packageNamesCsv.isNotEmpty()) "${w.type} · Auto-Notif" else w.type,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            text = Formatters.rupiah(w.balance, hide = state.hideBalances),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                    }
-                    if (idx < state.wallets.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
-            }
-        }
-
-        // 1b. Talangan & Split Bill (Piutang Tracker)
-        item {
-            val activeReceivables = state.receivables.filter { !it.isSettled }
-            val settledRecent = state.receivables.filter { it.isSettled }.take(3)
-            val walletMap = state.wallets.associate { it.id to it.name }
-
-            CleanCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Talangan & Split Bill", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = if (activeReceivables.isEmpty()) {
-                                "Belum ada talangan aktif. Pilih tab 'Talangan' saat mencatat transaksi titipan."
-                            } else {
-                                "Total belum diganti: ${Formatters.rupiah(state.unsettledReceivableTotal, hide = state.hideBalances)}"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                if (activeReceivables.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    activeReceivables.forEachIndexed { idx, rec ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(rec.personName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                            Row(
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Tune,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "${Formatters.rupiah(rec.amount, hide = state.hideBalances)} · Dari ${walletMap[rec.sourceWalletId] ?: rec.sourceWalletId}" +
-                                        (if (rec.description.isNotBlank()) " · ${rec.description}" else ""),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    "Pengaturan",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimary
                                 )
                             }
-                            Button(onClick = { settlingReceivable = rec }) {
-                                Text("Lunas")
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onOpenNfcCardReader)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Contactless,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Tap NFC",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
                             }
                         }
-                        if (idx < activeReceivables.lastIndex) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        }
-                    }
-                }
-
-                if (settledRecent.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Sudah Lunas Terakhir:",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    settledRecent.forEach { rec ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { showAddWallet = true }
                         ) {
-                            Text(
-                                text = "${rec.personName} · ${Formatters.rupiah(rec.amount, hide = state.hideBalances)}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            TextButton(onClick = { onDeleteReceivable(rec.id) }) {
-                                Text("Hapus")
+                            Row(
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Add,
+                                    contentDescription = "Tambah Pocket",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }
@@ -321,23 +297,62 @@ fun WalletsBudgetScreen(
             }
         }
 
-        // 1c. Kantong Alokasi / Target Tabungan (Sinking Funds)
-        item {
-            CleanCard(modifier = Modifier.fillMaxWidth()) {
+        // 2. Pocket Grid 2-Kolom (Rekening Bank, E-Wallet, Cash)
+        item(key = "pockets_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Pocket Dompet (${state.wallets.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Ketuk pocket untuk ubah saldo",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        val walletPairs = state.wallets.chunked(2)
+        walletPairs.forEachIndexed { rowIdx, pair ->
+            item(key = "pocket_row_$rowIdx") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    pair.forEach { wallet ->
+                        WalletPocketCard(
+                            wallet = wallet,
+                            hideBalances = state.hideBalances,
+                            onClick = { onEditWalletBalance(wallet) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (pair.size == 1) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // 3. Kantong Tabungan (Saving Pockets)
+        item(key = "saving_pockets_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Kantong Tabungan (Sinking Funds)", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Saldo bebas pakai di luar kantong: ${Formatters.rupiah(state.freeCashBalance, hide = state.hideBalances)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    OutlinedButton(
+                    Text(
+                        text = "Kantong Tabungan (${state.savingGoals.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(
                         onClick = {
                             editingSavingGoal = null
                             showSavingGoalDialog = true
@@ -346,127 +361,341 @@ fun WalletsBudgetScreen(
                         Text("+ Kantong")
                     }
                 }
-
-                if (state.savingGoals.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    state.savingGoals.forEachIndexed { idx, goal ->
-                        val ratio = (goal.allocatedAmount.toFloat() / goal.targetAmount.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    editingSavingGoal = goal
-                                    showSavingGoalDialog = true
-                                }
-                                .padding(vertical = 8.dp)
+                if (state.savingGoals.isEmpty()) {
+                    CleanCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Belum ada kantong tabungan. Buat kantong seperti Dana Darurat atau Target Liburan.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    val goalPairs = state.savingGoals.chunked(2)
+                    goalPairs.forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(goal.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                            pair.forEach { goal ->
+                                val ratio = (goal.allocatedAmount.toFloat() / goal.targetAmount.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .clickable {
+                                            editingSavingGoal = goal
+                                            showSavingGoalDialog = true
+                                        }
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                Icons.Outlined.Savings,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = goal.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        Text(
+                                            text = Formatters.rupiah(goal.allocatedAmount, hide = state.hideBalances),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Target ${Formatters.rupiah(goal.targetAmount, hide = state.hideBalances)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        LinearProgressIndicator(
+                                            progress = { ratio },
+                                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(99.dp))
+                                        )
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Talangan / Piutang Aktif (hanya muncul jika ada yang belum lunas)
+        if (unsettledReceivables.isNotEmpty()) {
+            item(key = "receivables_card") {
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Talangan Belum Lunas", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = Formatters.rupiah(state.unsettledReceivableTotal, hide = state.hideBalances),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    unsettledReceivables.forEachIndexed { idx, rec ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(rec.personName, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = "${Formatters.rupiah(goal.allocatedAmount, hide = state.hideBalances)} / ${Formatters.rupiah(goal.targetAmount, hide = state.hideBalances)}",
-                                    style = MaterialTheme.typography.bodyMedium
+                                    text = "${rec.description} · ${Formatters.rupiah(rec.amount, hide = state.hideBalances)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Spacer(Modifier.height(4.dp))
-                            LinearProgressIndicator(
-                                progress = { ratio },
-                                modifier = Modifier.fillMaxWidth().height(5.dp)
-                            )
+                            OutlinedButton(onClick = { settlingReceivable = rec }) {
+                                Text("Lunas")
+                            }
                         }
-                        if (idx < state.savingGoals.lastIndex) {
+                        if (idx < unsettledReceivables.lastIndex) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
                     }
                 }
             }
         }
+    }
 
-        // 2. Savings Target (for Safe-to-Spend)
-        item {
-            CleanCard(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { showEditSavings = true }
+    // ===== MODAL PENGATURAN DOMPET TERPUSAT =====
+    if (showWalletSettingsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showWalletSettingsSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Target Tabungan Bulanan", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Dikurangkan otomatis saat menghitung Aman Hari Ini",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(
-                        text = Formatters.rupiah(state.monthlySavingsTarget, hide = state.hideBalances),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                    )
-                }
-            }
-        }
-
-        // 3. Category Budgets
-        item {
-            CleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Budget Bulanan per Kategori", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "Ketuk kategori untuk mengubah batas budget bulanan",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Pengaturan Dompet & Otomasi",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
                 )
-                Spacer(Modifier.height(10.dp))
-                expenseCategories.forEachIndexed { idx, cat ->
-                    val spent = state.categorySpentThisMonth[cat.id] ?: 0L
-                    val budget = cat.monthlyBudget
-                    val ratio = if (budget > 0L) (spent.toFloat() / budget.toFloat()).coerceIn(0f, 1f) else 0f
-                    val overBudget = budget > 0L && spent > budget
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { editingCategory = cat }
-                            .padding(vertical = 10.dp)
+                // A. Otomasi & Konfirmasi Transaksi
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Text("Otomasi Pencatatan", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Anti-duplikat lintas kanal aktif otomatis ($redundantBlocked redundan dicegah sesi ini).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(cat.name, style = MaterialTheme.typography.titleMedium)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Antrean Konfirmasi Sebelum Catat", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                             Text(
-                                text = "${Formatters.rupiah(spent, hide = state.hideBalances)} / ${Formatters.rupiah(budget, hide = state.hideBalances)}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (overBudget) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Pembayaran masuk ditampung dulu agar Anda tentukan kategori & keterangan",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Spacer(Modifier.height(6.dp))
-                        LinearProgressIndicator(
-                            progress = { ratio },
-                            modifier = Modifier.fillMaxWidth().height(6.dp),
-                            color = if (overBudget) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        Switch(
+                            checked = confirmQueueOn,
+                            onCheckedChange = { app?.preferences?.setConfirmAutoFinanceQueueEnabled(it) }
                         )
                     }
-                    if (idx < expenseCategories.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Deteksi via Notifikasi Bank", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = if (notifDetectOn) "Aktif membaca notifikasi 8 bank & e-wallet" else "Nonaktif",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = notifDetectOn,
+                            onCheckedChange = { app?.preferences?.setAutoNotifFinanceEnabled(it) }
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Deteksi via Email Bank", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = if (emailDetectOn) "Aktif (notifikasi Gmail/Email + pindai IMAP)" else "Cocok jika app bank jarang kirim notif",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = emailDetectOn,
+                            onCheckedChange = { app?.preferences?.setAutoEmailFinanceEnabled(it) }
+                        )
+                    }
+
+                    if (emailDetectOn) {
+                        Spacer(Modifier.height(8.dp))
+                        if (lastEmailSummary.isNotBlank()) {
+                            Text(
+                                text = lastEmailSummary,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showImapSetupDialog = true },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (imapConfigured) "Ubah IMAP" else "Atur IMAP")
+                            }
+                            Button(
+                                enabled = imapConfigured && !isSyncingEmail && app != null,
+                                onClick = {
+                                    if (app == null) return@Button
+                                    isSyncingEmail = true
+                                    scope.launch {
+                                        val res = BankEmailImapSync.syncInboxNow(app)
+                                        isSyncingEmail = false
+                                        res.onSuccess { rep ->
+                                            Toast.makeText(context, rep.summaryMessage, Toast.LENGTH_LONG).show()
+                                        }.onFailure { err ->
+                                            Toast.makeText(context, err.message ?: "Gagal pindai IMAP.", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1.2f)
+                            ) {
+                                Text(if (isSyncingEmail) "Memindai..." else "Scan Email")
+                            }
+                        }
                     }
                 }
+
+                // B. Target Tabungan Bulanan
+                CleanCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showEditSavings = true }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Target Tabungan Bulanan", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Ketuk untuk mengubah target bulanan",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = Formatters.rupiah(state.monthlySavingsTarget, hide = state.hideBalances),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                // C. Anggaran per Kategori (Disederhanakan)
+                CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Text("Anggaran per Kategori", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Ketuk kategori untuk atur batas anggaran bulanan",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    expenseCategories.forEachIndexed { idx, cat ->
+                        val spent = state.categorySpentThisMonth[cat.id] ?: 0L
+                        val budget = cat.monthlyBudget
+                        val ratio = if (budget > 0L) (spent.toFloat() / budget.toFloat()).coerceIn(0f, 1f) else 0f
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { editingCategory = cat }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(cat.name, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "${Formatters.rupiah(spent, hide = state.hideBalances)} / ${Formatters.rupiah(budget, hide = state.hideBalances)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (budget > 0L) {
+                                Spacer(Modifier.height(4.dp))
+                                LinearProgressIndicator(
+                                    progress = { ratio },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(99.dp))
+                                )
+                            }
+                        }
+                        if (idx < expenseCategories.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
 
+    // ===== DIALOGS =====
     editingCategory?.let { cat ->
         NumberEditDialog(
-            title = "Budget ${cat.name}",
+            title = "Anggaran ${cat.name}",
             initialValue = cat.monthlyBudget,
             onDismiss = { editingCategory = null },
-            onConfirm = { newVal ->
-                onUpdateCategoryBudget(cat, newVal)
+            onConfirm = { newBudget ->
+                onUpdateCategoryBudget(cat, newBudget)
                 editingCategory = null
             }
         )
@@ -477,8 +706,8 @@ fun WalletsBudgetScreen(
             title = "Target Tabungan Bulanan",
             initialValue = state.monthlySavingsTarget,
             onDismiss = { showEditSavings = false },
-            onConfirm = { newVal ->
-                onUpdateSavingsTarget(newVal)
+            onConfirm = { newTarget ->
+                onUpdateSavingsTarget(newTarget)
                 showEditSavings = false
             }
         )
@@ -486,21 +715,31 @@ fun WalletsBudgetScreen(
 
     if (showAddWallet) {
         var name by remember { mutableStateOf("") }
-        var balanceStr by remember { mutableStateOf("0") }
+        var type by remember { mutableStateOf("BANK") }
+        var balDigits by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddWallet = false },
-            title = { Text("Tambah Dompet Baru") },
+            title = { Text("Tambah Pocket Dompet") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text("Nama Dompet (misal: Bibit, Mandiri)") },
+                        label = { Text("Nama Dompet / Pocket") },
                         singleLine = true
                     )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("BANK", "EWALLET", "CASH").forEach { t ->
+                            FilterChip(
+                                selected = type == t,
+                                onClick = { type = t },
+                                label = { Text(t) }
+                            )
+                        }
+                    }
                     OutlinedTextField(
-                        value = balanceStr,
-                        onValueChange = { balanceStr = it.filter { c -> c.isDigit() } },
+                        value = balDigits,
+                        onValueChange = { balDigits = it.filter(Char::isDigit).take(13) },
                         label = { Text("Saldo Awal (Rp)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true
@@ -508,14 +747,14 @@ fun WalletsBudgetScreen(
                 }
             },
             confirmButton = {
-                TextButton(
+                Button(
                     onClick = {
                         if (name.isNotBlank()) {
-                            onAddCustomWallet(name, "BANK", balanceStr.toLongOrNull() ?: 0L)
+                            onAddCustomWallet(name.trim(), type, balDigits.toLongOrNull() ?: 0L)
                             showAddWallet = false
                         }
                     }
-                ) { Text("Simpan") }
+                ) { Text("Tambah") }
             },
             dismissButton = {
                 TextButton(onClick = { showAddWallet = false }) { Text("Batal") }
@@ -524,21 +763,13 @@ fun WalletsBudgetScreen(
     }
 
     settlingReceivable?.let { rec ->
-        var chosenWalletId by remember(rec) {
-            mutableStateOf(
-                state.wallets.firstOrNull { it.id == rec.sourceWalletId }?.id
-                    ?: state.wallets.first().id
-            )
-        }
+        var chosenWalletId by remember(rec) { mutableStateOf(rec.sourceWalletId) }
         AlertDialog(
             onDismissRequest = { settlingReceivable = null },
-            title = { Text("Pelunasan Talangan") },
+            title = { Text("Lunasi Talangan ${rec.personName}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Terima uang ganti dari ${rec.personName} sebesar ${Formatters.rupiah(rec.amount)}. Pilih dompet penerima:",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    Text("Nominal: ${Formatters.rupiah(rec.amount)}. Pilih dompet penerima:")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         state.wallets.forEach { w ->
                             FilterChip(
@@ -559,7 +790,15 @@ fun WalletsBudgetScreen(
                 ) { Text("Tandai Lunas") }
             },
             dismissButton = {
-                TextButton(onClick = { settlingReceivable = null }) { Text("Batal") }
+                Row {
+                    TextButton(
+                        onClick = {
+                            onDeleteReceivable(rec.id)
+                            settlingReceivable = null
+                        }
+                    ) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { settlingReceivable = null }) { Text("Batal") }
+                }
             }
         )
     }
@@ -567,13 +806,12 @@ fun WalletsBudgetScreen(
     if (showSavingGoalDialog) {
         val g = editingSavingGoal
         var titleStr by remember(g) { mutableStateOf(g?.title ?: "") }
-        var allocStr by remember(g) { mutableStateOf(g?.allocatedAmount?.toString() ?: "") }
-        var targetStr by remember(g) { mutableStateOf(g?.targetAmount?.toString() ?: "") }
-        val walletId = g?.linkedWalletId ?: (state.wallets.firstOrNull()?.id ?: "brimo")
-
+        var allocStr by remember(g) { mutableStateOf((g?.allocatedAmount ?: 0L).toString()) }
+        var targetStr by remember(g) { mutableStateOf((g?.targetAmount ?: 1_000_000L).toString()) }
+        val walletId = g?.linkedWalletId ?: state.wallets.firstOrNull()?.id ?: "brimo"
         AlertDialog(
             onDismissRequest = { showSavingGoalDialog = false },
-            title = { Text(if (g == null) "Buat Kantong Tabungan" else "Edit Kantong Tabungan") },
+            title = { Text(if (g == null) "Kantong Tabungan Baru" else "Edit Kantong") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -585,7 +823,7 @@ fun WalletsBudgetScreen(
                     OutlinedTextField(
                         value = allocStr,
                         onValueChange = { allocStr = it.filter(Char::isDigit).take(13) },
-                        label = { Text("Dana Dialokasikan Saat Ini (Rp)") },
+                        label = { Text("Dana Dialokasikan (Rp)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true
                     )
@@ -641,7 +879,7 @@ fun WalletsBudgetScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Koneksi terenkripsi TLS (port 993) mode baca-saja (EXAMINE INBOX) sehingga email tidak ditandai terbaca atau terhapus. Untuk Gmail, gunakan App Password 16 huruf dari Google Account -> Keamanan -> Sandi Aplikasi.",
+                        text = "Koneksi TLS port 993 mode baca-saja (EXAMINE INBOX). Untuk Gmail, gunakan App Password 16 huruf dari Google Account -> Keamanan -> Sandi Aplikasi.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -649,7 +887,6 @@ fun WalletsBudgetScreen(
                         value = hostStr,
                         onValueChange = { hostStr = it },
                         label = { Text("Host IMAP") },
-                        placeholder = { Text("imap.gmail.com") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -657,7 +894,6 @@ fun WalletsBudgetScreen(
                         value = emailStr,
                         onValueChange = { emailStr = it },
                         label = { Text("Alamat Email") },
-                        placeholder = { Text("nama@gmail.com") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -701,6 +937,78 @@ fun WalletsBudgetScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun WalletPocketCard(
+    wallet: WalletEntity,
+    hideBalances: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val icon = when (wallet.type.uppercase()) {
+        "BANK" -> Icons.Outlined.AccountBalance
+        "EWALLET" -> Icons.Outlined.AccountBalanceWallet
+        else -> Icons.Outlined.Payments
+    }
+    val badgeLabel = when (wallet.type.uppercase()) {
+        "BANK" -> "Bank"
+        "EWALLET" -> "E-Wallet"
+        else -> "Tunai"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = badgeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = wallet.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = Formatters.rupiah(wallet.balance, hide = hideBalances),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

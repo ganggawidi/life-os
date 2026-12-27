@@ -34,6 +34,22 @@ class FinanceRepository(private val dao: FinanceDao) {
     suspend fun getAllTransactionsSnapshot(): List<TransactionEntity> = dao.getAllTransactionsSnapshot()
     suspend fun getTransactionById(id: String): TransactionEntity? = dao.getTransactionById(id)
 
+    /**
+     * Pindahkan saldo antar akun/dompet pribadi secara diam-diam tanpa mencatat baris transaksi
+     * di daftar mutasi/pengeluaran (karena total uang tidak berubah, hanya pindah kantong).
+     */
+    suspend fun transferBetweenWalletsSilent(
+        sourceWalletId: String,
+        targetWalletId: String,
+        amount: Long
+    ) {
+        if (amount <= 0L || sourceWalletId == targetWalletId) return
+        val now = System.currentTimeMillis()
+        dao.addWalletBalanceDelta(sourceWalletId, -amount, now)
+        dao.addWalletBalanceDelta(targetWalletId, amount, now)
+        SyncTombstoneTracker.notifyMutation()
+    }
+
     suspend fun addTransaction(
         walletId: String,
         targetWalletId: String? = null,
@@ -46,11 +62,29 @@ class FinanceRepository(private val dao: FinanceDao) {
         rawNotification: String? = null,
         occurredAt: Long = System.currentTimeMillis()
     ): TransactionEntity {
+        // Transaksi pindah antar akun pribadi tidak perlu dicatat di daftar mutasi: cukup geser saldo dompet!
+        if (type == TxType.TRANSFER && !targetWalletId.isNullOrBlank() && targetWalletId != walletId) {
+            transferBetweenWalletsSilent(walletId, targetWalletId, amount)
+            return TransactionEntity(
+                id = UUID.randomUUID().toString(),
+                walletId = walletId,
+                targetWalletId = targetWalletId,
+                categoryId = "cat_transfer",
+                amount = amount,
+                type = TxType.TRANSFER,
+                merchant = "Pindah Saldo",
+                note = note,
+                source = source,
+                rawNotification = rawNotification,
+                occurredAt = occurredAt
+            )
+        }
+        val normalizedCat = if (type == TxType.EXPENSE) FinanceCategoryCatalog.normalizeCategoryId(categoryId) else categoryId
         val entity = TransactionEntity(
             id = UUID.randomUUID().toString(),
             walletId = walletId,
             targetWalletId = if (type == TxType.TRANSFER) targetWalletId else null,
-            categoryId = if (type == TxType.TRANSFER) "cat_transfer" else categoryId,
+            categoryId = if (type == TxType.TRANSFER) "cat_transfer" else normalizedCat,
             amount = amount,
             type = type,
             merchant = merchant.ifBlank { "Transaksi" },

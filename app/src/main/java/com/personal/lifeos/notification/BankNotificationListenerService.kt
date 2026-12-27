@@ -282,6 +282,37 @@ class BankNotificationListenerService : NotificationListenerService() {
             }
             val finalType = if (effectiveTargetWallet != null) TxType.TRANSFER else effectiveType
 
+            // Transaksi antar akun pribadi tidak perlu dicatat di daftar mutasi: cukup geser saldo antar dompet
+            if (finalType == TxType.TRANSFER && effectiveTargetWallet != null) {
+                app.repository.transferBetweenWalletsSilent(parsed.walletId, effectiveTargetWallet, parsed.amount)
+                appendLog("Pindah saldo internal: ${parsed.walletDisplayName} -> $effectiveTargetWallet (${Formatters.rupiah(parsed.amount)})")
+                return@launch
+            }
+
+            // Mode Antrean Konfirmasi: pembayaran masuk ditampung dulu agar pengguna menentukan kategori & keterangan yang tepat
+            if (app.preferences.confirmAutoFinanceQueueEnabled.value) {
+                val srcLabel = if (sourceNote.contains("Email", ignoreCase = true)) "EMAIL" else "NOTIF"
+                app.repository.recordSkippedNotificationIfNew(
+                    SkippedNotificationEntity(
+                        id = UUID.randomUUID().toString(),
+                        packageName = parsed.packageName,
+                        walletId = parsed.walletId,
+                        walletName = parsed.walletDisplayName,
+                        title = parsed.merchant.ifBlank { parsed.walletDisplayName },
+                        body = parsed.rawText.take(260),
+                        detectedAmount = parsed.amount,
+                        reason = com.personal.lifeos.data.FinanceCategoryCatalog.encodePendingReason(
+                            txType = finalType,
+                            suggestedCategoryId = effectiveCategory,
+                            sourceLabel = srcLabel
+                        ),
+                        receivedAtMs = parsed.receivedAtMs
+                    )
+                )
+                appendLog("Antrean konfirmasi: ${parsed.walletDisplayName} ${Formatters.rupiah(parsed.amount)}")
+                return@launch
+            }
+
             val saved = app.repository.addTransaction(
                 walletId = parsed.walletId,
                 targetWalletId = effectiveTargetWallet,

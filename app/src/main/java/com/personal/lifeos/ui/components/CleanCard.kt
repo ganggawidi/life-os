@@ -70,16 +70,16 @@ fun TransactionRowItem(
     }
 
     val categoryLabel = when (tx.type) {
-        TxType.TRANSFER -> "Transfer"
+        TxType.TRANSFER -> "Pindah Saldo"
         TxType.RECEIVABLE -> "Talangan"
         TxType.REIMBURSE -> "Pelunasan Talangan"
-        else -> categoryMap[tx.categoryId] ?: "Lainnya"
-    }
-
-    val sourceBadge = when (tx.source) {
-        TxSource.NOTIF_AUTO -> " · Auto"
-        TxSource.NOTION_IMPORT -> " · Notion"
-        else -> ""
+        else -> {
+            val normId = com.personal.lifeos.data.FinanceCategoryCatalog.normalizeCategoryId(tx.categoryId)
+            when (normId) {
+                "cat_subscription" -> "Langganan"
+                else -> categoryMap[normId] ?: categoryMap[tx.categoryId] ?: "Makan & Minum"
+            }
+        }
     }
 
     val amountPrefix = when (tx.type) {
@@ -93,6 +93,9 @@ fun TransactionRowItem(
         else -> MaterialTheme.colorScheme.onSurface
     }
 
+    // Tampilkan keterangan pembelian yang jelas (bukan nama bank/merchant generik)
+    val displayTitle = tx.merchant.ifBlank { tx.note }.ifBlank { categoryLabel }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -103,13 +106,13 @@ fun TransactionRowItem(
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(
-                text = tx.merchant,
+                text = displayTitle,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "$walletLabel · $categoryLabel$sourceBadge · ${Formatters.timeOnly(tx.occurredAt)}",
+                text = "$categoryLabel · ${Formatters.timeOnly(tx.occurredAt)}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

@@ -76,7 +76,8 @@ data class FinanceUiState(
     val burnRateWarningBanner: String? = null,
     val statusBannerMessage: String? = null,
     val pendingCsvPreview: PendingCsvPreview? = null,
-    val skippedNotifications: List<SkippedNotificationEntity> = emptyList()
+    val skippedNotifications: List<SkippedNotificationEntity> = emptyList(),
+    val pendingConfirmations: List<SkippedNotificationEntity> = emptyList()
 )
 
 private data class FilterState(
@@ -153,8 +154,9 @@ class FinanceViewModel(
                 }
                 if (ym == nowYm) {
                     mExpense += tx.amount
-                    catSpend[tx.categoryId] = (catSpend[tx.categoryId] ?: 0L) + tx.amount
-                    val mKey = tx.merchant.trim().ifBlank { "Lainnya" }
+                    val normCat = com.personal.lifeos.data.FinanceCategoryCatalog.normalizeCategoryId(tx.categoryId)
+                    catSpend[normCat] = (catSpend[normCat] ?: 0L) + tx.amount
+                    val mKey = tx.merchant.trim().ifBlank { "Transaksi" }
                     merchantSpend[mKey] = (merchantSpend[mKey] ?: 0L) + tx.amount
                 } else if (ym == prevYm) {
                     prevMExpense += tx.amount
@@ -197,6 +199,8 @@ class FinanceViewModel(
 
         val q = f.query.trim().lowercase()
         val filtered = txs.filter { tx ->
+            // Transaksi sesama akun pribadi (TRANSFER) tidak ditampilkan di daftar mutasi default
+            if (tx.type == TxType.TRANSFER && f.typeFilter != TxType.TRANSFER) return@filter false
             val matchesQuery = q.isEmpty() ||
                 tx.merchant.lowercase().contains(q) ||
                 tx.note.lowercase().contains(q)
@@ -208,13 +212,23 @@ class FinanceViewModel(
             val matchesWallet = f.walletFilter == "ALL" ||
                 tx.walletId == f.walletFilter ||
                 tx.targetWalletId == f.walletFilter
-            val matchesCategory = f.categoryFilter == "ALL" || tx.categoryId == f.categoryFilter
+            val normCat = com.personal.lifeos.data.FinanceCategoryCatalog.normalizeCategoryId(tx.categoryId)
+            val matchesCategory = f.categoryFilter == "ALL" || normCat == f.categoryFilter || tx.categoryId == f.categoryFilter
             matchesQuery && matchesType && matchesWallet && matchesCategory
+        }
+
+        val activeCategories = categories
+            .filter { it.id !in com.personal.lifeos.data.FinanceCategoryCatalog.REMOVED_CATEGORY_IDS }
+            .map { cat ->
+                if (cat.id == "cat_subscription") cat.copy(name = "Langganan") else cat
+            }
+        val (pendingList, regularSkipped) = skippedNotifs.partition {
+            com.personal.lifeos.data.FinanceCategoryCatalog.isPendingConfirmation(it)
         }
 
         FinanceUiState(
             wallets = wallets,
-            categories = categories,
+            categories = activeCategories,
             allTransactions = txs,
             filteredTransactions = filtered,
             hideBalances = hide,
@@ -245,7 +259,8 @@ class FinanceViewModel(
             burnRateWarningBanner = burnWarning,
             statusBannerMessage = f.message,
             pendingCsvPreview = f.csvPreview,
-            skippedNotifications = skippedNotifs
+            skippedNotifications = regularSkipped,
+            pendingConfirmations = pendingList
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FinanceUiState())
 
@@ -507,6 +522,46 @@ class FinanceViewModel(
 
     fun dismissSkippedNotification(id: String) {
         viewModelScope.launch { repository.dismissSkippedNotification(id) }
+    }
+
+    fun confirmPendingTransaction(
+        item: SkippedNotificationEntity,
+        categoryId: String,
+        description: String,
+        asType: String
+    ) {
+        val amount = item.detectedAmount ?: return
+        val cleanDesc = description.trim().ifBlank {
+            com.personal.lifeos.data.FinanceCategoryCatalog.quickDescriptionsForCategory(categoryId).firstOrNull()
+                ?: "Transaksi"
+        }
+        viewModelScope.launch {
+            repository.addTransaction(
+                walletId = item.walletId,
+                categoryId = if (asType == TxType.INCOME) "cat_income" else categoryId,
+                amount = amount,
+                type = asType,
+                merchant = cleanDesc,
+                note = "",
+                source = TxSource.NOTIF_AUTO,
+                rawNotification = item.body,
+                occurredAt = item.receivedAtMs
+            )
+            repository.dismissSkippedNotification(item.id)
+            filters.value = filters.value.copy(message = "Tercatat: $cleanDesc (${com.personal.lifeos.ui.util.Formatters.rupiah(amount)})")
+        }
+    }
+
+    fun confirmPendingAsInternalTransfer(
+        item: SkippedNotificationEntity,
+        targetWalletId: String
+    ) {
+        val amount = item.detectedAmount ?: return
+        viewModelScope.launch {
+            repository.transferBetweenWalletsSilent(item.walletId, targetWalletId, amount)
+            repository.dismissSkippedNotification(item.id)
+            filters.value = filters.value.copy(message = "Saldo dipindahkan antar akun (tidak dicatat sebagai pengeluaran).")
+        }
     }
 
     fun clearSkippedNotifications() {

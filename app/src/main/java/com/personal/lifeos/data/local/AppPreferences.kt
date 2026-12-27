@@ -254,12 +254,20 @@ class AppPreferences(context: Context) {
         return prefs.getString("active_workout_draft_json", "").orEmpty()
     }
 
-    // Kontrol Deteksi Otomatis Keuangan (Notifikasi Bank vs Email Bank + IMAP)
+    // Kontrol Deteksi Otomatis Keuangan (Notifikasi Bank vs Email Bank + IMAP + Antrean Konfirmasi)
     private val _autoNotifFinanceEnabled = MutableStateFlow(prefs.getBoolean("auto_notif_finance_enabled", true))
     val autoNotifFinanceEnabled: StateFlow<Boolean> = _autoNotifFinanceEnabled.asStateFlow()
 
     private val _autoEmailFinanceEnabled = MutableStateFlow(prefs.getBoolean("auto_email_finance_enabled", false))
     val autoEmailFinanceEnabled: StateFlow<Boolean> = _autoEmailFinanceEnabled.asStateFlow()
+
+    private val _confirmAutoFinanceQueueEnabled = MutableStateFlow(prefs.getBoolean("confirm_auto_finance_queue", true))
+    val confirmAutoFinanceQueueEnabled: StateFlow<Boolean> = _confirmAutoFinanceQueueEnabled.asStateFlow()
+
+    fun setConfirmAutoFinanceQueueEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("confirm_auto_finance_queue", enabled).apply()
+        _confirmAutoFinanceQueueEnabled.value = enabled
+    }
 
     private val _emailImapConfigured = MutableStateFlow(
         prefs.getString("email_imap_addr", "").orEmpty().isNotBlank() &&

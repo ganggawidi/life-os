@@ -101,6 +101,34 @@ object BankEmailImapSync {
                 }
                 val finalType = if (effectiveTargetWallet != null) TxType.TRANSFER else effectiveType
 
+                if (finalType == TxType.TRANSFER && effectiveTargetWallet != null) {
+                    app.repository.transferBetweenWalletsSilent(parsed.walletId, effectiveTargetWallet, parsed.amount)
+                    recorded++
+                    continue
+                }
+
+                if (prefs.confirmAutoFinanceQueueEnabled.value) {
+                    app.repository.recordSkippedNotificationIfNew(
+                        com.personal.lifeos.data.local.SkippedNotificationEntity(
+                            id = java.util.UUID.randomUUID().toString(),
+                            packageName = parsed.packageName,
+                            walletId = parsed.walletId,
+                            walletName = parsed.walletDisplayName,
+                            title = msg.subject.ifBlank { parsed.merchant }.take(80),
+                            body = parsed.rawText.take(260),
+                            detectedAmount = parsed.amount,
+                            reason = com.personal.lifeos.data.FinanceCategoryCatalog.encodePendingReason(
+                                txType = finalType,
+                                suggestedCategoryId = effectiveCategory,
+                                sourceLabel = "IMAP"
+                            ),
+                            receivedAtMs = parsed.receivedAtMs
+                        )
+                    )
+                    recorded++
+                    continue
+                }
+
                 val saved = app.repository.addTransaction(
                     walletId = parsed.walletId,
                     targetWalletId = effectiveTargetWallet,

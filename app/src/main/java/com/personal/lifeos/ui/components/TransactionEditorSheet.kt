@@ -92,16 +92,19 @@ fun TransactionEditorSheet(
         )
     }
 
-    val expenseCategories = remember(categories) { categories.filter { it.type == TxType.EXPENSE } }
+    val expenseCategories = remember(categories) {
+        com.personal.lifeos.data.FinanceCategoryCatalog.activeExpenseCategories(categories)
+    }
     val incomeCategories = remember(categories) { categories.filter { it.type == TxType.INCOME } }
 
     var selectedCategoryId by remember(existing, selectedType) {
         val defaultCat = when (selectedType) {
             TxType.INCOME -> incomeCategories.firstOrNull()?.id ?: "cat_income"
             TxType.TRANSFER -> "cat_transfer"
-            else -> expenseCategories.firstOrNull()?.id ?: "cat_other"
+            else -> expenseCategories.firstOrNull()?.id ?: "cat_food"
         }
-        mutableStateOf(existing?.categoryId?.takeIf { existing.type == selectedType } ?: defaultCat)
+        val normExisting = existing?.categoryId?.let { com.personal.lifeos.data.FinanceCategoryCatalog.normalizeCategoryId(it) }
+        mutableStateOf(normExisting?.takeIf { existing.type == selectedType } ?: defaultCat)
     }
 
     var amountDigits by remember(existing) { mutableStateOf(existing?.amount?.toString() ?: "") }
@@ -244,6 +247,26 @@ fun TransactionEditorSheet(
                         )
                     }
                 }
+                val quickDescs = remember(selectedCategoryId) {
+                    com.personal.lifeos.data.FinanceCategoryCatalog.quickDescriptionsForCategory(selectedCategoryId)
+                }
+                if (quickDescs.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Pilih Cepat Keterangan",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        quickDescs.forEach { preset ->
+                            FilterChip(
+                                selected = merchant.equals(preset, ignoreCase = true),
+                                onClick = { merchant = preset },
+                                label = { Text(preset) }
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(10.dp))
@@ -254,9 +277,9 @@ fun TransactionEditorSheet(
                 label = {
                     Text(
                         when (selectedType) {
-                            TxType.TRANSFER -> "Judul Transfer"
+                            TxType.TRANSFER -> "Catatan Pindah Saldo (opsional)"
                             TxType.RECEIVABLE -> "Nama Orang / Kantor yang Ditalangi"
-                            else -> "Merchant / Keterangan"
+                            else -> "Keterangan Pembelian (misal: Sarapan, Bensin, Gojek)"
                         }
                     )
                 },

@@ -818,7 +818,11 @@ class MainActivity : ComponentActivity() {
                                             onTypeFilterChange = financeViewModel::setTypeFilter,
                                             onWalletFilterChange = financeViewModel::setWalletFilter,
                                             onCategoryFilterChange = financeViewModel::setCategoryFilter,
-                                            onEditTransaction = { editingTx = it }
+                                            onEditTransaction = { editingTx = it },
+                                            onConfirmPending = financeViewModel::confirmPendingTransaction,
+                                            onConfirmPendingAsTransfer = financeViewModel::confirmPendingAsInternalTransfer,
+                                            onDismissPending = financeViewModel::dismissSkippedNotification,
+                                            onOpenAiFinanceAnalysis = { financeSubTab = 2 }
                                         )
                                         1 -> WalletsBudgetScreen(
                                             state = finState,
