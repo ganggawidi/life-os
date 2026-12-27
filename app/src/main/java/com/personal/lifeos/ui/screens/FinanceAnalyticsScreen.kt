@@ -1004,7 +1004,7 @@ fun FinanceAnalyticsScreen(
         CleanDatePickerModal(
             initialDate = singleDate,
             onDismiss = { showSingleDatePicker = false },
-            onConfirm = { picked ->
+            onDateSelected = { picked ->
                 singleDate = picked
                 preset = AnalyticsRangePreset.SINGLE_DATE
                 showSingleDatePicker = false
@@ -1015,7 +1015,7 @@ fun FinanceAnalyticsScreen(
         CleanDatePickerModal(
             initialDate = customStart,
             onDismiss = { showStartDatePicker = false },
-            onConfirm = { picked ->
+            onDateSelected = { picked ->
                 customStart = picked
                 preset = AnalyticsRangePreset.CUSTOM_RANGE
                 showStartDatePicker = false
@@ -1026,7 +1026,7 @@ fun FinanceAnalyticsScreen(
         CleanDatePickerModal(
             initialDate = customEnd,
             onDismiss = { showEndDatePicker = false },
-            onConfirm = { picked ->
+            onDateSelected = { picked ->
                 customEnd = picked
                 preset = AnalyticsRangePreset.CUSTOM_RANGE
                 showEndDatePicker = false
