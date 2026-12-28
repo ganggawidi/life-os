@@ -332,6 +332,40 @@ class AppPreferences(context: Context) {
         _aiDeepReasoningMode.value = enabled
     }
 
+    // OpenRouter AI Provider & Model Config (Gratis :free maupun berbayar mulai $5)
+    private val _aiProvider = MutableStateFlow(prefs.getString("ai_provider", "AUTO").orEmpty().ifBlank { "AUTO" })
+    val aiProvider: StateFlow<String> = _aiProvider.asStateFlow()
+
+    private val _openRouterApiKey = MutableStateFlow(prefs.getString("openrouter_api_key", "").orEmpty())
+    val openRouterApiKey: StateFlow<String> = _openRouterApiKey.asStateFlow()
+
+    private val _openRouterModel = MutableStateFlow(
+        prefs.getString("openrouter_model", "openrouter/free").orEmpty().ifBlank { "openrouter/free" }
+    )
+    val openRouterModel: StateFlow<String> = _openRouterModel.asStateFlow()
+
+    fun setAiProvider(provider: String) {
+        val clean = provider.trim().uppercase().takeIf { it in setOf("AUTO", "OPENROUTER", "GEMINI") } ?: "AUTO"
+        prefs.edit().putString("ai_provider", clean).apply()
+        _aiProvider.value = clean
+    }
+
+    fun setOpenRouterApiKey(key: String) {
+        val clean = key.trim()
+        prefs.edit().putString("openrouter_api_key", clean).apply()
+        _openRouterApiKey.value = clean
+        // Jika baru isi OpenRouter dan Gemini key masih kosong, otomatis arahkan ke AUTO/OPENROUTER
+        if (clean.isNotBlank() && _geminiApiKey.value.isBlank() && _aiProvider.value == "GEMINI") {
+            setAiProvider("AUTO")
+        }
+    }
+
+    fun setOpenRouterModel(model: String) {
+        val clean = model.trim().ifBlank { "openrouter/free" }
+        prefs.edit().putString("openrouter_model", clean).apply()
+        _openRouterModel.value = clean
+    }
+
     fun setAiDotEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("ai_dot_enabled", enabled).apply()
         _aiDotEnabled.value = enabled

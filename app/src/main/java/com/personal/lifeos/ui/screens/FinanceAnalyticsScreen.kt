@@ -269,8 +269,9 @@ fun FinanceAnalyticsScreen(
 
     fun runFinanceAiAnalysis(customQuestion: String?) {
         val apiKey = app?.preferences?.geminiApiKey?.value.orEmpty()
-        if (apiKey.isBlank()) {
-            aiAnalysisText = "Gemini API Key belum diisi. Atur API Key di Sistem & Pembaruan terlebih dahulu."
+        val orKey = app?.preferences?.openRouterApiKey?.value.orEmpty()
+        if (apiKey.isBlank() && orKey.isBlank()) {
+            aiAnalysisText = "API Key AI belum diisi. Atur OpenRouter atau Gemini API Key di Sistem & Pembaruan."
             return
         }
         isAnalyzingAi = true
@@ -307,6 +308,9 @@ fun FinanceAnalyticsScreen(
                 userMessage = prompt,
                 liveContextSnapshot = snapshot,
                 recentHistory = emptyList(),
+                provider = app?.preferences?.aiProvider?.value ?: "AUTO",
+                openRouterApiKey = orKey,
+                openRouterModel = app?.preferences?.openRouterModel?.value ?: "openrouter/free",
                 toolExecutor = { _, _ -> org.json.JSONObject().put("status", "readonly") to null }
             )
             isAnalyzingAi = false

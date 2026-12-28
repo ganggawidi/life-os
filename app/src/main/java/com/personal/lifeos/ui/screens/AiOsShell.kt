@@ -128,7 +128,7 @@ fun AiOsShell(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (aiState.deepReasoningMode) "Google Gemini · Nalar Pro" else "Google Gemini · Agent Cepat",
+                            text = "${aiState.activeProviderLabel} · ${if (aiState.deepReasoningMode) "Nalar Pro" else "Cepat"}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

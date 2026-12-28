@@ -40,6 +40,7 @@ data class AiUiState(
     val pendingScanResult: SmartScanResult? = null,
     val scanError: String? = null,
     val hasApiKey: Boolean = false,
+    val activeProviderLabel: String = "Auto",
     val proactiveBriefingsEnabled: Boolean = true,
     val deepReasoningMode: Boolean = false,
     val learnedPatterns: List<LearnedBehaviorPattern> = emptyList(),
@@ -69,12 +70,25 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
         },
         combine(
             app.preferences.geminiApiKey,
-            app.preferences.proactiveBriefingsEnabled,
-            app.preferences.aiDeepReasoningMode
-        ) { k, p, d -> Triple(k, p, d) },
+            app.preferences.openRouterApiKey,
+            app.preferences.aiProvider,
+            app.preferences.openRouterModel
+        ) { gKey, orKey, prov, orModel -> listOf(gKey, orKey, prov, orModel) },
+        combine(app.preferences.proactiveBriefingsEnabled, app.preferences.aiDeepReasoningMode) { p, d -> p to d },
         SystemLearningEngine.pendingApproval,
         transient
-    ) { dataTriple, prefTriple, approval, tr ->
+    ) { dataTriple, keyList, prefPair, approval, tr ->
+        val gKey = keyList[0]
+        val orKey = keyList[1]
+        val prov = keyList[2]
+        val orModel = keyList[3]
+        val providerLabel = when {
+            prov == "OPENROUTER" || (prov == "AUTO" && gKey.isBlank() && orKey.isNotBlank()) ->
+                "OpenRouter ($orModel)"
+            prov == "AUTO" && gKey.isNotBlank() && orKey.isNotBlank() ->
+                "Auto (Gemini + OpenRouter)"
+            else -> "Google Gemini"
+        }
         AiUiState(
             messages = dataTriple.first,
             memories = dataTriple.second,
@@ -84,9 +98,10 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
             isScanningImage = tr.isScanning,
             pendingScanResult = tr.scanResult,
             scanError = tr.scanError,
-            hasApiKey = prefTriple.first.isNotBlank(),
-            proactiveBriefingsEnabled = prefTriple.second,
-            deepReasoningMode = prefTriple.third,
+            hasApiKey = gKey.isNotBlank() || orKey.isNotBlank(),
+            activeProviderLabel = providerLabel,
+            proactiveBriefingsEnabled = prefPair.first,
+            deepReasoningMode = prefPair.second,
             proactiveInsights = tr.proactiveInsights,
             pendingApproval = approval
         )
@@ -228,6 +243,9 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                 liveContextSnapshot = liveSnapshot,
                 recentHistory = history,
                 deepReasoning = app.preferences.aiDeepReasoningMode.value,
+                provider = app.preferences.aiProvider.value,
+                openRouterApiKey = app.preferences.openRouterApiKey.value,
+                openRouterModel = app.preferences.openRouterModel.value,
                 onPartialText = { partial ->
                     val now = System.currentTimeMillis()
                     if (now - lastUiEmitMs >= 55L) {

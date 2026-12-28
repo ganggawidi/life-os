@@ -42,8 +42,11 @@ object WorkAiAgent {
     ): Result<WorkAiTurnResult> = withContext(Dispatchers.IO) {
         runCatching {
             val apiKey = app.preferences.geminiApiKey.value.trim()
-            require(apiKey.isNotBlank()) {
-                "Gemini API Key belum diisi. Buka Pengaturan Life OS (Sistem & Pembaruan) untuk menempelkan API Key."
+            val orKey = app.preferences.openRouterApiKey.value.trim()
+            val orModel = app.preferences.openRouterModel.value.trim()
+            val provider = app.preferences.aiProvider.value.trim().uppercase()
+            require(apiKey.isNotBlank() || orKey.isNotBlank()) {
+                "API Key AI belum diisi. Buka Pengaturan Life OS (Sistem & Pembaruan) untuk menempelkan OpenRouter API Key atau Gemini API Key."
             }
 
             onStepUpdate("Memindai basis pengetahuan Work OS & JDIH...")
@@ -175,60 +178,108 @@ object WorkAiAgent {
 
             val tools = buildWorkTools()
             val actions = mutableListOf<String>()
-            var finalReply = "Permintaan selesai diproses."
 
-            for (step in 0 until 6) {
-                val reqBody = JSONObject()
-                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
-                    .put("contents", contents)
-                    .put("tools", tools)
-                    .put("generationConfig", JSONObject().put("maxOutputTokens", 1800))
-
-                val respJson = postGemini(apiKey, reqBody)
-                val parts = respJson.optJSONArray("candidates")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("content")
-                    ?.optJSONArray("parts")
-                    ?: JSONArray()
-
-                val calls = mutableListOf<JSONObject>()
-                val texts = mutableListOf<String>()
-                for (i in 0 until parts.length()) {
-                    val p = parts.optJSONObject(i) ?: continue
-                    if (p.has("functionCall")) calls.add(p.getJSONObject("functionCall"))
-                    if (p.has("text")) texts.add(p.optString("text", ""))
-                }
-
-                if (calls.isEmpty()) {
-                    finalReply = texts.joinToString("\n").trim().ifBlank { finalReply }
-                    break
-                }
-
-                contents.put(JSONObject().put("role", "model").put("parts", parts))
-                val respParts = JSONArray()
-                for (fc in calls) {
-                    val toolName = fc.optString("name")
-                    val args = fc.optJSONObject("args") ?: JSONObject()
-                    onStepUpdate("Menjalankan: $toolName...")
-                    val (resObj, actionBadge, extraCitations) = executeWorkTool(app, toolName, args)
-                    if (!actionBadge.isNullOrBlank()) actions.add(actionBadge)
-                    citations.addAll(extraCitations)
-
-                    respParts.put(
-                        JSONObject().put(
-                            "functionResponse",
-                            JSONObject().put("name", toolName).put("response", resObj)
-                        )
-                    )
-                }
-                contents.put(JSONObject().put("role", "user").put("parts", respParts))
+            if (provider == "OPENROUTER" || (provider == "AUTO" && apiKey.isBlank() && orKey.isNotBlank())) {
+                onStepUpdate("Work AI via OpenRouter ($orModel)...")
+                val orRes = com.personal.lifeos.ai.OpenRouterClient.chatWithTools(
+                    apiKey = orKey,
+                    modelId = orModel,
+                    systemPrompt = systemPrompt,
+                    userMessage = userMessage,
+                    recentHistory = recentHistory,
+                    geminiTools = tools,
+                    onToolStep = onStepUpdate,
+                    toolExecutor = { toolName, args ->
+                        val (resObj, badge, extraCites) = executeWorkTool(app, toolName, args)
+                        citations.addAll(extraCites)
+                        resObj to badge
+                    }
+                ).getOrThrow()
+                return@runCatching WorkAiTurnResult(
+                    replyText = orRes.replyText,
+                    citationsSummary = citations.take(4).joinToString(" · "),
+                    actionSummary = orRes.actionSummaries.joinToString(" · ")
+                )
             }
 
-            WorkAiTurnResult(
-                replyText = finalReply,
-                citationsSummary = citations.take(4).joinToString(" · "),
-                actionSummary = actions.joinToString(" · ")
-            )
+            var finalReply = "Permintaan selesai diproses."
+            val geminiAttempt = runCatching {
+                for (step in 0 until 6) {
+                    val reqBody = JSONObject()
+                        .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
+                        .put("contents", contents)
+                        .put("tools", tools)
+                        .put("generationConfig", JSONObject().put("maxOutputTokens", 1800))
+
+                    val respJson = postGemini(apiKey, reqBody)
+                    val parts = respJson.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?: JSONArray()
+
+                    val calls = mutableListOf<JSONObject>()
+                    val texts = mutableListOf<String>()
+                    for (i in 0 until parts.length()) {
+                        val p = parts.optJSONObject(i) ?: continue
+                        if (p.has("functionCall")) calls.add(p.getJSONObject("functionCall"))
+                        if (p.has("text")) texts.add(p.optString("text", ""))
+                    }
+
+                    if (calls.isEmpty()) {
+                        finalReply = texts.joinToString("\n").trim().ifBlank { finalReply }
+                        break
+                    }
+
+                    contents.put(JSONObject().put("role", "model").put("parts", parts))
+                    val respParts = JSONArray()
+                    for (fc in calls) {
+                        val toolName = fc.optString("name")
+                        val args = fc.optJSONObject("args") ?: JSONObject()
+                        onStepUpdate("Menjalankan: $toolName...")
+                        val (resObj, actionBadge, extraCitations) = executeWorkTool(app, toolName, args)
+                        if (!actionBadge.isNullOrBlank()) actions.add(actionBadge)
+                        citations.addAll(extraCitations)
+
+                        respParts.put(
+                            JSONObject().put(
+                                "functionResponse",
+                                JSONObject().put("name", toolName).put("response", resObj)
+                            )
+                        )
+                    }
+                    contents.put(JSONObject().put("role", "user").put("parts", respParts))
+                }
+                WorkAiTurnResult(
+                    replyText = finalReply,
+                    citationsSummary = citations.take(4).joinToString(" · "),
+                    actionSummary = actions.joinToString(" · ")
+                )
+            }
+
+            if (geminiAttempt.isFailure && provider == "AUTO" && orKey.isNotBlank()) {
+                onStepUpdate("Gemini sibuk -> beralih ke OpenRouter ($orModel)...")
+                val orRes = com.personal.lifeos.ai.OpenRouterClient.chatWithTools(
+                    apiKey = orKey,
+                    modelId = orModel,
+                    systemPrompt = systemPrompt,
+                    userMessage = userMessage,
+                    recentHistory = recentHistory,
+                    geminiTools = tools,
+                    onToolStep = onStepUpdate,
+                    toolExecutor = { toolName, args ->
+                        val (resObj, badge, extraCites) = executeWorkTool(app, toolName, args)
+                        citations.addAll(extraCites)
+                        resObj to badge
+                    }
+                ).getOrThrow()
+                return@runCatching WorkAiTurnResult(
+                    replyText = orRes.replyText,
+                    citationsSummary = citations.take(4).joinToString(" · "),
+                    actionSummary = orRes.actionSummaries.joinToString(" · ")
+                )
+            }
+            geminiAttempt.getOrThrow()
         }
     }
 

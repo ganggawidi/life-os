@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -53,7 +57,7 @@ import com.personal.lifeos.update.ReleaseInfo
 import kotlinx.coroutines.launch
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: FinanceUiState,
@@ -290,6 +294,103 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 val aiApp = remember(context) { context.applicationContext as LifeOsApp }
+                val aiProvider by aiApp.preferences.aiProvider.collectAsState()
+                val orKeySaved by aiApp.preferences.openRouterApiKey.collectAsState()
+                val orModelSaved by aiApp.preferences.openRouterModel.collectAsState()
+                var orKeyDraft by remember { mutableStateOf("") }
+                var orModelDraft by remember(orModelSaved) { mutableStateOf(orModelSaved) }
+
+                HorizontalDivider(modifier = Modifier.height(14.dp))
+                Text("OpenRouter AI (Gratis :free / Mulai \$5)", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (orKeySaved.isNotBlank()) {
+                        "Status OpenRouter: Aktif ($orModelSaved)"
+                    } else {
+                        "Alternatif Gemini tanpa minimal prepay Rp 500rb. Mendukung model :free maupun DeepSeek/GPT/Claude."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Provider AI Utama", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "AUTO" to "Auto (Gemini + OpenRouter)",
+                        "OPENROUTER" to "OpenRouter Saja",
+                        "GEMINI" to "Google Gemini Saja"
+                    ).forEach { (code, label) ->
+                        FilterChip(
+                            selected = aiProvider == code,
+                            onClick = { aiApp.preferences.setAiProvider(code) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = orKeyDraft,
+                    onValueChange = { orKeyDraft = it.trim() },
+                    label = { Text(if (orKeySaved.isNotBlank()) "Ganti OpenRouter API Key" else "Tempel OpenRouter API Key (sk-or-v1-...)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = orKeyDraft.isNotBlank(),
+                        onClick = {
+                            aiApp.preferences.setOpenRouterApiKey(orKeyDraft)
+                            if (!hasGeminiKey) aiApp.preferences.setAiProvider("OPENROUTER")
+                            orKeyDraft = ""
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Simpan OpenRouter")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://openrouter.ai/keys"))
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Ambil Key")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Pilih Model OpenRouter", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    com.personal.lifeos.ai.OpenRouterClient.PRESET_MODELS.forEach { preset ->
+                        FilterChip(
+                            selected = orModelSaved == preset.id,
+                            onClick = {
+                                orModelDraft = preset.id
+                                aiApp.preferences.setOpenRouterModel(preset.id)
+                            },
+                            label = { Text(preset.label) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = orModelDraft,
+                    onValueChange = { orModelDraft = it },
+                    label = { Text("Slug Model Kustom OpenRouter") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    enabled = orModelDraft.isNotBlank() && orModelDraft.trim() != orModelSaved,
+                    onClick = { aiApp.preferences.setOpenRouterModel(orModelDraft) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Pakai Model Kustom")
+                }
+
+                Spacer(Modifier.height(10.dp))
                 val aiDotOn by aiApp.preferences.aiDotEnabled.collectAsState()
                 val aiOverlayOn by aiApp.preferences.aiOverlayDotEnabled.collectAsState()
 

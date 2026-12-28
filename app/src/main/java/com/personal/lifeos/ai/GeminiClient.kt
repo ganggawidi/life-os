@@ -419,16 +419,14 @@ object GeminiClient {
         liveContextSnapshot: String,
         recentHistory: List<Pair<Boolean, String>>,
         deepReasoning: Boolean = false,
+        provider: String = "AUTO",
+        openRouterApiKey: String = "",
+        openRouterModel: String = "openrouter/free",
         onPartialText: ((String) -> Unit)? = null,
         onToolStep: ((String) -> Unit)? = null,
         toolExecutor: suspend (toolName: String, args: JSONObject) -> Pair<JSONObject, String?>
     ): Result<AiChatResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (apiKey.isBlank()) {
-                throw IllegalStateException("Gemini API Key belum diisi. Masuk ke ikon Pengaturan (Sistem) untuk menempelkan API Key dari aistudio.google.com.")
-            }
-
-            val systemPrompt = """
+        val systemPrompt = """
                 Kamu adalah **Life OS AI Agent** — asisten otonom penuh yang menguasai dan mengendalikan seluruh sistem aplikasi pribadi "Life OS" di HP Android pengguna di Indonesia.
                 Gaya komunikasi: ringkas, tegas, jelas, langsung ke poin, natural Bahasa Indonesia, tanpa basa-basi.
                 Waktu lokal saat ini: ${ZonedDateTime.now()}.
@@ -448,6 +446,34 @@ object GeminiClient {
                 - Setelah selesai mengeksekusi tool, laporkan hasil konkretnya secara singkat.
             """.trimIndent()
 
+        val tools = buildToolDeclarations()
+        val hasGemini = apiKey.isNotBlank()
+        val hasOpenRouter = openRouterApiKey.isNotBlank()
+        val mode = provider.trim().uppercase()
+
+        if (!hasGemini && !hasOpenRouter) {
+            return@withContext Result.failure(
+                IllegalStateException("API Key AI belum diisi. Buka Pengaturan (Sistem & Pembaruan) untuk menempelkan OpenRouter API Key (gratis/murah) atau Gemini API Key.")
+            )
+        }
+
+        // Jalur 1: Dipaksa OpenRouter, atau AUTO saat hanya OpenRouter yang terisi
+        if (mode == "OPENROUTER" || (mode == "AUTO" && !hasGemini && hasOpenRouter)) {
+            onToolStep?.invoke("Menghubungi OpenRouter ($openRouterModel)...")
+            return@withContext OpenRouterClient.chatWithTools(
+                apiKey = openRouterApiKey,
+                modelId = openRouterModel,
+                systemPrompt = systemPrompt,
+                userMessage = userMessage,
+                recentHistory = recentHistory,
+                geminiTools = tools,
+                onToolStep = onToolStep,
+                toolExecutor = toolExecutor
+            )
+        }
+
+        // Jalur 2: Coba Google Gemini terlebih dahulu
+        val geminiResult = runCatching {
             val contents = JSONArray()
             for ((isUser, text) in recentHistory.takeLast(6)) {
                 if (!isUser && (text.startsWith("Gemini API error") || text.startsWith("Koneksi lambat") || text.equals("timeout", ignoreCase = true))) {
@@ -466,7 +492,6 @@ object GeminiClient {
             )
 
             var finalReply = "Maaf, saya belum bisa memproses permintaan tersebut."
-            val tools = buildToolDeclarations()
             val actionLabels = mutableListOf<String>()
 
             for (step in 0 until 6) {
@@ -524,6 +549,22 @@ object GeminiClient {
 
             AiChatResult(replyText = finalReply, actionSummaries = actionLabels)
         }
+
+        // Auto-Fallback ke OpenRouter jika Gemini gagal (503/429/timeout) & OpenRouter tersedia
+        if (geminiResult.isFailure && mode == "AUTO" && hasOpenRouter) {
+            onToolStep?.invoke("Gemini sibuk -> beralih otomatis ke OpenRouter ($openRouterModel)...")
+            return@withContext OpenRouterClient.chatWithTools(
+                apiKey = openRouterApiKey,
+                modelId = openRouterModel,
+                systemPrompt = systemPrompt,
+                userMessage = userMessage,
+                recentHistory = recentHistory,
+                geminiTools = tools,
+                onToolStep = onToolStep,
+                toolExecutor = toolExecutor
+            )
+        }
+        geminiResult
     }
 
     private fun humanToolLabel(name: String): String = when (name) {
