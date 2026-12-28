@@ -333,4 +333,69 @@ class AppPreferences(context: Context) {
         prefs.edit().putBoolean("ai_overlay_dot_enabled", enabled).apply()
         _aiOverlayDotEnabled.value = enabled
     }
+
+    // Work OS — Notion Integration & Work Calendar Settings
+    private val _notionConfigured = MutableStateFlow(
+        prefs.getString("work_notion_token", "").orEmpty().isNotBlank() &&
+            (prefs.getString("work_notion_tasks_db", "").orEmpty().isNotBlank() ||
+                prefs.getString("work_notion_notes_db", "").orEmpty().isNotBlank())
+    )
+    val notionConfigured: StateFlow<Boolean> = _notionConfigured.asStateFlow()
+
+    private val _lastNotionSyncStatus = MutableStateFlow(
+        prefs.getString("work_notion_last_status", "Belum disinkronkan.").orEmpty()
+    )
+    val lastNotionSyncStatus: StateFlow<String> = _lastNotionSyncStatus.asStateFlow()
+
+    private val _workCalendarFilter = MutableStateFlow(
+        prefs.getString("work_calendar_filter", "").orEmpty()
+    )
+    val workCalendarFilter: StateFlow<String> = _workCalendarFilter.asStateFlow()
+
+    fun getNotionToken(): String = prefs.getString("work_notion_token", "").orEmpty()
+    fun getNotionTasksDbId(): String = prefs.getString("work_notion_tasks_db", "").orEmpty()
+    fun getNotionNotesDbId(): String = prefs.getString("work_notion_notes_db", "").orEmpty()
+
+    fun saveNotionConfig(token: String, tasksDbId: String, notesDbId: String) {
+        val cleanToken = token.trim()
+        val cleanTasks = normalizeNotionId(tasksDbId)
+        val cleanNotes = normalizeNotionId(notesDbId)
+        prefs.edit()
+            .putString("work_notion_token", cleanToken)
+            .putString("work_notion_tasks_db", cleanTasks)
+            .putString("work_notion_notes_db", cleanNotes)
+            .apply()
+        _notionConfigured.value = cleanToken.isNotBlank() && (cleanTasks.isNotBlank() || cleanNotes.isNotBlank())
+    }
+
+    fun clearNotionConfig() {
+        prefs.edit()
+            .remove("work_notion_token")
+            .remove("work_notion_tasks_db")
+            .remove("work_notion_notes_db")
+            .putString("work_notion_last_status", "Integrasi Notion dihapus.")
+            .apply()
+        _notionConfigured.value = false
+        _lastNotionSyncStatus.value = "Integrasi Notion dihapus."
+    }
+
+    fun setLastNotionSyncStatus(status: String) {
+        prefs.edit().putString("work_notion_last_status", status).apply()
+        _lastNotionSyncStatus.value = status
+    }
+
+    fun setWorkCalendarFilter(filter: String) {
+        val clean = filter.trim()
+        prefs.edit().putString("work_calendar_filter", clean).apply()
+        _workCalendarFilter.value = clean
+    }
+
+    private fun normalizeNotionId(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        // Jika pengguna menempelkan URL penuh Notion, ekstrak 32 karakter hex database ID otomatis!
+        val hexMatch = Regex("([0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
+            .find(trimmed)
+        return hexMatch?.value?.replace("-", "") ?: trimmed
+    }
 }

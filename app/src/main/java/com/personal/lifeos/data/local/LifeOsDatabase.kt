@@ -6,6 +6,12 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.personal.lifeos.work.JdihChunkEntity
+import com.personal.lifeos.work.JdihDocumentEntity
+import com.personal.lifeos.work.NotionSyncLinkEntity
+import com.personal.lifeos.work.WorkAiMessageEntity
+import com.personal.lifeos.work.WorkDao
+import com.personal.lifeos.work.WorkEmployeeEntity
 
 @Database(
     entities = [
@@ -31,9 +37,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HabitEntity::class,
         HabitCompletionEntity::class,
         NutritionLogEntity::class,
-        AiMemoryEntity::class
+        AiMemoryEntity::class,
+        WorkEmployeeEntity::class,
+        JdihDocumentEntity::class,
+        JdihChunkEntity::class,
+        NotionSyncLinkEntity::class,
+        WorkAiMessageEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class LifeOsDatabase : RoomDatabase() {
@@ -41,6 +52,7 @@ abstract class LifeOsDatabase : RoomDatabase() {
     abstract fun productivityDao(): ProductivityDao
     abstract fun gymDao(): GymDao
     abstract fun aiAndReceiptDao(): AiAndReceiptDao
+    abstract fun workDao(): WorkDao
 
     companion object {
         @Volatile
@@ -422,6 +434,93 @@ abstract class LifeOsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `work_employees` (
+                        `id` TEXT NOT NULL,
+                        `orderNo` INTEGER NOT NULL,
+                        `nama` TEXT NOT NULL,
+                        `kedudukan` TEXT NOT NULL,
+                        `kategori` TEXT NOT NULL,
+                        `rumpun` TEXT NOT NULL,
+                        `tingkat` TEXT NOT NULL,
+                        `kelUker` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `extraInfo` TEXT NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_work_employees_nama` ON `work_employees` (`nama`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `jdih_documents` (
+                        `id` TEXT NOT NULL,
+                        `docType` TEXT NOT NULL,
+                        `docNumber` TEXT NOT NULL,
+                        `docYear` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `tags` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `fullText` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_jdih_documents_createdAtMs` ON `jdih_documents` (`createdAtMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `jdih_chunks` (
+                        `id` TEXT NOT NULL,
+                        `documentId` TEXT NOT NULL,
+                        `chunkIndex` INTEGER NOT NULL,
+                        `heading` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_jdih_chunks_documentId` ON `jdih_chunks` (`documentId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `notion_sync_links` (
+                        `id` TEXT NOT NULL,
+                        `localTable` TEXT NOT NULL,
+                        `localId` TEXT NOT NULL,
+                        `notionPageId` TEXT NOT NULL,
+                        `lastSyncedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notion_sync_links_notionPageId` ON `notion_sync_links` (`notionPageId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `work_ai_messages` (
+                        `id` TEXT NOT NULL,
+                        `isUser` INTEGER NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `citationsSummary` TEXT NOT NULL,
+                        `actionSummary` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_work_ai_messages_createdAtMs` ON `work_ai_messages` (`createdAtMs`)")
+            }
+        }
+
         fun getInstance(context: Context): LifeOsDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -437,7 +536,8 @@ abstract class LifeOsDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .build()
                     .also { INSTANCE = it }

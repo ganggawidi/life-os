@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -123,6 +124,8 @@ import com.personal.lifeos.vpn.LifeOsVpnService
 import com.personal.lifeos.vpn.VpnStateHolder
 import com.personal.lifeos.vpn.ui.QuantumVpnScreen
 import com.personal.lifeos.widget.LifeOsWidgetProvider
+import com.personal.lifeos.work.WorkOsViewModel
+import com.personal.lifeos.work.ui.WorkOsShell
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -142,6 +145,10 @@ class MainActivity : ComponentActivity() {
 
     private val aiViewModel: AiAssistantViewModel by viewModels {
         AiAssistantViewModel.Factory(application as LifeOsApp)
+    }
+
+    private val workViewModel: WorkOsViewModel by viewModels {
+        WorkOsViewModel.Factory(application as LifeOsApp)
     }
 
     private val pendingEditTxId = MutableStateFlow<String?>(null)
@@ -176,6 +183,7 @@ class MainActivity : ComponentActivity() {
             val prodState by productivityViewModel.uiState.collectAsStateWithLifecycle()
             val gymState by gymViewModel.uiState.collectAsStateWithLifecycle()
             val aiState by aiViewModel.uiState.collectAsStateWithLifecycle()
+            val workState by workViewModel.uiState.collectAsStateWithLifecycle()
             val bioMode by appInstance.preferences.biometricLockMode.collectAsStateWithLifecycle()
             val deepLinkTxId by pendingEditTxId.collectAsStateWithLifecycle()
             val stravaCode by pendingStravaCode.collectAsStateWithLifecycle()
@@ -188,6 +196,7 @@ class MainActivity : ComponentActivity() {
 
             LifeOsTheme(themePref = finState.themeMode) {
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+                var isWorkModeActive by rememberSaveable { mutableStateOf(false) }
                 var financeSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Mutasi, 1 = Dompet & Budget
                 var productivitySubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = To-Do, 1 = Notes
                 var scheduleSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Kalender, 1 = Reminder & Bill Radar
@@ -337,9 +346,9 @@ class MainActivity : ComponentActivity() {
                             showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
                             selectedTab = 1
                         }
-                        "PRODUCTIVITY" -> {
+                        "PRODUCTIVITY", "WORK_OS" -> {
                             showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
-                            selectedTab = 2
+                            isWorkModeActive = true
                         }
                         "GYM" -> {
                             showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
@@ -485,9 +494,50 @@ class MainActivity : ComponentActivity() {
                     productivityViewModel.onCalendarPermissionChanged()
                 }
 
-                val tabTitles = listOf("Ringkasan", "Keuangan", "To-Do & Notes", "Jadwal", "Gym Goals")
+                val tabTitles = listOf("Ringkasan", "Keuangan", "Kerja", "Jadwal", "Gym Goals")
 
-                Scaffold(
+                if (isWorkModeActive) {
+                    WorkOsShell(
+                        workState = workState,
+                        workViewModel = workViewModel,
+                        prodState = prodState,
+                        productivityViewModel = productivityViewModel,
+                        wallets = finState.wallets,
+                        hideBalances = finState.hideBalances,
+                        workoutTemplates = gymState.templates,
+                        workoutSessions = gymState.sessions,
+                        wearableActivities = gymState.wearableActivities,
+                        canScheduleExactAlarms = canScheduleExactAlarms,
+                        onOpenExactAlarmSettings = ::openExactAlarmSettings,
+                        onRequestCalendarPermissions = {
+                            calendarPermLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.READ_CALENDAR,
+                                    Manifest.permission.WRITE_CALENDAR
+                                )
+                            )
+                        },
+                        onOpenAddCalendarEvent = {
+                            if (GoogleCalendarBridge.hasWritePermission(this@MainActivity)) {
+                                showAddCalendarSheet = true
+                            } else {
+                                calendarPermLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.READ_CALENDAR,
+                                        Manifest.permission.WRITE_CALENDAR
+                                    )
+                                )
+                            }
+                        },
+                        onOpenAddReminder = { showAddReminderSheet = true },
+                        onEditReminder = { editingReminder = it },
+                        onOpenAddTodo = { showAddTodoSheet = true },
+                        onEditTodo = { editingTodo = it },
+                        onOpenAddNote = { showAddNoteSheet = true },
+                        onEditNote = { editingNote = it },
+                        onExitWorkOs = { isWorkModeActive = false }
+                    )
+                } else Scaffold(
                     topBar = {
                         TopAppBar(
                             title = {
@@ -630,22 +680,16 @@ class MainActivity : ComponentActivity() {
                                     label = { Text("Keuangan") }
                                 )
                                 NavigationBarItem(
-                                    selected = selectedTab == 2,
-                                    onClick = { selectedTab = 2 },
-                                    icon = { Icon(Icons.Outlined.CheckBox, contentDescription = null) },
-                                    label = { Text("Kerja") }
-                                )
-                                NavigationBarItem(
-                                    selected = selectedTab == 3,
-                                    onClick = { selectedTab = 3 },
-                                    icon = { Icon(Icons.Outlined.CalendarMonth, contentDescription = null) },
-                                    label = { Text("Jadwal") }
-                                )
-                                NavigationBarItem(
                                     selected = selectedTab == 4,
                                     onClick = { selectedTab = 4 },
                                     icon = { Icon(Icons.Outlined.FitnessCenter, contentDescription = null) },
                                     label = { Text("Gym") }
+                                )
+                                NavigationBarItem(
+                                    selected = false,
+                                    onClick = { isWorkModeActive = true },
+                                    icon = { Icon(Icons.Outlined.WorkOutline, contentDescription = null) },
+                                    label = { Text("Kerja") }
                                 )
                             }
                         }
@@ -741,11 +785,10 @@ class MainActivity : ComponentActivity() {
                                     onEditMonthlyLimit = { showEditMonthlyLimit = true },
                                     onEditTransaction = { editingTx = it },
                                     onToggleTodo = productivityViewModel::toggleTodo,
-                                    onOpenTodos = { selectedTab = 2 },
+                                    onOpenTodos = { isWorkModeActive = true },
                                     onOpenTomorrowCalendar = { tomorrowDate ->
                                         productivityViewModel.selectCalendarDate(tomorrowDate)
-                                        selectedTab = 3
-                                        scheduleSubTab = 0
+                                        isWorkModeActive = true
                                     },
                                     onOpenWallets = {
                                         selectedTab = 1
@@ -1128,8 +1171,8 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // Floating Draggable AI Agent Dot (asisten otonom melayang di seluruh layar Life OS)
-                if (aiDotEnabled && !showAiPage && (bioMode != BiometricLockMode.FULL_APP || isBiometricUnlocked)) {
+                // Floating Draggable AI Agent Dot (asisten otonom melayang di layar utama Life OS Pribadi)
+                if (!isWorkModeActive && aiDotEnabled && !showAiPage && (bioMode != BiometricLockMode.FULL_APP || isBiometricUnlocked)) {
                     FloatingAiDotOverlay(
                         aiState = aiState,
                         sheetVisible = showAiDotSheet,

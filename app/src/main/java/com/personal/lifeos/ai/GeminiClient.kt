@@ -1311,6 +1311,7 @@ object GeminiClient {
                                             .put("DASHBOARD")
                                             .put("FINANCE")
                                             .put("GYM")
+                                            .put("WORK_OS")
                                             .put("PRODUCTIVITY")
                                             .put("VAULT")
                                             .put("QUANTUM_SHIELD")
