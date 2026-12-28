@@ -144,9 +144,12 @@ interface FinanceDao {
         deleteRawTransactionById(txId)
     }
 
-    // Lapis 3: Kotak Notifikasi Bank Dilewati
+    // Lapis 3: Kotak Notifikasi Bank Dilewati & Antrean Konfirmasi
     @Query("SELECT * FROM skipped_notifications ORDER BY receivedAtMs DESC LIMIT 30")
     fun observeSkippedNotifications(): Flow<List<SkippedNotificationEntity>>
+
+    @Query("SELECT * FROM skipped_notifications ORDER BY receivedAtMs DESC LIMIT 50")
+    suspend fun getAllSkippedNotificationsSnapshot(): List<SkippedNotificationEntity>
 
     @Query("SELECT * FROM skipped_notifications WHERE receivedAtMs >= :sinceMs")
     suspend fun getSkippedSince(sinceMs: Long): List<SkippedNotificationEntity>

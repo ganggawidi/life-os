@@ -123,6 +123,21 @@ class AiToolExecutor(private val app: LifeOsApp) {
         if (hotMemoryBlock.isNotBlank()) {
             sb.appendLine(hotMemoryBlock)
         }
+        val learnedBlock = SystemLearningEngine.buildLearnedPatternsPromptBlock()
+        if (learnedBlock.isNotBlank()) {
+            sb.appendLine(learnedBlock)
+        }
+        val jdihCount = runCatching { app.database.workDao().getAllJdihDocumentsSnapshot().size }.getOrDefault(0)
+        val empCount = runCatching { app.database.workDao().getAllEmployeesSnapshot().size }.getOrDefault(0)
+        val pendingConfirmCount = runCatching {
+            app.database.financeDao().getAllSkippedNotificationsSnapshot()
+                .count { com.personal.lifeos.data.FinanceCategoryCatalog.isPendingConfirmation(it) }
+        }.getOrDefault(0)
+        sb.appendLine(
+            "- Status Work OS & Antrean: $jdihCount Dokumen JDIH, $empCount Data Pegawai, " +
+                "Notion=${if (app.preferences.notionConfigured.value) "Terhubung" else "Belum diatur"}, " +
+                "Antrean Konfirmasi Keuangan=$pendingConfirmCount item."
+        )
         if (incomingUserMessage.isNotBlank()) {
             val decoded = PersonalAssistantMemory.decodeShorthandMatches(incomingUserMessage, allMemories)
             if (decoded.isNotEmpty()) {
@@ -173,6 +188,12 @@ class AiToolExecutor(private val app: LifeOsApp) {
             "save_personal_glossary" -> handleSavePersonalGlossary(args)
             "search_personal_memory" -> handleSearchPersonalMemory(args) to null
             "get_personal_briefing" -> handleGetPersonalBriefing() to null
+            "web_search_google" -> handleWebSearchGoogle(args)
+            "search_jdih_work" -> handleSearchJdihWork(args) to null
+            "search_employees_work" -> handleSearchEmployeesWork(args) to null
+            "sync_notion_work" -> handleSyncNotionWork()
+            "list_pending_confirmations" -> handleListPendingConfirmations() to null
+            "confirm_pending_transaction" -> handleConfirmPendingTransaction(args)
             else -> JSONObject().put("error", "Unknown tool: $name") to null
         }.also { (_, badge) ->
             if (!badge.isNullOrBlank()) {
@@ -404,6 +425,22 @@ class AiToolExecutor(private val app: LifeOsApp) {
         } ?: return JSONObject().put("error", "Dompet '$req' tidak ditemukan.") to null
         val newBalance = args.optLong("new_balance", -1L)
         if (newBalance < 0L) return JSONObject().put("error", "Nominal saldo tidak valid.") to null
+        val diff = kotlin.math.abs(newBalance - wallet.balance)
+        if (diff >= 5_000_000L && !args.optBoolean("confirmed_by_user", false)) {
+            val approvedArgs = JSONObject(args.toString()).put("confirmed_by_user", true)
+            SystemLearningEngine.requestApproval(
+                PendingAgentApproval(
+                    id = UUID.randomUUID().toString(),
+                    title = "Konfirmasi Ubah Saldo Besar (${wallet.name})",
+                    detail = "Ubah saldo ${wallet.name} dari ${Formatters.rupiah(wallet.balance)} menjadi ${Formatters.rupiah(newBalance)}?",
+                    toolName = "set_wallet_balance",
+                    argsJson = approvedArgs.toString()
+                )
+            )
+            return JSONObject()
+                .put("status", "awaiting_user_approval")
+                .put("message", "Perubahan saldo >= Rp 5.000.000 membutuhkan 1 klik persetujuan pengguna di kartu konfirmasi.") to null
+        }
         app.repository.setWalletBalance(wallet.id, newBalance)
         return JSONObject().put("status", "ok").put("wallet", wallet.name).put("balance", newBalance) to
             "Saldo ${wallet.name} -> ${Formatters.rupiah(newBalance)}"
@@ -1104,5 +1141,130 @@ class AiToolExecutor(private val app: LifeOsApp) {
             .put("weekly_remaining", fin.optLong("weekly_remaining"))
             .put("monthly_remaining", fin.optLong("monthly_remaining"))
             .put("total_balance", fin.optLong("total_balance"))
+    }
+
+    private suspend fun handleWebSearchGoogle(args: JSONObject): Pair<JSONObject, String?> {
+        val q = args.optString("query", "").trim()
+        if (q.isBlank()) return JSONObject().put("error", "Query pencarian kosong.") to null
+        val apiKey = app.preferences.geminiApiKey.value
+        val res = GeminiClient.searchWebWithGoogleGrounding(apiKey, q)
+        return res.fold(
+            onSuccess = { txt -> JSONObject().put("status", "ok").put("result", txt) to "Google Search: ${q.take(32)}" },
+            onFailure = { err -> JSONObject().put("error", err.message ?: "Gagal pencarian Google.") to null }
+        )
+    }
+
+    private suspend fun handleSearchJdihWork(args: JSONObject): JSONObject {
+        val q = args.optString("query", "").trim()
+        val docs = app.database.workDao().getAllJdihDocumentsSnapshot()
+        val chunks = app.database.workDao().getAllJdihChunksSnapshot()
+        val hits = com.personal.lifeos.work.JdihDocumentProcessor.searchRelevantChunks(q, docs, chunks, limit = 6)
+        val arr = JSONArray()
+        hits.forEach { h ->
+            arr.put(
+                JSONObject()
+                    .put("doc_type", h.document.docType)
+                    .put("number", h.document.docNumber)
+                    .put("year", h.document.docYear)
+                    .put("title", h.document.title)
+                    .put("status", h.document.status)
+                    .put("section", h.chunk.heading)
+                    .put("excerpt", h.chunk.content)
+            )
+        }
+        return JSONObject().put("total_docs", docs.size).put("matches", arr)
+    }
+
+    private suspend fun handleSearchEmployeesWork(args: JSONObject): JSONObject {
+        val q = args.optString("query", "").trim().lowercase()
+        val uker = args.optString("kel_uker", "").trim().lowercase()
+        val kat = args.optString("kategori", "").trim().lowercase()
+        val all = app.database.workDao().getAllEmployeesSnapshot()
+        val matched = all.filter { e ->
+            (q.isBlank() || "${e.nama} ${e.kedudukan} ${e.kategori} ${e.rumpun} ${e.tingkat} ${e.kelUker} ${e.status}".lowercase().contains(q)) &&
+                (uker.isBlank() || e.kelUker.lowercase().contains(uker)) &&
+                (kat.isBlank() || e.kategori.lowercase().contains(kat))
+        }
+        val arr = JSONArray()
+        matched.take(25).forEach { e ->
+            arr.put(
+                JSONObject()
+                    .put("no", e.orderNo)
+                    .put("nama", e.nama)
+                    .put("kedudukan", e.kedudukan)
+                    .put("kategori", e.kategori)
+                    .put("rumpun", e.rumpun)
+                    .put("tingkat", e.tingkat)
+                    .put("kel_uker", e.kelUker)
+                    .put("status", e.status)
+            )
+        }
+        return JSONObject().put("total_matched", matched.size).put("employees", arr)
+    }
+
+    private suspend fun handleSyncNotionWork(): Pair<JSONObject, String?> {
+        val res = com.personal.lifeos.work.NotionSyncManager.syncAll(app)
+        return res.fold(
+            onSuccess = { rep -> JSONObject().put("status", "ok").put("summary", rep.message) to "Sinkron Notion selesai" },
+            onFailure = { err -> JSONObject().put("error", err.message ?: "Gagal sinkron Notion.") to null }
+        )
+    }
+
+    private suspend fun handleListPendingConfirmations(): JSONObject {
+        val pending = app.database.financeDao().getAllSkippedNotificationsSnapshot()
+            .filter { com.personal.lifeos.data.FinanceCategoryCatalog.isPendingConfirmation(it) }
+        val arr = JSONArray()
+        pending.forEach { p ->
+            arr.put(
+                JSONObject()
+                    .put("pending_id", p.id)
+                    .put("wallet", p.walletName)
+                    .put("amount", p.detectedAmount ?: 0L)
+                    .put("raw_text", p.body.take(150))
+                    .put("time", Formatters.dateTime(p.receivedAtMs))
+            )
+        }
+        return JSONObject().put("count", pending.size).put("items", arr)
+    }
+
+    private suspend fun handleConfirmPendingTransaction(args: JSONObject): Pair<JSONObject, String?> {
+        val pid = args.optString("pending_id", "").trim()
+        val catId = com.personal.lifeos.data.FinanceCategoryCatalog.normalizeCategoryId(
+            args.optString("category_id", "cat_food")
+        )
+        val desc = args.optString("description", "").trim().ifBlank { "Transaksi" }
+        val txType = args.optString("tx_type", TxType.EXPENSE).uppercase()
+
+        val item = app.database.financeDao().getAllSkippedNotificationsSnapshot()
+            .firstOrNull { it.id == pid || (pid.isBlank() && com.personal.lifeos.data.FinanceCategoryCatalog.isPendingConfirmation(it)) }
+            ?: return JSONObject().put("error", "Item antrean konfirmasi tidak ditemukan.") to null
+
+        val amt = item.detectedAmount ?: return JSONObject().put("error", "Nominal kosong.") to null
+        app.repository.addTransaction(
+            walletId = item.walletId,
+            categoryId = if (txType == TxType.INCOME) "cat_income" else catId,
+            amount = amt,
+            type = txType,
+            merchant = desc,
+            note = "",
+            source = TxSource.NOTIF_AUTO,
+            rawNotification = item.body,
+            occurredAt = item.receivedAtMs
+        )
+        app.repository.dismissSkippedNotification(item.id)
+        if (txType == TxType.EXPENSE) {
+            SystemLearningEngine.recordFinanceConfirmation(
+                context = app.applicationContext,
+                walletId = item.walletId,
+                amount = amt,
+                occurredAtMs = item.receivedAtMs,
+                categoryId = catId,
+                description = desc
+            )
+        }
+        return JSONObject()
+            .put("status", "confirmed")
+            .put("description", desc)
+            .put("amount", amt) to "Konfirmasi: $desc (${Formatters.rupiah(amt)})"
     }
 }

@@ -317,12 +317,20 @@ class AppPreferences(context: Context) {
         _lastEmailSyncSummary.value = summary
     }
 
-    // Floating AI Agent Dot (In-App + System-Wide Overlay)
-    private val _aiDotEnabled = MutableStateFlow(prefs.getBoolean("ai_dot_enabled", true))
+    // Floating AI Agent Dot (dimatikan default karena sudah diganti tombol AI OS Tengah Bawah)
+    private val _aiDotEnabled = MutableStateFlow(prefs.getBoolean("ai_dot_enabled", false))
     val aiDotEnabled: StateFlow<Boolean> = _aiDotEnabled.asStateFlow()
 
     private val _aiOverlayDotEnabled = MutableStateFlow(prefs.getBoolean("ai_overlay_dot_enabled", false))
     val aiOverlayDotEnabled: StateFlow<Boolean> = _aiOverlayDotEnabled.asStateFlow()
+
+    private val _aiDeepReasoningMode = MutableStateFlow(prefs.getBoolean("ai_deep_reasoning_mode", false))
+    val aiDeepReasoningMode: StateFlow<Boolean> = _aiDeepReasoningMode.asStateFlow()
+
+    fun setAiDeepReasoningMode(enabled: Boolean) {
+        prefs.edit().putBoolean("ai_deep_reasoning_mode", enabled).apply()
+        _aiDeepReasoningMode.value = enabled
+    }
 
     fun setAiDotEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("ai_dot_enabled", enabled).apply()

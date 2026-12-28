@@ -42,6 +42,10 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WorkOutline
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -102,6 +106,7 @@ import com.personal.lifeos.ui.components.FloatingAiDotOverlay
 import com.personal.lifeos.ui.components.SmartScannerSheet
 import com.personal.lifeos.ui.components.TransactionEditorSheet
 import com.personal.lifeos.ui.screens.AiAssistantScreen
+import com.personal.lifeos.ui.screens.AiOsShell
 import com.personal.lifeos.ui.screens.CalendarEventCreatorSheet
 import com.personal.lifeos.ui.screens.CalendarScreen
 import com.personal.lifeos.ui.screens.FinanceAnalyticsScreen
@@ -197,6 +202,7 @@ class MainActivity : ComponentActivity() {
             LifeOsTheme(themePref = finState.themeMode) {
                 var selectedTab by rememberSaveable { mutableIntStateOf(0) }
                 var isWorkModeActive by rememberSaveable { mutableStateOf(false) }
+                var isAiOsModeActive by rememberSaveable { mutableStateOf(false) }
                 var financeSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Mutasi, 1 = Dompet & Budget
                 var productivitySubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = To-Do, 1 = Notes
                 var scheduleSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Kalender, 1 = Reminder & Bill Radar
@@ -287,7 +293,8 @@ class MainActivity : ComponentActivity() {
                             showSettingsPage = false
                             showVpnPage = false
                             showNfcPage = false
-                            showAiPage = true
+                            isWorkModeActive = false
+                            isAiOsModeActive = true
                         }
                         LifeOsWidgetProvider.ACTION_OPEN_SCAN -> {
                             showSettingsPage = false
@@ -329,13 +336,15 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(openAiDotFlag) {
                     if (openAiDotFlag) {
-                        showAiDotSheet = true
+                        isWorkModeActive = false
+                        isAiOsModeActive = true
                         pendingOpenAiDot.value = false
                     }
                 }
 
                 LaunchedEffect(aiNavDest) {
                     val dest = aiNavDest ?: return@LaunchedEffect
+                    isAiOsModeActive = false
                     showAiDotSheet = false
                     when (dest) {
                         "DASHBOARD" -> {
@@ -496,7 +505,17 @@ class MainActivity : ComponentActivity() {
 
                 val tabTitles = listOf("Ringkasan", "Keuangan", "Kerja", "Jadwal", "Gym Goals")
 
-                if (isWorkModeActive) {
+                if (isAiOsModeActive) {
+                    AiOsShell(
+                        aiState = aiState,
+                        aiViewModel = aiViewModel,
+                        onOpenScanner = {
+                            aiViewModel.clearScanState()
+                            showScannerSheet = true
+                        },
+                        onExitAiOs = { isAiOsModeActive = false }
+                    )
+                } else if (isWorkModeActive) {
                     WorkOsShell(
                         workState = workState,
                         workViewModel = workViewModel,
@@ -608,8 +627,8 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         Icon(Icons.Outlined.DocumentScanner, contentDescription = "Scan Struk / Huawei Health")
                                     }
-                                    IconButton(onClick = { showAiPage = true }) {
-                                        Icon(Icons.Outlined.Forum, contentDescription = "Personal AI")
+                                    IconButton(onClick = { isAiOsModeActive = true }) {
+                                        Icon(Icons.Outlined.Forum, contentDescription = "Life OS AI")
                                     }
                                     IconButton(onClick = { showSettingsPage = true }) {
                                         Icon(Icons.Outlined.Tune, contentDescription = "Sistem & Update")
@@ -678,6 +697,28 @@ class MainActivity : ComponentActivity() {
                                     onClick = { selectedTab = 1 },
                                     icon = { Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null) },
                                     label = { Text("Keuangan") }
+                                )
+                                NavigationBarItem(
+                                    selected = false,
+                                    onClick = { isAiOsModeActive = true },
+                                    icon = {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shadowElevation = 4.dp,
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AutoAwesome,
+                                                    contentDescription = "Life OS AI",
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    label = { Text("AI", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
                                 )
                                 NavigationBarItem(
                                     selected = selectedTab == 4,
@@ -1171,21 +1212,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // Floating Draggable AI Agent Dot (asisten otonom melayang di layar utama Life OS Pribadi)
-                if (!isWorkModeActive && aiDotEnabled && !showAiPage && (bioMode != BiometricLockMode.FULL_APP || isBiometricUnlocked)) {
-                    FloatingAiDotOverlay(
-                        aiState = aiState,
-                        sheetVisible = showAiDotSheet,
-                        onSetSheetVisible = { showAiDotSheet = it },
-                        onSendPrompt = aiViewModel::sendUserPrompt,
-                        onOpenFullChat = {
-                            showSettingsPage = false
-                            showVpnPage = false
-                            showNfcPage = false
-                            showAiPage = true
-                        }
-                    )
-                }
+                // Floating AI Dot dinonaktifkan sesuai pilihan pengguna (diganti tombol AI OS Tengah Bawah)
             }
         }
     }

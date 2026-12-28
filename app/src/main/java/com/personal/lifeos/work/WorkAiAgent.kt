@@ -28,10 +28,10 @@ data class WorkAiTurnResult(
 object WorkAiAgent {
 
     private val MODELS = listOf(
+        "gemini-helium",
         "gemini-3.6-flash",
-        "gemini-2.5-flash",
-        "gemini-flash-latest",
-        "gemini-3.5-flash-lite"
+        "gemini-3.5-flash-lite",
+        "gemini-flash-latest"
     )
 
     suspend fun chatWithWorkKnowledge(

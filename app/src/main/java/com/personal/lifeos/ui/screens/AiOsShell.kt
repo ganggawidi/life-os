@@ -1,0 +1,688 @@
+package com.personal.lifeos.ui.screens
+
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.personal.lifeos.ai.AssistantMemoryType
+import com.personal.lifeos.ai.PersonalAssistantMemory
+import com.personal.lifeos.ui.AiAssistantViewModel
+import com.personal.lifeos.ui.AiUiState
+import com.personal.lifeos.ui.components.CleanCard
+import com.personal.lifeos.ui.util.Formatters
+
+/**
+ * LIFE OS AI CENTER — Aplikasi Khusus AI di Dalam Life OS (App-in-App via Tombol Tengah Bawah).
+ * Menguasai seluruh ekosistem (Keuangan, Gym/Watch Fit 4, Work OS/JDIH/Pegawai/Notion/GCal, VPN, & Google Search)
+ * dengan 3 tab mandiri: Agent Console, Otak Sistem (Continuous Learning), dan Misi & Otomasi.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun AiOsShell(
+    aiState: AiUiState,
+    aiViewModel: AiAssistantViewModel,
+    onOpenScanner: () -> Unit,
+    onExitAiOs: () -> Unit
+) {
+    var aiTab by rememberSaveable { mutableIntStateOf(0) } // 0=Agent, 1=Otak Sistem, 2=Misi & Otomasi
+    var showAddMemoryDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        aiViewModel.refreshProactiveInsights()
+    }
+
+    BackHandler {
+        if (aiTab != 0) aiTab = 0 else onExitAiOs()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    TextButton(
+                        onClick = onExitAiOs,
+                        modifier = Modifier.padding(start = 4.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Kembali ke Life OS",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Life OS", fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                title = {
+                    Column {
+                        Text(
+                            text = "Life OS AI",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (aiState.deepReasoningMode) "Google Gemini · Nalar Pro" else "Google Gemini · Agent Cepat",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                actions = {
+                    FilterChip(
+                        selected = aiState.deepReasoningMode,
+                        onClick = { aiViewModel.setDeepReasoningMode(!aiState.deepReasoningMode) },
+                        label = {
+                            Text(
+                                if (aiState.deepReasoningMode) "Nalar Pro" else "Cepat",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    )
+                    if (aiTab == 0) {
+                        IconButton(onClick = aiViewModel::clearChat) {
+                            Icon(Icons.Outlined.DeleteSweep, contentDescription = "Bersihkan Chat")
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        },
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBarItem(
+                    selected = aiTab == 0,
+                    onClick = { aiTab = 0 },
+                    icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                    label = { Text("Agent") }
+                )
+                NavigationBarItem(
+                    selected = aiTab == 1,
+                    onClick = { aiTab = 1 },
+                    icon = { Icon(Icons.Outlined.Psychology, contentDescription = null) },
+                    label = { Text("Otak Sistem") }
+                )
+                NavigationBarItem(
+                    selected = aiTab == 2,
+                    onClick = { aiTab = 2 },
+                    icon = { Icon(Icons.Outlined.Bolt, contentDescription = null) },
+                    label = { Text("Misi & Otomasi") }
+                )
+            }
+        }
+    ) { innerPadding ->
+        Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
+            when (aiTab) {
+                0 -> AiAgentConsoleTab(
+                    aiState = aiState,
+                    onSendPrompt = aiViewModel::sendUserPrompt,
+                    onApproveAction = aiViewModel::approvePendingAction,
+                    onRejectAction = aiViewModel::rejectPendingAction,
+                    onOpenScanner = onOpenScanner
+                )
+                1 -> AiSystemBrainTab(
+                    aiState = aiState,
+                    onAddMemoryClick = { showAddMemoryDialog = true },
+                    onDeleteMemory = aiViewModel::deleteMemory,
+                    onDeletePattern = aiViewModel::deleteLearnedPattern
+                )
+                else -> AiPlaybooksTab(
+                    onRunMission = { prompt ->
+                        aiTab = 0
+                        aiViewModel.sendUserPrompt(prompt)
+                    }
+                )
+            }
+        }
+    }
+
+    if (showAddMemoryDialog) {
+        var selectedType by remember { mutableStateOf(AssistantMemoryType.PREFERENCE) }
+        var keyStr by remember { mutableStateOf("") }
+        var meaningStr by remember { mutableStateOf("") }
+        var ctxStr by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showAddMemoryDialog = false },
+            title = { Text("Ajari Otak AI Baru") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AssistantMemoryType.entries.forEach { t ->
+                            FilterChip(
+                                selected = selectedType == t,
+                                onClick = { selectedType = t },
+                                label = { Text(t.label) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = keyStr,
+                        onValueChange = { keyStr = it },
+                        label = { Text("Kata Kunci / Panggilan / Singkatan") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = meaningStr,
+                        onValueChange = { meaningStr = it },
+                        label = { Text("Arti / Aturan / Preferensi") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = ctxStr,
+                        onValueChange = { ctxStr = it },
+                        label = { Text("Konteks Tambahan (opsional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = keyStr.isNotBlank() && meaningStr.isNotBlank(),
+                    onClick = {
+                        aiViewModel.addManualMemory(selectedType, keyStr, meaningStr, ctxStr)
+                        showAddMemoryDialog = false
+                    }
+                ) { Text("Simpan ke Otak AI") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddMemoryDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AiAgentConsoleTab(
+    aiState: AiUiState,
+    onSendPrompt: (String) -> Unit,
+    onApproveAction: () -> Unit,
+    onRejectAction: () -> Unit,
+    onOpenScanner: () -> Unit
+) {
+    val context = LocalContext.current
+    var draft by remember { mutableStateOf("") }
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) onSendPrompt(spoken)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+    ) {
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Kartu Guardrail Persetujuan Aksi Sensitif (jika ada)
+            aiState.pendingApproval?.let { approval ->
+                item(key = "pending_approval_${approval.id}") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = approval.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(approval.detail, style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = onRejectAction, modifier = Modifier.weight(1f)) {
+                                    Text("Batalkan")
+                                }
+                                Button(onClick = onApproveAction, modifier = Modifier.weight(1.2f)) {
+                                    Text("Setujui Eksekusi")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Kartu Inisiatif Proaktif (muncul saat chat masih kosong atau di bagian atas)
+            if (aiState.messages.isEmpty()) {
+                item(key = "ai_os_welcome") {
+                    CleanCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Pusat Kendali AI Life OS",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Didukung Google Gemini + Google Search. Saya menguasai seluruh sistem Anda (Keuangan, Antrean Konfirmasi, Gym/Watch Fit 4, Work OS, JDIH, Data Pegawai, Notion, Google Calendar, & Quantum Shield VPN) dan terus mempelajari pola kebiasaan Anda.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                items(aiState.proactiveInsights, key = { it.title }) { card ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSendPrompt(card.suggestedPrompt) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(card.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(card.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Jalankan", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            } else {
+                items(aiState.messages, key = { it.id }) { msg ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (msg.isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                        border = if (msg.isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = if (msg.isUser) 36.dp else 0.dp,
+                                end = if (msg.isUser) 0.dp else 18.dp
+                            )
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (msg.actionSummary.isNotBlank()) {
+                                Text(
+                                    text = "Aksi Sistem: ${msg.actionSummary}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = msg.content,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (msg.isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = Formatters.timeOnly(msg.createdAtEpochMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (msg.isUser) {
+                                    MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (aiState.isSending) {
+                item(key = "ai_os_sending") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = aiState.streamingReply.ifBlank { "AI Agent sedang bekerja..." },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Input Bar: Scan + Voice + Text + Send
+        Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                IconButton(onClick = onOpenScanner) {
+                    Icon(Icons.Outlined.DocumentScanner, contentDescription = "Scan Struk / Huawei Health")
+                }
+                IconButton(
+                    onClick = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Perintahkan Life OS AI...")
+                        }
+                        runCatching { speechLauncher.launch(intent) }.onFailure {
+                            Toast.makeText(context, "Input suara tidak tersedia.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Icon(Icons.Rounded.Mic, contentDescription = "Input Suara")
+                }
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = { Text("Tanya apa saja atau perintahkan AI...") },
+                    shape = RoundedCornerShape(14.dp),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    enabled = draft.isNotBlank() && !aiState.isSending,
+                    onClick = {
+                        val q = draft.trim()
+                        draft = ""
+                        onSendPrompt(q)
+                    }
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Kirim")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiSystemBrainTab(
+    aiState: AiUiState,
+    onAddMemoryClick: () -> Unit,
+    onDeleteMemory: (String) -> Unit,
+    onDeletePattern: (String) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "patterns_card") {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Pola Kebiasaan Terpelajari (${aiState.learnedPatterns.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "AI otomatis mempelajari pola Anda setiap kali Anda mengonfirmasi transaksi dan menggunakan sistem.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                if (aiState.learnedPatterns.isEmpty()) {
+                    Text(
+                        text = "Belum ada pola terekam. Konfirmasi beberapa transaksi di Keuangan agar AI mulai mengenali kebiasaan Anda.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    aiState.learnedPatterns.forEachIndexed { idx, p ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(p.learnedAction, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = "${p.triggerSummary} · ${p.hitCount}x terkonfirmasi",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { onDeletePattern(p.id) }) {
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus Pola", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        if (idx < aiState.learnedPatterns.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "memory_card") {
+            CleanCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Memori & Glosarium AI (${aiState.memories.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Orang, singkatan internal, proyek, dan preferensi pribadi.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(onClick = onAddMemoryClick) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Ajari")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (aiState.memories.isEmpty()) {
+                    Text(
+                        text = "Belum ada memori tersimpan. Anda juga bisa bilang langsung di chat, misal: 'Ingat bahwa Mas Budi adalah atasan divisi'.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    aiState.memories.forEachIndexed { idx, ent ->
+                        val dec = PersonalAssistantMemory.decode(ent)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "[${dec.type.label}] ${dec.key}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(dec.meaning, style = MaterialTheme.typography.bodyMedium)
+                                if (dec.context.isNotBlank()) {
+                                    Text(dec.context, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            IconButton(onClick = { onDeleteMemory(ent.id) }) {
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus Memori", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        if (idx < aiState.memories.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiPlaybooksTab(
+    onRunMission: (String) -> Unit
+) {
+    val missions = listOf(
+        Triple(
+            "Briefing Gabungan Hari Ini",
+            "Rangkum saldo, sisa budget minggu/bulan, agenda Google Calendar, To-Do prioritas, dan status Watch Fit 4.",
+            "Susun briefing eksekutif gabungan hari ini meliputi keuangan, agenda Google Calendar, tugas prioritas, dan data kesehatan Watch Fit 4."
+        ),
+        Triple(
+            "Bereskan Antrean Konfirmasi Keuangan",
+            "Periksa pembayaran otomatis masuk & rekomendasikan kategori + keterangan berdasarkan pola kebiasaan saya.",
+            "Cek semua item di antrean konfirmasi keuangan, lalu sarankan kategori dan keterangan pembelian untuk masing-masing item sesuai pola saya."
+        ),
+        Triple(
+            "Audit Pengeluaran & Saran Hemat",
+            "Bedah kategori paling boros bulan ini dan evaluasi aman tidaknya terhadap target bulanan.",
+            "Lakukan audit mendalam pengeluaran bulan ini per kategori, identifikasi kebocoran terbesar, dan berikan 3 langkah penghematan konkret."
+        ),
+        Triple(
+            "Sinkronisasi Penuh Ekosistem",
+            "Jalankan Scan Email Bank IMAP, Sinkron Notion 2-Arah, dan Sinkron Supabase Cloud sekaligus.",
+            "Jalankan scan email bank IMAP sekarang, lanjutkan sinkronisasi Notion Work OS, dan sinkronisasi Supabase Cloud lalu laporkan hasilnya."
+        ),
+        Triple(
+            "Cek JDIH & Rekap Data Pegawai",
+            "Tampilkan ringkasan dokumen JDIH yang berlaku dan statistik Data Pegawai per Kel Uker & Kategori.",
+            "Berikan ringkasan katalog dokumen JDIH yang tersimpan beserta rekap jumlah Data Pegawai di Work OS."
+        ),
+        Triple(
+            "Riset Cepat Internet (Google Search)",
+            "Gunakan Google Search real-time untuk mencari berita atau informasi terbaru hari ini.",
+            "Gunakan Google Search untuk merangkum 3 berita ekonomi dan teknologi terpenting di Indonesia hari ini."
+        )
+    )
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "playbooks_header") {
+            Text(
+                text = "Misi 1-Ketuk AI Agent",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Ketuk salah satu misi di bawah agar AI langsung mengeksekusi rangkaian aksi lintas modul.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        items(missions, key = { it.first }) { (title, desc, prompt) ->
+            CleanCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onRunMission(prompt) }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(2.dp))
+                        Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primary
+                    ) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = "Jalankan Misi",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(8.dp).size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

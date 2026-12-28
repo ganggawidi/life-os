@@ -7,10 +7,18 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.ai.AiToolExecutor
+import com.personal.lifeos.ai.AssistantMemoryTier
+import com.personal.lifeos.ai.AssistantMemoryType
 import com.personal.lifeos.ai.GeminiClient
+import com.personal.lifeos.ai.LearnedBehaviorPattern
 import com.personal.lifeos.ai.LocalInstantAiEngine
+import com.personal.lifeos.ai.PendingAgentApproval
+import com.personal.lifeos.ai.PersonalAssistantMemory
+import com.personal.lifeos.ai.ProactiveInsightCard
 import com.personal.lifeos.ai.ScannedReceiptItem
 import com.personal.lifeos.ai.SmartScanResult
+import com.personal.lifeos.ai.SystemLearningEngine
+import com.personal.lifeos.data.local.AiMemoryEntity
 import com.personal.lifeos.data.local.AiMessageEntity
 import com.personal.lifeos.data.local.ReceiptLineItemEntity
 import com.personal.lifeos.data.local.TxSource
@@ -32,7 +40,12 @@ data class AiUiState(
     val pendingScanResult: SmartScanResult? = null,
     val scanError: String? = null,
     val hasApiKey: Boolean = false,
-    val proactiveBriefingsEnabled: Boolean = true
+    val proactiveBriefingsEnabled: Boolean = true,
+    val deepReasoningMode: Boolean = false,
+    val learnedPatterns: List<LearnedBehaviorPattern> = emptyList(),
+    val memories: List<AiMemoryEntity> = emptyList(),
+    val proactiveInsights: List<ProactiveInsightCard> = emptyList(),
+    val pendingApproval: PendingAgentApproval? = null
 )
 
 private data class AiTransient(
@@ -40,7 +53,8 @@ private data class AiTransient(
     val streamingReply: String = "",
     val isScanning: Boolean = false,
     val scanResult: SmartScanResult? = null,
-    val scanError: String? = null
+    val scanError: String? = null,
+    val proactiveInsights: List<ProactiveInsightCard> = emptyList()
 )
 
 class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
@@ -50,22 +64,100 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
     private val transient = MutableStateFlow(AiTransient())
 
     val uiState: StateFlow<AiUiState> = combine(
-        dao.observeMessages(),
-        app.preferences.geminiApiKey,
-        app.preferences.proactiveBriefingsEnabled,
+        combine(dao.observeMessages(), dao.observeMemories(), SystemLearningEngine.patterns) { m, mem, pat ->
+            Triple(m, mem, pat)
+        },
+        combine(
+            app.preferences.geminiApiKey,
+            app.preferences.proactiveBriefingsEnabled,
+            app.preferences.aiDeepReasoningMode
+        ) { k, p, d -> Triple(k, p, d) },
+        SystemLearningEngine.pendingApproval,
         transient
-    ) { msgs, key, proactive, tr ->
+    ) { dataTriple, prefTriple, approval, tr ->
         AiUiState(
-            messages = msgs,
+            messages = dataTriple.first,
+            memories = dataTriple.second,
+            learnedPatterns = dataTriple.third,
             streamingReply = tr.streamingReply,
             isSending = tr.isSending,
             isScanningImage = tr.isScanning,
             pendingScanResult = tr.scanResult,
             scanError = tr.scanError,
-            hasApiKey = key.isNotBlank(),
-            proactiveBriefingsEnabled = proactive
+            hasApiKey = prefTriple.first.isNotBlank(),
+            proactiveBriefingsEnabled = prefTriple.second,
+            deepReasoningMode = prefTriple.third,
+            proactiveInsights = tr.proactiveInsights,
+            pendingApproval = approval
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AiUiState())
+
+    fun setDeepReasoningMode(enabled: Boolean) {
+        app.preferences.setAiDeepReasoningMode(enabled)
+    }
+
+    fun refreshProactiveInsights() {
+        viewModelScope.launch {
+            val cards = runCatching { SystemLearningEngine.buildProactiveInsights(app) }.getOrDefault(emptyList())
+            transient.value = transient.value.copy(proactiveInsights = cards)
+        }
+    }
+
+    fun approvePendingAction() {
+        val approval = SystemLearningEngine.pendingApproval.value ?: return
+        SystemLearningEngine.clearApproval()
+        viewModelScope.launch {
+            val args = runCatching { org.json.JSONObject(approval.argsJson) }.getOrDefault(org.json.JSONObject())
+            val (_, badge) = toolExecutor.execute(approval.toolName, args)
+            dao.insertMessage(
+                AiMessageEntity(
+                    id = UUID.randomUUID().toString(),
+                    isUser = false,
+                    content = "Aksi disetujui dan berhasil dieksekusi: ${badge ?: approval.title}.",
+                    actionSummary = badge.orEmpty()
+                )
+            )
+            refreshProactiveInsights()
+        }
+    }
+
+    fun rejectPendingAction() {
+        val approval = SystemLearningEngine.pendingApproval.value ?: return
+        SystemLearningEngine.clearApproval()
+        viewModelScope.launch {
+            dao.insertMessage(
+                AiMessageEntity(
+                    id = UUID.randomUUID().toString(),
+                    isUser = false,
+                    content = "Aksi '${approval.title}' dibatalkan atas permintaan Anda."
+                )
+            )
+        }
+    }
+
+    fun addManualMemory(type: AssistantMemoryType, key: String, meaning: String, contextNote: String) {
+        val k = key.trim()
+        val m = meaning.trim()
+        if (k.isBlank() || m.isBlank()) return
+        viewModelScope.launch {
+            val encoded = PersonalAssistantMemory.encode(
+                tier = AssistantMemoryTier.HOT,
+                type = type,
+                key = k,
+                meaning = m,
+                context = contextNote.trim()
+            )
+            dao.insertMemory(AiMemoryEntity(id = UUID.randomUUID().toString(), fact = encoded))
+        }
+    }
+
+    fun deleteMemory(id: String) {
+        viewModelScope.launch { dao.deleteMemoryById(id) }
+    }
+
+    fun deleteLearnedPattern(id: String) {
+        SystemLearningEngine.deletePattern(app.applicationContext, id)
+    }
 
     fun setGeminiApiKey(key: String) {
         app.preferences.setGeminiApiKey(key)
@@ -135,6 +227,7 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                 userMessage = clean,
                 liveContextSnapshot = liveSnapshot,
                 recentHistory = history,
+                deepReasoning = app.preferences.aiDeepReasoningMode.value,
                 onPartialText = { partial ->
                     val now = System.currentTimeMillis()
                     if (now - lastUiEmitMs >= 55L) {

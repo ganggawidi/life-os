@@ -548,6 +548,16 @@ class FinanceViewModel(
                 occurredAt = item.receivedAtMs
             )
             repository.dismissSkippedNotification(item.id)
+            if (asType == com.personal.lifeos.data.local.TxType.EXPENSE) {
+                com.personal.lifeos.ai.SystemLearningEngine.recordFinanceConfirmation(
+                    context = app.applicationContext,
+                    walletId = item.walletId,
+                    amount = amount,
+                    occurredAtMs = item.receivedAtMs,
+                    categoryId = categoryId,
+                    description = cleanDesc
+                )
+            }
             filters.value = filters.value.copy(message = "Tercatat: $cleanDesc (${com.personal.lifeos.ui.util.Formatters.rupiah(amount)})")
         }
     }

@@ -31,6 +31,7 @@ class LifeOsApp : Application() {
     override fun onCreate() {
         super.onCreate()
         SyncTombstoneTracker.init(this)
+        com.personal.lifeos.ai.SystemLearningEngine.init(this)
         AutoFinanceNotifier.ensureChannel(this)
         ReminderScheduler.ensureChannels(this)
         com.personal.lifeos.ai.ProactiveBriefingWorker.ensureChannel(this)

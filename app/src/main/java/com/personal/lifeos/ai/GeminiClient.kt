@@ -81,11 +81,17 @@ data class AiChatResult(
 object GeminiClient {
 
     private val MODEL_CANDIDATES = listOf(
+        "gemini-helium",
         "gemini-3.6-flash",
-        "gemini-2.5-flash",
-        "gemini-flash-latest",
         "gemini-3.5-flash-lite",
-        "gemini-2.5-flash-lite"
+        "gemini-flash-latest"
+    )
+
+    private val DEEP_MODEL_CANDIDATES = listOf(
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-helium",
+        "gemini-3.6-flash"
     )
 
     @Volatile
@@ -412,6 +418,7 @@ object GeminiClient {
         userMessage: String,
         liveContextSnapshot: String,
         recentHistory: List<Pair<Boolean, String>>,
+        deepReasoning: Boolean = false,
         onPartialText: ((String) -> Unit)? = null,
         onToolStep: ((String) -> Unit)? = null,
         toolExecutor: suspend (toolName: String, args: JSONObject) -> Pair<JSONObject, String?>
@@ -467,9 +474,9 @@ object GeminiClient {
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
                     .put("contents", contents)
                     .put("tools", tools)
-                    .put("generationConfig", JSONObject().put("maxOutputTokens", 1200))
+                    .put("generationConfig", JSONObject().put("maxOutputTokens", 1600))
 
-                val respJson = postGenerateContent(apiKey, reqBody)
+                val respJson = postGenerateContent(apiKey, reqBody, deepReasoning = deepReasoning)
                 val parts = respJson.optJSONArray("candidates")
                     ?.optJSONObject(0)
                     ?.optJSONObject("content")
@@ -541,7 +548,42 @@ object GeminiClient {
         "save_personal_glossary" -> "Simpan ke memori asisten"
         "search_personal_memory" -> "Cari memori & glosarium"
         "get_personal_briefing" -> "Susun briefing & triage harian"
+        "web_search_google" -> "Cari informasi di Google Search"
+        "search_jdih_work" -> "Cari pasal di JDIH Work OS"
+        "search_employees_work" -> "Cari Data Pegawai Work OS"
+        "sync_notion_work" -> "Sinkronisasi Notion 2-Arah"
+        "list_pending_confirmations" -> "Cek antrean konfirmasi keuangan"
+        "confirm_pending_transaction" -> "Konfirmasi transaksi antrean"
         else -> name.replace('_', ' ')
+    }
+
+    /**
+     * Pencarian web real-time menggunakan built-in Google Search Grounding pada Gemini API.
+     */
+    suspend fun searchWebWithGoogleGrounding(apiKey: String, query: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(apiKey.isNotBlank()) { "Gemini API Key belum diisi." }
+            val reqBody = JSONObject()
+                .put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject().put("role", "user").put(
+                            "parts",
+                            JSONArray().put(
+                                JSONObject().put(
+                                    "text",
+                                    "Cari informasi terbaru & akurat lewat Google Search untuk pertanyaan berikut dalam Bahasa Indonesia secara ringkas dan faktual:\n$query"
+                                )
+                            )
+                        )
+                    )
+                )
+                .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                .put("generationConfig", JSONObject().put("maxOutputTokens", 1024))
+
+            val resp = postGenerateContent(apiKey, reqBody, readTimeoutMs = 25_000)
+            extractFirstText(resp).ifBlank { "Tidak ditemukan hasil pencarian web." }
+        }
     }
 
     suspend fun summarizeBriefing(apiKey: String, rawStats: String): Result<String> = withContext(Dispatchers.IO) {
@@ -565,10 +607,16 @@ object GeminiClient {
         }
     }
 
-    private fun postGenerateContent(apiKey: String, body: JSONObject, readTimeoutMs: Int = 20_000): JSONObject {
+    private fun postGenerateContent(
+        apiKey: String,
+        body: JSONObject,
+        readTimeoutMs: Int = 20_000,
+        deepReasoning: Boolean = false
+    ): JSONObject {
+        val baseList = if (deepReasoning) DEEP_MODEL_CANDIDATES else MODEL_CANDIDATES
         val candidates = buildList {
-            resolvedModel?.let { add(it) }
-            MODEL_CANDIDATES.forEach { if (!contains(it)) add(it) }
+            if (!deepReasoning) resolvedModel?.let { add(it) }
+            baseList.forEach { if (!contains(it)) add(it) }
         }
 
         var lastError = "Gagal menghubungi Gemini API."
@@ -1375,6 +1423,80 @@ object GeminiClient {
                 .put("name", "get_personal_briefing")
                 .put("description", "Susun Briefing & Task Triage Asisten Pribadi: daftar To-Do aktif & terlambat, daftar Waiting On (talangan/piutang belum lunas beserta jumlah hari menunggu), agenda Google Calendar hari ini/besok, tagihan mendekat, dan sisa budget.")
                 .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "web_search_google")
+                .put("description", "Cari informasi dunia nyata secara real-time lewat Google Search (berita terbaru, harga, kurs, regulasi publik, fakta umum, teknologi, kesehatan).")
+                .put(
+                    "parameters",
+                    JSONObject().put("type", "OBJECT")
+                        .put("properties", JSONObject().put("query", JSONObject().put("type", "STRING")))
+                        .put("required", JSONArray().put("query"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "search_jdih_work")
+                .put("description", "Cari pasal, ayat, atau dokumen regulasi di dalam pustaka JDIH Work OS pengguna.")
+                .put(
+                    "parameters",
+                    JSONObject().put("type", "OBJECT")
+                        .put("properties", JSONObject().put("query", JSONObject().put("type", "STRING")))
+                        .put("required", JSONArray().put("query"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "search_employees_work")
+                .put("description", "Cari dan hitung Data Pegawai di Work OS berdasarkan NAMA, KEDUDUKAN, KATEGORI, RUMPUN, TINGKAT, KEL UKER, atau STATUS.")
+                .put(
+                    "parameters",
+                    JSONObject().put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("query", JSONObject().put("type", "STRING"))
+                                .put("kel_uker", JSONObject().put("type", "STRING"))
+                                .put("kategori", JSONObject().put("type", "STRING"))
+                        )
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "sync_notion_work")
+                .put("description", "Jalankan sinkronisasi 2-arah Notion (To-Do, Reminder, Note Taker) dari Work OS sekarang.")
+                .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "list_pending_confirmations")
+                .put("description", "Lihat daftar pembayaran otomatis (notif/email bank) yang sedang menunggu di Antrean Konfirmasi Keuangan.")
+                .put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "confirm_pending_transaction")
+                .put("description", "Konfirmasi satu item dari Antrean Konfirmasi Keuangan dengan kategori & keterangan pembelian yang sesuai (atau pindahkan sebagai pindah saldo internal).")
+                .put(
+                    "parameters",
+                    JSONObject().put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("pending_id", JSONObject().put("type", "STRING"))
+                                .put("category_id", JSONObject().put("type", "STRING").put("description", "cat_food, cat_transport, cat_subscription, cat_housing, cat_laundry, cat_personal_care, cat_health, cat_education, cat_social, cat_investment"))
+                                .put("description", JSONObject().put("type", "STRING").put("description", "Keterangan pembelian, misal: Sarapan, Makan Siang, Bensin, Gojek"))
+                                .put("tx_type", JSONObject().put("type", "STRING").put("enum", JSONArray().put("EXPENSE").put("INCOME")))
+                        )
+                        .put("required", JSONArray().put("pending_id").put("category_id").put("description"))
+                )
         )
 
         return JSONArray().put(JSONObject().put("functionDeclarations", decls))
