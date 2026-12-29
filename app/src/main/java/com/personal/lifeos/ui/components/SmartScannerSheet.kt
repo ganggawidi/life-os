@@ -272,9 +272,7 @@ fun SmartScannerSheet(
                         mutableStateOf(matched)
                     }
                     val expenseCats = remember(categories) {
-                        categories.filter {
-                            it.type == TxType.EXPENSE && it.id !in FinanceCategoryCatalog.REMOVED_EXPENSE_IDS
-                        }
+                        FinanceCategoryCatalog.activeExpenseCategories(categories)
                     }
                     var selectedCatId by remember(res) {
                         val norm = FinanceCategoryCatalog.normalizeCategoryId(res.categoryId)
