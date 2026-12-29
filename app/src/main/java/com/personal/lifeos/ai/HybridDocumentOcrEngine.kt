@@ -138,8 +138,11 @@ object HybridDocumentOcrEngine {
         val golonganVal = extractAfterLabel(lines, listOf("PANGKAT", "GOLONGAN", "GOL/RUANG"))
         val faskesVal = extractAfterLabel(lines, listOf("FASKES", "TINGKAT I", "FASKES TINGKAT"))
         val kelasVal = Regex("(?i)kelas\\s*(rawat)?\\s*[:\\-]?\\s*(I{1,3}|1|2|3)").find(rawText)?.groupValues?.getOrNull(2)?.uppercase()
-        val poldaVal = extractAfterLabel(lines, listOf("POLDA", "POLRES", "METRO JAYA"))
-            ?: Regex("(?i)(POLDA\\s+[A-Z\\s]+|METRO\\s+JAYA)").find(rawText)?.value?.trim()
+        val poldaVal = lines.firstOrNull { line ->
+            val u = line.uppercase(Locale.ROOT)
+            u.startsWith("POLDA ") || u.startsWith("POLRES ") || u == "METRO JAYA"
+        } ?: extractAfterLabel(lines, listOf("DITERBITKAN", "SATPAS", "WILAYAH"))
+            ?: Regex("(?i)\\b(POLDA\\s+[A-Z][A-Z ]+|METRO\\s+JAYA)\\b").find(rawText)?.value?.trim()
         val validUntilIso = extractValidityIsoDate(rawText)
 
         when (templateCode) {
