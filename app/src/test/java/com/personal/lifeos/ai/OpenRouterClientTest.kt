@@ -55,9 +55,9 @@ class OpenRouterClientTest {
 
     @Test
     fun buildCandidateChainSeparatesVisionAndAgentLanes() {
-        val visionChain = OpenRouterClient.buildCandidateChain("qwen/qwen2.5-vl-72b-instruct", isVision = true)
-        assertEquals("qwen/qwen2.5-vl-72b-instruct", visionChain.first())
-        assertTrue(visionChain.contains("google/gemini-2.5-flash"))
+        val visionChain = OpenRouterClient.buildCandidateChain("qwen/qwen3-vl-30b-a3b-instruct", isVision = true)
+        assertEquals("qwen/qwen3-vl-30b-a3b-instruct", visionChain.first())
+        assertTrue(visionChain.contains("google/gemini-2.5-flash-lite"))
         assertTrue(visionChain.contains("openai/gpt-4o-mini"))
         assertFalse(visionChain.contains("openrouter/free"))
 

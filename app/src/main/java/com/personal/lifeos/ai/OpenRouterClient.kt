@@ -26,35 +26,35 @@ object OpenRouterClient {
 
     private const val ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
-    const val DEFAULT_AGENT_MODEL = "google/gemini-2.5-flash"
-    const val DEFAULT_VISION_MODEL = "google/gemini-2.5-flash"
+    const val DEFAULT_AGENT_MODEL = "openai/gpt-4o-mini"
+    const val DEFAULT_VISION_MODEL = "google/gemini-2.5-flash-lite"
 
     val PRESET_MODELS = listOf(
-        OpenRouterModelPreset("google/gemini-2.5-flash", "Gemini 2.5 Flash (OR)", "Cepat, murah, akurat untuk Agent & Bhs Indonesia"),
-        OpenRouterModelPreset("openai/gpt-4o-mini", "GPT-4o Mini", "Sangat stabil & rapi untuk eksekusi tool Agent"),
-        OpenRouterModelPreset("deepseek/deepseek-chat-v3-0324", "DeepSeek V3", "Super hemat & kuat untuk analisis mendalam"),
-        OpenRouterModelPreset("anthropic/claude-3.5-haiku", "Claude 3.5 Haiku", "Cepat & presisi untuk regulasi JDIH & ringkasan"),
+        OpenRouterModelPreset("openai/gpt-4o-mini", "GPT-4o Mini", "Sangat stabil & rapi untuk eksekusi tool Agent (\$0.15/1M)"),
+        OpenRouterModelPreset("google/gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite", "Cepat, super hemat & natural Bahasa Indonesia (\$0.10/1M)"),
+        OpenRouterModelPreset("anthropic/claude-haiku-5.5", "Claude Haiku 5.5", "Cepat, hemat & presisi untuk JDIH/regulasi (\$0.10/1M)"),
+        OpenRouterModelPreset("deepseek/deepseek-chat-v3-0324", "DeepSeek V3", "Kuat untuk analisis keuangan mendalam (\$0.25/1M)"),
         OpenRouterModelPreset("openrouter/free", "Auto Gratis (:free)", "Rp 0 · Cadangan otomatis model gratis aktif")
     )
 
     val PRESET_VISION_MODELS = listOf(
-        OpenRouterModelPreset("google/gemini-2.5-flash", "Gemini 2.5 Flash Vision", "OCR Struk, PDF & Dokumen paling akurat & hemat"),
-        OpenRouterModelPreset("openai/gpt-4o-mini", "GPT-4o Mini Vision", "Stabil & cepat membaca struk, resi & tabel"),
-        OpenRouterModelPreset("qwen/qwen2.5-vl-72b-instruct", "Qwen 2.5 VL 72B", "Kuat untuk OCR teks padat & multi-bahasa"),
-        OpenRouterModelPreset("google/gemma-3-27b-it:free", "Gemma 3 27B Vision (:free)", "Opsi Vision gratis di OpenRouter")
+        OpenRouterModelPreset("google/gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite", "OCR Struk, PDF & Dokumen paling hemat & cepat (\$0.10/1M)"),
+        OpenRouterModelPreset("openai/gpt-4o-mini", "GPT-4o Mini Vision", "Stabil & akurat membaca struk, resi & tabel (\$0.15/1M)"),
+        OpenRouterModelPreset("qwen/qwen3-vl-30b-a3b-instruct", "Qwen 3 VL 30B", "Kuat untuk OCR teks padat & multi-bahasa (\$0.15/1M)"),
+        OpenRouterModelPreset("google/gemma-4-26b-a4b-it:free", "Gemma 4 26B Vision (:free)", "Opsi Vision gratis aktif di OpenRouter (Rp 0)")
     )
 
     internal val AGENT_FALLBACK_MODELS = listOf(
-        "google/gemini-2.5-flash",
         "openai/gpt-4o-mini",
+        "google/gemini-2.5-flash-lite",
         "openrouter/free"
     )
 
     internal val VISION_FALLBACK_MODELS = listOf(
-        "google/gemini-2.5-flash",
+        "google/gemini-2.5-flash-lite",
         "openai/gpt-4o-mini",
-        "qwen/qwen2.5-vl-72b-instruct",
-        "google/gemma-3-27b-it:free"
+        "qwen/qwen3-vl-30b-a3b-instruct",
+        "google/gemma-4-26b-a4b-it:free"
     )
 
     internal fun buildCandidateChain(primaryModel: String, isVision: Boolean): List<String> {
