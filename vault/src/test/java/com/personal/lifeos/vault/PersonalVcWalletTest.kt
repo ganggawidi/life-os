@@ -11,7 +11,7 @@ class PersonalVcWalletTest {
     @Test
     fun maskIdentifierFollowsWalletPrivacyDisplayFormat() {
         assertEquals("3671 •••• •••• 0004", PersonalVcWallet.maskIdentifier("3671011707010004"))
-        assertEquals("1980 •••• •••• 0002", PersonalVcWallet.maskIdentifier("198005122006041002"))
+        assertEquals("1980 •••• •••• 1002", PersonalVcWallet.maskIdentifier("198005122006041002"))
         assertEquals("•••• ••••", PersonalVcWallet.maskIdentifier("   "))
     }
 
