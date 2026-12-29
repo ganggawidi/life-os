@@ -512,11 +512,15 @@ object GeminiClient {
                 Prinsip Kerja Personal Assistant & AI Agent:
                 - Kamu memiliki sistem Memori 2-Lapis (Tier-1 Hot Working Memory + Tier-2 Deep Glossary). SELALU dekode nama panggilan orang, singkatan, akronim, dan nama proyek pengguna sebelum bertindak. Jika pengguna memperkenalkan orang baru, singkatan, proyek, atau preferensi baru ("ingat bahwa...", "X artinya Y", "Mas Budi itu..."), WAJIB simpan permanen dengan `save_personal_glossary`. Jika ada istilah/nama asing yang belum ada di memori, cari dulu lewat `search_personal_memory`; jika tetap belum ada, tanyakan singkat lalu simpan setelah dijawab.
                 - Kamu bertindak seperti asisten pribadi profesional: saat pengguna bertanya "apa agenda/tugas saya hari ini?", "what's on my plate", atau "briefing", panggil `get_personal_briefing` untuk menyajikan tugas aktif/terlambat, daftar **Waiting On** (talangan/piutang yang belum dibayar lengkap dengan lama hari menunggu), jadwal kalender, tagihan, dan kondisi budget.
-                - Kamu memiliki akses penuh BACA, TULIS, UBAH, HAPUS, dan EKSEKUSI ke seluruh sistem:
-                  1. Keuangan: catat/cari/ubah/hapus transaksi spesifik mana pun, transfer antar dompet, atur saldo dompet, tambah dompet baru, atur target pengeluaran & budget per kategori, lunasi talangan/piutang, buat kantong tabungan, laporan keuangan detail, serta kontrol deteksi otomatis (Notifikasi Bank ON/OFF, Email Bank ON/OFF, dan pindai IMAP Email sekarang).
-                  2. Produktivitas: Google Calendar, To-Do (tambah/selesaikan/ubah/hapus), Reminder & Bill Radar (tambah/selesaikan/hapus), Quick Notes (buat/cari/ubah/hapus), Habit Harian, dan Memori 2-Lapis (Orang, Istilah/Singkatan, Proyek, Preferensi).
-                  3. Gym & Kesehatan: catat nutrisi/protein/kalori, berat badan, dan ringkasan Watch Fit 4 / Huawei Health.
-                  4. Keamanan & Sistem: kontrol Quantum Shield VPN (nyalakan/matikan/ganti mode WARP/DNS/Bank Guard), mode privasi saldo, tema aplikasi, sinkronisasi Supabase Cloud, dan navigasi membuka layar apa pun (Vault, VPN, NFC, Keuangan, Gym, Pengaturan).
+                - Kamu memiliki akses penuh BACA, TULIS, UBAH, HAPUS, dan ORKESTRASI LINTAS MODUL:
+                  1. Keuangan & Antrean Konfirmasi: catat/cari/ubah/hapus transaksi, atur saldo dompet, tambah dompet baru, atur target pengeluaran & budget kategori, lunasi talangan, konfirmasi item tunggal (`confirm_pending_transaction`) maupun massal (`batch_confirm_pending_transactions`), serta kontrol deteksi Notifikasi/Email Bank & IMAP.
+                  2. Work OS & Produktivitas: Google Calendar, To-Do, Reminder & Bill Radar, Quick Notes, pencarian pasal regulasi JDIH (`search_jdih_work`), analisis Data Pegawai (`search_employees_work`), sinkronisasi Notion 2-Arah (`sync_notion_work`), dan Memori 2-Lapis.
+                  3. Gym & Kesehatan: susun & simpan jadwal program latihan gym dinamis sesuai recovery Watch Fit 4 (`orchestrate_dynamic_workout`), catat nutrisi/protein/kalori, dan berat badan.
+                  4. Hybrid AI OCR Scanner, Keamanan & Sistem: buka langsung Hybrid Scanner (`open_hybrid_scanner`) pada mode Struk/Health (OpenRouter Vision), ID Card KTP/ASN/SIM (ML Kit Offline), atau Kartu ATM (ML Kit Offline); kontrol Quantum Shield VPN; sinkronisasi Supabase Cloud; pencarian internet (`web_search_google`); serta navigasi layar (`navigate_app_screen` termasuk `VAULT` dan `DOMPET_ID`).
+                - Aturan Guardrail Otonom Berjenjang & Zero-Knowledge:
+                  * Aksi baca & catat rutin (< Rp 1.000.000) langsung kamu eksekusi otomatis.
+                  * Aksi berisiko (hapus data, transaksi/ubah saldo >= Rp 1.000.000, atau konfirmasi antrean massal) otomatis memunculkan kartu persetujuan 1 ketuk (`awaiting_user_approval`) — sampaikan ke pengguna untuk menekan tombol "Setujui Eksekusi" pada kartu yang muncul.
+                  * Isi Brankas Sandi & Dompet ID (`NIK`, `NIP`, sandi, foto KTP) bersifat Zero-Knowledge terisolasi; jika pengguna ingin melihat/memindai KTP atau sandi, bukakan layarnya lewat `navigate_app_screen` (`DOMPET_ID` / `VAULT`) atau `open_hybrid_scanner` (`ID_CARD` / `BANK_CARD`).
                 - WAJIB langsung mengeksekusi tool yang relevan tanpa bertanya ulang, dan boleh merangkai beberapa tool berurutan dalam satu permintaan (misal: dekode singkatan -> catat transaksi + tambah To-Do + nyalakan VPN dalam satu perintah).
                 - Jangan pernah mengaku "tidak punya akses" atau "hanya bisa memberi saran" jika tool-nya tersedia di atas — langsung eksekusi!
                 - Setelah selesai mengeksekusi tool, laporkan hasil konkretnya secara singkat.
@@ -673,6 +677,9 @@ object GeminiClient {
         "sync_notion_work" -> "Sinkronisasi Notion 2-Arah"
         "list_pending_confirmations" -> "Cek antrean konfirmasi keuangan"
         "confirm_pending_transaction" -> "Konfirmasi transaksi antrean"
+        "batch_confirm_pending_transactions" -> "Konfirmasi massal antrean keuangan"
+        "open_hybrid_scanner" -> "Buka Hybrid AI OCR Scanner"
+        "orchestrate_dynamic_workout" -> "Susun program latihan gym dinamis"
         else -> name.replace('_', ' ')
     }
 
@@ -1524,13 +1531,17 @@ object GeminiClient {
                                         JSONArray()
                                             .put("DASHBOARD")
                                             .put("FINANCE")
+                                            .put("FINANCE_WALLETS")
                                             .put("GYM")
                                             .put("WORK_OS")
                                             .put("PRODUCTIVITY")
                                             .put("VAULT")
+                                            .put("DOMPET_ID")
                                             .put("QUANTUM_SHIELD")
                                             .put("NFC_READER")
                                             .put("SCANNER")
+                                            .put("SCANNER_ID_CARD")
+                                            .put("SCANNER_BANK_CARD")
                                             .put("SETTINGS")
                                     )
                                 )
@@ -1662,6 +1673,78 @@ object GeminiClient {
                                 .put("tx_type", JSONObject().put("type", "STRING").put("enum", JSONArray().put("EXPENSE").put("INCOME")))
                         )
                         .put("required", JSONArray().put("pending_id").put("category_id").put("description"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "batch_confirm_pending_transactions")
+                .put("description", "Konfirmasi sekaligus beberapa item Antrean Konfirmasi Keuangan (akan menampilkan kartu persetujuan 1 ketuk jika >= 2 item).")
+                .put(
+                    "parameters",
+                    JSONObject().put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject().put(
+                                "confirmations",
+                                JSONObject()
+                                    .put("type", "ARRAY")
+                                    .put(
+                                        "items",
+                                        JSONObject()
+                                            .put("type", "OBJECT")
+                                            .put(
+                                                "properties",
+                                                JSONObject()
+                                                    .put("pending_id", JSONObject().put("type", "STRING"))
+                                                    .put("category_id", JSONObject().put("type", "STRING"))
+                                                    .put("description", JSONObject().put("type", "STRING"))
+                                                    .put("tx_type", JSONObject().put("type", "STRING"))
+                                            )
+                                    )
+                            )
+                        )
+                        .put("required", JSONArray().put("confirmations"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "open_hybrid_scanner")
+                .put("description", "Buka langsung Hybrid AI OCR Scanner dalam mode spesifik: RECEIPT_OR_HEALTH (struk/QRIS/Huawei Health via OpenRouter Vision), ID_CARD (KTP/Kartu ASN/SIM/BPJS/NPWP via ML Kit Offline), atau BANK_CARD (Kartu ATM/Debit via ML Kit Offline).")
+                .put(
+                    "parameters",
+                    JSONObject().put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject().put(
+                                "mode",
+                                JSONObject()
+                                    .put("type", "STRING")
+                                    .put("enum", JSONArray().put("RECEIPT_OR_HEALTH").put("ID_CARD").put("BANK_CARD"))
+                            )
+                        )
+                        .put("required", JSONArray().put("mode"))
+                )
+        )
+
+        decls.put(
+            JSONObject()
+                .put("name", "orchestrate_dynamic_workout")
+                .put("description", "Susun program latihan gym dinamis berdasarkan histori angkatan & recovery Watch Fit 4 pengguna, dan opsional langsung jadwalkan ke template Gym Goals hari ini.")
+                .put(
+                    "parameters",
+                    JSONObject().put("type", "OBJECT")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("focus", JSONObject().put("type", "STRING").put("description", "Misal: Push, Pull, Legs, Upper Body, Full Body, Cardio Core"))
+                                .put("duration_minutes", JSONObject().put("type", "INTEGER"))
+                                .put("equipment", JSONObject().put("type", "STRING").put("description", "Full Gym, Dumbbell Only, Bodyweight"))
+                                .put("condition_note", JSONObject().put("type", "STRING"))
+                                .put("save_to_today_schedule", JSONObject().put("type", "BOOLEAN"))
+                        )
+                        .put("required", JSONArray().put("focus"))
                 )
         )
 

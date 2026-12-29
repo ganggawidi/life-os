@@ -49,12 +49,80 @@ object SystemLearningEngine {
 
     private const val PREFS_NAME = "life_os_system_learning"
     private const val KEY_PATTERNS_JSON = "learned_patterns_v1"
+    const val GUARDRAIL_AMOUNT_THRESHOLD = 1_000_000L
 
     private val _patterns = MutableStateFlow<List<LearnedBehaviorPattern>>(emptyList())
     val patterns: StateFlow<List<LearnedBehaviorPattern>> = _patterns.asStateFlow()
 
     private val _pendingApproval = MutableStateFlow<PendingAgentApproval?>(null)
     val pendingApproval: StateFlow<PendingAgentApproval?> = _pendingApproval.asStateFlow()
+
+    /**
+     * Evaluasi Guardrail Otonom Berjenjang:
+     * - Aksi baca & catat rutin (< Rp 1.000.000) langsung jalan (mengembalikan null).
+     * - Aksi berisiko (hapus data, transaksi/ubah saldo >= Rp 1.000.000, atau konfirmasi massal)
+     *   mengembalikan (Judul Persetujuan, Detail Persetujuan) untuk konfirmasi 1 ketuk pengguna.
+     */
+    fun evaluateTieredGuardrail(toolName: String, args: JSONObject): Pair<String, String>? {
+        if (args.optBoolean("confirmed_by_user", false)) return null
+        return when (toolName) {
+            "add_transaction" -> {
+                val amt = args.optLong("amount", 0L)
+                if (amt >= GUARDRAIL_AMOUNT_THRESHOLD) {
+                    val merch = args.optString("merchant", "Transaksi").ifBlank { "Transaksi" }
+                    val wName = args.optString("wallet_name", "Dompet")
+                    "Konfirmasi Transaksi Besar (${Formatters.rupiah(amt)})" to
+                        "Catat '$merch' sebesar ${Formatters.rupiah(amt)} pada dompet $wName?"
+                } else null
+            }
+            "update_or_delete_transaction" -> {
+                val act = args.optString("action", "").uppercase(Locale.ROOT)
+                val q = args.optString("merchant_query", args.optString("transaction_id", "transaksi"))
+                val newAmt = args.optLong("new_amount", 0L)
+                if (act == "DELETE") {
+                    "Konfirmasi Hapus Transaksi" to "Hapus permanen data transaksi '$q' dari mutasi keuangan?"
+                } else if (newAmt >= GUARDRAIL_AMOUNT_THRESHOLD) {
+                    "Konfirmasi Ubah Nominal Besar" to "Ubah nominal transaksi '$q' menjadi ${Formatters.rupiah(newAmt)}?"
+                } else null
+            }
+            "modify_last_transaction" -> {
+                val act = args.optString("action", "").uppercase(Locale.ROOT)
+                if (act == "DELETE") {
+                    "Konfirmasi Hapus Transaksi Terakhir" to "Hapus permanen transaksi terakhir dari mutasi keuangan?"
+                } else null
+            }
+            "manage_todo" -> {
+                val act = args.optString("action", "").uppercase(Locale.ROOT)
+                if (act == "DELETE") {
+                    val q = args.optString("query", "tugas")
+                    "Konfirmasi Hapus To-Do" to "Hapus tugas '$q' dari daftar To-Do Anda?"
+                } else null
+            }
+            "manage_note" -> {
+                val act = args.optString("action", "").uppercase(Locale.ROOT)
+                if (act == "DELETE") {
+                    val q = args.optString("query", "catatan")
+                    "Konfirmasi Hapus Catatan" to "Hapus permanen catatan '$q'?"
+                } else null
+            }
+            "manage_reminder" -> {
+                val act = args.optString("action", "").uppercase(Locale.ROOT)
+                if (act == "DELETE") {
+                    val q = args.optString("query", "pengingat")
+                    "Konfirmasi Hapus Reminder" to "Hapus pengingat/tagihan '$q'?"
+                } else null
+            }
+            "batch_confirm_pending_transactions" -> {
+                val arr = args.optJSONArray("confirmations")
+                val cnt = arr?.length() ?: 0
+                if (cnt >= 2) {
+                    "Konfirmasi Massal Antrean Keuangan ($cnt Item)" to
+                        "Setujui pencatatan sekaligus untuk $cnt transaksi dari Antrean Konfirmasi Keuangan?"
+                } else null
+            }
+            else -> null
+        }
+    }
 
     fun init(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

@@ -2,10 +2,12 @@ package com.personal.lifeos.ai
 
 import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.calendar.GoogleCalendarBridge
+import com.personal.lifeos.data.FinanceCategoryCatalog
 import com.personal.lifeos.data.local.AiMemoryEntity
 import com.personal.lifeos.data.local.TxSource
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.ui.util.Formatters
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -42,6 +44,9 @@ object LocalInstantAiEngine {
             val lower = clean.lowercase()
             if (clean.length > 140) return@withContext null
             if (ANALYTICAL_KEYWORDS.any { lower.contains(it) }) return@withContext null
+
+            // 0. Perintah Cepat Buka Scanner / Modul / Antrean (< 15 ms)
+            tryFastScannerOrNavigation(app, lower)?.let { return@withContext it }
 
             // 1. Perintah Cepat Lokal: Catat Transaksi Sederhana (< 15 ms)
             tryFastRecordTransaction(app, clean, lower)?.let { return@withContext it }
@@ -102,6 +107,69 @@ object LocalInstantAiEngine {
     private fun matchesAny(text: String, vararg keys: String): Boolean =
         keys.any { text.contains(it) }
 
+    private suspend fun tryFastScannerOrNavigation(app: LifeOsApp, lower: String): AiChatResult? {
+        if (matchesAny(lower, "scan ktp", "pindai ktp", "scan id card", "scan kartu asn", "scan sim", "scan bpjs", "scan npwp", "scan paspor")) {
+            AiNavigationBus.navigateTo("SCANNER_ID_CARD")
+            return AiChatResult(
+                replyText = "Membuka Hybrid Scanner dalam **Mode ID Card (ML Kit 100% Offline di HP)**.",
+                actionSummaries = listOf("Buka Scanner ID Card (Offline)")
+            )
+        }
+        if (matchesAny(lower, "scan atm", "pindai atm", "scan kartu atm", "scan kartu debit", "scan kartu kredit", "scan kartu bank")) {
+            AiNavigationBus.navigateTo("SCANNER_BANK_CARD")
+            return AiChatResult(
+                replyText = "Membuka Hybrid Scanner dalam **Mode Kartu ATM / Debit (ML Kit 100% Offline di HP)**.",
+                actionSummaries = listOf("Buka Scanner Kartu ATM (Offline)")
+            )
+        }
+        if (matchesAny(lower, "scan struk", "pindai struk", "scan resi", "scan qris", "foto struk", "scan huawei")) {
+            AiNavigationBus.navigateTo("SCANNER")
+            return AiChatResult(
+                replyText = "Membuka Hybrid Scanner dalam **Mode Struk & Huawei Health (OpenRouter Vision)**.",
+                actionSummaries = listOf("Buka Scanner Struk & Health")
+            )
+        }
+        if (matchesAny(lower, "buka dompet id", "lihat dompet id", "buka ktp digital", "wallet identitas")) {
+            AiNavigationBus.navigateTo("DOMPET_ID")
+            return AiChatResult(
+                replyText = "Membuka **Vault → Dompet ID (VC)**. Silakan autentikasi dengan biometrik Anda.",
+                actionSummaries = listOf("Buka Dompet ID (VC)")
+            )
+        }
+        if (matchesAny(lower, "buka vault", "buka brankas", "buka password manager")) {
+            AiNavigationBus.navigateTo("VAULT")
+            return AiChatResult(
+                replyText = "Membuka **Brankas Sandi (Vault)**. Silakan autentikasi dengan biometrik Anda.",
+                actionSummaries = listOf("Buka Vault")
+            )
+        }
+        if (matchesAny(lower, "buka work os", "buka tab kerja", "masuk mode kerja")) {
+            AiNavigationBus.navigateTo("WORK_OS")
+            return AiChatResult(
+                replyText = "Membuka **Work OS**.",
+                actionSummaries = listOf("Buka Work OS")
+            )
+        }
+        if (lower in setOf("antrean konfirmasi", "cek antrean konfirmasi", "cek antrean", "daftar antrean konfirmasi")) {
+            val pending = app.database.financeDao().getAllSkippedNotificationsSnapshot()
+                .filter { FinanceCategoryCatalog.isPendingConfirmation(it) }
+            if (pending.isEmpty()) {
+                return AiChatResult(
+                    replyText = "Antrean Konfirmasi Keuangan saat ini bersih (0 transaksi menunggu).",
+                    actionSummaries = emptyList()
+                )
+            }
+            val lines = pending.take(6).joinToString("\n") { p ->
+                "• ${p.walletName}: ${Formatters.rupiah(p.detectedAmount ?: 0L)} — ${p.title.ifBlank { p.body.take(45) }}"
+            }
+            return AiChatResult(
+                replyText = "Ada **${pending.size} transaksi** menunggu konfirmasi:\n$lines",
+                actionSummaries = emptyList()
+            )
+        }
+        return null
+    }
+
     private suspend fun tryFastRecordTransaction(
         app: LifeOsApp,
         clean: String,
@@ -158,16 +226,15 @@ object LocalInstantAiEngine {
         val categoryId = if (isIncome) {
             "cat_income"
         } else {
-            when {
-                matchesAny(lower, "kopi", "makan", "minum", "sarapan", "siang", "malam", "ayam", "nasi", "bakso", "mie", "teh", "snack", "warteg", "resto", "cafe") -> "cat_food"
+            val rawCat = when {
+                matchesAny(lower, "kopi", "makan", "minum", "sarapan", "siang", "malam", "ayam", "nasi", "bakso", "mie", "teh", "snack", "warteg", "resto", "cafe", "belanja", "indomaret", "alfamart") -> "cat_food"
                 matchesAny(lower, "gojek", "grab", "bensin", "pertamina", "shell", "parkir", "tol", "kereta", "krl", "mrt", "transjakarta", "ojol") -> "cat_transport"
-                matchesAny(lower, "listrik", "token", "wifi", "pulsa", "paket data", "kuota", "pdam", "air", "langganan") -> "cat_bills"
+                matchesAny(lower, "listrik", "token", "wifi", "pulsa", "paket data", "kuota", "pdam", "air", "langganan", "spotify", "netflix") -> "cat_subscription"
                 matchesAny(lower, "laundry", "sabun", "deterjen") -> "cat_laundry"
                 matchesAny(lower, "obat", "apotek", "vitamin", "dokter", "gym", "whey", "creatine") -> "cat_health"
-                matchesAny(lower, "nonton", "bioskop", "game", "spotify", "netflix") -> "cat_entertainment"
-                matchesAny(lower, "belanja", "indomaret", "alfamart", "superindo", "shopee", "tokopedia", "tiktok") -> "cat_shopping"
-                else -> "cat_other"
+                else -> "cat_food"
             }
+            FinanceCategoryCatalog.normalizeCategoryId(rawCat)
         }
 
         var merchant = clean.removeRange(
@@ -182,6 +249,30 @@ object LocalInstantAiEngine {
         val finalMerchant = merchant.replace(Regex("\\s+"), " ").trim()
             .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
             .ifBlank { if (isIncome) "Pemasukan" else "Pengeluaran" }
+
+        // Guardrail Otonom Berjenjang: transaksi >= Rp 1.000.000 butuh persetujuan 1 ketuk
+        if (amount >= SystemLearningEngine.GUARDRAIL_AMOUNT_THRESHOLD) {
+            val approvedArgs = JSONObject()
+                .put("wallet_name", wallet.id)
+                .put("category_id", categoryId)
+                .put("amount", amount)
+                .put("type", type)
+                .put("merchant", finalMerchant)
+                .put("confirmed_by_user", true)
+            SystemLearningEngine.requestApproval(
+                PendingAgentApproval(
+                    id = UUID.randomUUID().toString(),
+                    title = "Konfirmasi Transaksi Besar (${Formatters.rupiah(amount)})",
+                    detail = "Catat '$finalMerchant' sebesar ${Formatters.rupiah(amount)} pada dompet ${wallet.name}?",
+                    toolName = "add_transaction",
+                    argsJson = approvedArgs.toString()
+                )
+            )
+            return AiChatResult(
+                replyText = "Nominal transaksi mencapai ${Formatters.rupiah(amount)} (>= Rp 1.000.000). Tekan tombol **Setujui Eksekusi** pada kartu konfirmasi di atas untuk mencatatnya.",
+                actionSummaries = emptyList()
+            )
+        }
 
         val saved = app.repository.addTransaction(
             walletId = wallet.id,

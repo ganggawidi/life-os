@@ -3,7 +3,9 @@ package com.personal.lifeos.ai
 import android.net.VpnService
 import com.personal.lifeos.LifeOsApp
 import com.personal.lifeos.calendar.GoogleCalendarBridge
+import com.personal.lifeos.data.FinanceCategoryCatalog
 import com.personal.lifeos.data.local.AiMemoryEntity
+import com.personal.lifeos.data.local.TemplateExerciseItem
 import com.personal.lifeos.data.local.ThemeModePref
 import com.personal.lifeos.data.local.TxSource
 import com.personal.lifeos.data.local.TxType
@@ -152,6 +154,22 @@ class AiToolExecutor(private val app: LifeOsApp) {
     }
 
     suspend fun execute(name: String, args: JSONObject): Pair<JSONObject, String?> {
+        SystemLearningEngine.evaluateTieredGuardrail(name, args)?.let { (title, detail) ->
+            val approvedArgs = JSONObject(args.toString()).put("confirmed_by_user", true)
+            SystemLearningEngine.requestApproval(
+                PendingAgentApproval(
+                    id = UUID.randomUUID().toString(),
+                    title = title,
+                    detail = detail,
+                    toolName = name,
+                    argsJson = approvedArgs.toString()
+                )
+            )
+            return JSONObject()
+                .put("status", "awaiting_user_approval")
+                .put("message", "Aksi sensitif ditahan oleh Guardrail Otonom Berjenjang. Kartu konfirmasi 1-ketuk telah ditampilkan di layar pengguna.") to null
+        }
+
         return when (name) {
             "add_transaction" -> handleAddTransaction(args)
             "get_finance_summary" -> handleGetFinanceSummary() to null
@@ -194,6 +212,9 @@ class AiToolExecutor(private val app: LifeOsApp) {
             "sync_notion_work" -> handleSyncNotionWork()
             "list_pending_confirmations" -> handleListPendingConfirmations() to null
             "confirm_pending_transaction" -> handleConfirmPendingTransaction(args)
+            "batch_confirm_pending_transactions" -> handleBatchConfirmPendingTransactions(args)
+            "open_hybrid_scanner" -> handleOpenHybridScanner(args)
+            "orchestrate_dynamic_workout" -> handleOrchestrateDynamicWorkout(args)
             else -> JSONObject().put("error", "Unknown tool: $name") to null
         }.also { (_, badge) ->
             if (!badge.isNullOrBlank()) {
@@ -426,7 +447,7 @@ class AiToolExecutor(private val app: LifeOsApp) {
         val newBalance = args.optLong("new_balance", -1L)
         if (newBalance < 0L) return JSONObject().put("error", "Nominal saldo tidak valid.") to null
         val diff = kotlin.math.abs(newBalance - wallet.balance)
-        if (diff >= 5_000_000L && !args.optBoolean("confirmed_by_user", false)) {
+        if (diff >= SystemLearningEngine.GUARDRAIL_AMOUNT_THRESHOLD && !args.optBoolean("confirmed_by_user", false)) {
             val approvedArgs = JSONObject(args.toString()).put("confirmed_by_user", true)
             SystemLearningEngine.requestApproval(
                 PendingAgentApproval(
@@ -439,7 +460,7 @@ class AiToolExecutor(private val app: LifeOsApp) {
             )
             return JSONObject()
                 .put("status", "awaiting_user_approval")
-                .put("message", "Perubahan saldo >= Rp 5.000.000 membutuhkan 1 klik persetujuan pengguna di kartu konfirmasi.") to null
+                .put("message", "Perubahan saldo >= Rp 1.000.000 membutuhkan 1 klik persetujuan pengguna di kartu konfirmasi.") to null
         }
         app.repository.setWalletBalance(wallet.id, newBalance)
         return JSONObject().put("status", "ok").put("wallet", wallet.name).put("balance", newBalance) to
@@ -529,7 +550,8 @@ class AiToolExecutor(private val app: LifeOsApp) {
         if (amount <= 0L) return JSONObject().put("error", "Nominal harus lebih dari 0.") to null
 
         val type = args.optString("type", TxType.EXPENSE).uppercase()
-        val catId = args.optString("category_id", if (type == TxType.INCOME) "cat_income" else "cat_other")
+        val rawCat = args.optString("category_id", if (type == TxType.INCOME) "cat_income" else "cat_food")
+        val catId = if (type == TxType.INCOME) "cat_income" else FinanceCategoryCatalog.normalizeCategoryId(rawCat)
         val merchant = args.optString("merchant", "Transaksi AI").ifBlank { "Transaksi AI" }
         val note = args.optString("note", "")
 
@@ -1272,5 +1294,114 @@ class AiToolExecutor(private val app: LifeOsApp) {
             .put("status", "confirmed")
             .put("description", desc)
             .put("amount", amt) to "Konfirmasi: $desc (${Formatters.rupiah(amt)})"
+    }
+
+    private suspend fun handleBatchConfirmPendingTransactions(args: JSONObject): Pair<JSONObject, String?> {
+        val arr = args.optJSONArray("confirmations")
+            ?: return JSONObject().put("error", "Daftar konfirmasi kosong.") to null
+        var confirmedCount = 0
+        var totalAmt = 0L
+        for (i in 0 until arr.length()) {
+            val itemObj = arr.optJSONObject(i) ?: continue
+            val (res, _) = handleConfirmPendingTransaction(itemObj)
+            if (res.optString("status") == "confirmed") {
+                confirmedCount++
+                totalAmt += res.optLong("amount", 0L)
+            }
+        }
+        return JSONObject()
+            .put("status", "batch_confirmed")
+            .put("confirmed_count", confirmedCount)
+            .put("total_amount", totalAmt) to "Konfirmasi massal: $confirmedCount transaksi (${Formatters.rupiah(totalAmt)})"
+    }
+
+    private fun handleOpenHybridScanner(args: JSONObject): Pair<JSONObject, String?> {
+        val rawMode = args.optString("mode", "RECEIPT_OR_HEALTH").trim().uppercase()
+        val (dest, label) = when (rawMode) {
+            "ID_CARD", "KTP", "ASN", "SIM" -> "SCANNER_ID_CARD" to "Buka Scanner ID Card (ML Kit Offline)"
+            "BANK_CARD", "ATM", "DEBIT", "CREDIT" -> "SCANNER_BANK_CARD" to "Buka Scanner Kartu ATM (ML Kit Offline)"
+            else -> "SCANNER" to "Buka Scanner Struk & Health (Vision)"
+        }
+        AiNavigationBus.navigateTo(dest)
+        return JSONObject()
+            .put("status", "scanner_opened")
+            .put("mode", rawMode)
+            .put("destination", dest) to label
+    }
+
+    private suspend fun handleOrchestrateDynamicWorkout(args: JSONObject): Pair<JSONObject, String?> {
+        val focus = args.optString("focus", "Full Body").trim().ifBlank { "Full Body" }
+        val duration = args.optInt("duration_minutes", 45).coerceIn(20, 120)
+        val equipment = args.optString("equipment", "Full Gym").trim().ifBlank { "Full Gym" }
+        val condition = args.optString("condition_note", "").trim()
+        val saveTemplate = args.optBoolean("save_to_today_schedule", true)
+
+        val sessions = app.gymRepository.sessions.first()
+        val allSets = app.database.gymDao().getAllSetsSnapshot()
+        val todayIso = LocalDate.now(ZoneId.systemDefault()).toString()
+        val todayHealth = app.database.gymDao().getDailyHealthByDate(todayIso)
+        val latestBody = app.gymRepository.bodyMetrics.first().firstOrNull()
+
+        val athleteCtx = DynamicWorkoutCoach.buildAthleteContext(
+            recentSessions = sessions,
+            allSets = allSets,
+            todayHealth = todayHealth,
+            latestBody = latestBody
+        )
+
+        val gKey = app.preferences.geminiApiKey.value
+        val orKey = app.preferences.openRouterApiKey.value
+        val plan = if (gKey.isNotBlank() || orKey.isNotBlank()) {
+            GeminiClient.generateDynamicWorkout(
+                apiKey = gKey,
+                focus = focus,
+                durationMinutes = duration,
+                equipment = equipment,
+                conditionNote = condition,
+                athleteHistoryContext = athleteCtx,
+                provider = app.preferences.aiProvider.value,
+                openRouterApiKey = orKey,
+                openRouterModel = app.preferences.openRouterModel.value
+            ).getOrElse {
+                DynamicWorkoutCoach.buildLocalSmartPlan(focus, duration, equipment, condition, sessions, allSets, todayHealth)
+            }
+        } else {
+            DynamicWorkoutCoach.buildLocalSmartPlan(focus, duration, equipment, condition, sessions, allSets, todayHealth)
+        }
+
+        if (saveTemplate) {
+            val todayDow = LocalDate.now(ZoneId.systemDefault()).dayOfWeek.value
+            val items = plan.exercises.map { ex ->
+                TemplateExerciseItem(
+                    name = ex.name,
+                    targetSets = ex.sets,
+                    targetReps = ex.targetReps
+                )
+            }
+            app.gymRepository.saveTemplate(
+                existingId = null,
+                name = plan.routineTitle,
+                scheduledDays = setOf(todayDow),
+                exercises = items
+            )
+        }
+
+        val exArr = JSONArray()
+        plan.exercises.forEach { ex ->
+            exArr.put(
+                JSONObject()
+                    .put("name", ex.name)
+                    .put("sets", ex.sets)
+                    .put("reps", ex.targetReps)
+                    .put("weight_kg", ex.recommendedWeightKg)
+                    .put("cue", ex.coachingCue)
+            )
+        }
+        return JSONObject()
+            .put("status", "ok")
+            .put("routine_title", plan.routineTitle)
+            .put("coach_summary", plan.coachSummary)
+            .put("saved_to_gym_schedule", saveTemplate)
+            .put("exercises", exArr) to "Program Gym: ${plan.routineTitle} (${plan.exercises.size} gerakan)"
     }
 }

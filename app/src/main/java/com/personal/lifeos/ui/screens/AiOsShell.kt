@@ -31,11 +31,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -74,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.personal.lifeos.ai.AssistantMemoryType
 import com.personal.lifeos.ai.PersonalAssistantMemory
+import com.personal.lifeos.ai.ScanDocMode
 import com.personal.lifeos.ui.AiAssistantViewModel
 import com.personal.lifeos.ui.AiUiState
 import com.personal.lifeos.ui.components.CleanCard
@@ -90,6 +94,7 @@ fun AiOsShell(
     aiState: AiUiState,
     aiViewModel: AiAssistantViewModel,
     onOpenScanner: () -> Unit,
+    onOpenScannerWithMode: (ScanDocMode) -> Unit = { onOpenScanner() },
     onExitAiOs: () -> Unit
 ) {
     var aiTab by rememberSaveable { mutableIntStateOf(0) } // 0=Agent, 1=Otak Sistem, 2=Misi & Otomasi
@@ -188,7 +193,8 @@ fun AiOsShell(
                     onSendPrompt = aiViewModel::sendUserPrompt,
                     onApproveAction = aiViewModel::approvePendingAction,
                     onRejectAction = aiViewModel::rejectPendingAction,
-                    onOpenScanner = onOpenScanner
+                    onOpenScanner = onOpenScanner,
+                    onOpenScannerWithMode = onOpenScannerWithMode
                 )
                 1 -> AiSystemBrainTab(
                     aiState = aiState,
@@ -264,13 +270,15 @@ fun AiOsShell(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AiAgentConsoleTab(
     aiState: AiUiState,
     onSendPrompt: (String) -> Unit,
     onApproveAction: () -> Unit,
     onRejectAction: () -> Unit,
-    onOpenScanner: () -> Unit
+    onOpenScanner: () -> Unit,
+    onOpenScannerWithMode: (ScanDocMode) -> Unit
 ) {
     val context = LocalContext.current
     var draft by remember { mutableStateOf("") }
@@ -331,13 +339,13 @@ private fun AiAgentConsoleTab(
                 item(key = "ai_os_welcome") {
                     CleanCard(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = "Pusat Kendali AI Life OS",
+                            text = "Orchestrator Utama Life OS AI",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Didukung Google Gemini + Google Search. Saya menguasai seluruh sistem Anda (Keuangan, Antrean Konfirmasi, Gym/Watch Fit 4, Work OS, JDIH, Data Pegawai, Notion, Google Calendar, & Quantum Shield VPN) dan terus mempelajari pola kebiasaan Anda.",
+                            text = "Digerakkan oleh OpenRouter Dual-Lane (SSE Streaming + Hybrid AI OCR) & Instant Local Engine (<100ms). Mengorkestrasi Keuangan, Antrean Konfirmasi, Work OS (JDIH, Pegawai, Notion, GCal), Gym Dinamis, & Quantum Shield dengan Guardrail Otonom Berjenjang.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -428,18 +436,44 @@ private fun AiAgentConsoleTab(
             }
         }
 
-        // Input Bar: Scan + Voice + Text + Send
+        // Pintasan Cepat Hybrid AI OCR + Input Bar: Scan + Voice + Text + Send
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(onClick = onOpenScanner) {
-                    Icon(Icons.Outlined.DocumentScanner, contentDescription = "Scan Struk / Huawei Health")
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onOpenScannerWithMode(ScanDocMode.AUTO_RECEIPT_HEALTH) },
+                        leadingIcon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Scan Struk", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { onOpenScannerWithMode(ScanDocMode.ID_CARD) },
+                        leadingIcon = { Icon(Icons.Outlined.Badge, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Scan ID Card", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { onOpenScannerWithMode(ScanDocMode.BANK_CARD) },
+                        leadingIcon = { Icon(Icons.Outlined.CreditCard, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Scan ATM", style = MaterialTheme.typography.labelSmall) }
+                    )
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(onClick = onOpenScanner) {
+                        Icon(Icons.Outlined.DocumentScanner, contentDescription = "Hybrid AI OCR Scanner")
+                    }
                 IconButton(
                     onClick = {
                         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -471,6 +505,7 @@ private fun AiAgentConsoleTab(
                     }
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Kirim")
+                }
                 }
             }
         }
@@ -626,14 +661,19 @@ private fun AiPlaybooksTab(
             "Jalankan scan email bank IMAP sekarang, lanjutkan sinkronisasi Notion Work OS, dan sinkronisasi Supabase Cloud lalu laporkan hasilnya."
         ),
         Triple(
+            "Orkestrasi Jadwal Kerja + Gym Dinamis",
+            "Cek bentrok agenda Google Calendar hari ini, evaluasi recovery tidur Watch Fit 4, lalu susun & jadwalkan latihan gym sore.",
+            "Cek agenda Google Calendar saya hari ini, lihat skor tidur & recovery Watch Fit 4, lalu susun dan simpan jadwal latihan gym dinamis 45 menit yang paling pas untuk sore ini."
+        ),
+        Triple(
             "Cek JDIH & Rekap Data Pegawai",
             "Tampilkan ringkasan dokumen JDIH yang berlaku dan statistik Data Pegawai per Kel Uker & Kategori.",
             "Berikan ringkasan katalog dokumen JDIH yang tersimpan beserta rekap jumlah Data Pegawai di Work OS."
         ),
         Triple(
-            "Riset Cepat Internet (Google Search)",
-            "Gunakan Google Search real-time untuk mencari berita atau informasi terbaru hari ini.",
-            "Gunakan Google Search untuk merangkum 3 berita ekonomi dan teknologi terpenting di Indonesia hari ini."
+            "Riset Cepat Internet (OpenRouter Web)",
+            "Cari berita atau informasi terbaru hari ini lewat pencarian web real-time OpenRouter.",
+            "Cari di internet dan rangkum 3 perkembangan ekonomi serta teknologi terpenting di Indonesia minggu ini."
         )
     )
 

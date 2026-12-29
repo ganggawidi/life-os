@@ -344,8 +344,11 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(aiNavDest) {
                     val dest = aiNavDest ?: return@LaunchedEffect
-                    isAiOsModeActive = false
                     showAiDotSheet = false
+                    val isScannerDest = dest in setOf("SCANNER", "SCANNER_ID_CARD", "SCANNER_BANK_CARD")
+                    if (!isScannerDest) {
+                        isAiOsModeActive = false
+                    }
                     when (dest) {
                         "DASHBOARD" -> {
                             showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
@@ -354,6 +357,12 @@ class MainActivity : ComponentActivity() {
                         "FINANCE" -> {
                             showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
                             selectedTab = 1
+                            financeSubTab = 0
+                        }
+                        "FINANCE_WALLETS" -> {
+                            showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
+                            selectedTab = 1
+                            financeSubTab = 1
                         }
                         "PRODUCTIVITY", "WORK_OS" -> {
                             showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
@@ -372,19 +381,31 @@ class MainActivity : ComponentActivity() {
                             showNfcPage = true
                         }
                         "SCANNER" -> {
-                            showSettingsPage = false; showAiPage = false; showVpnPage = false; showNfcPage = false
                             aiViewModel.clearScanState()
+                            aiViewModel.setScanMode(com.personal.lifeos.ai.ScanDocMode.AUTO_RECEIPT_HEALTH)
+                            showScannerSheet = true
+                        }
+                        "SCANNER_ID_CARD" -> {
+                            aiViewModel.clearScanState()
+                            aiViewModel.setScanMode(com.personal.lifeos.ai.ScanDocMode.ID_CARD)
+                            showScannerSheet = true
+                        }
+                        "SCANNER_BANK_CARD" -> {
+                            aiViewModel.clearScanState()
+                            aiViewModel.setScanMode(com.personal.lifeos.ai.ScanDocMode.BANK_CARD)
                             showScannerSheet = true
                         }
                         "SETTINGS" -> {
                             showAiPage = false; showVpnPage = false; showNfcPage = false
                             showSettingsPage = true
                         }
-                        "VAULT" -> {
+                        "VAULT", "DOMPET_ID" -> {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                 val p = appInstance.preferences
+                                val initTab = if (dest == "DOMPET_ID") 1 else 0
                                 startActivity(
                                     Intent(this@MainActivity, com.personal.lifeos.vault.VaultActivity::class.java)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, initTab)
                                         .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, finState.themeMode.name)
                                         .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p.getSupabaseUrl())
                                         .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p.getSupabaseAnonKey())
@@ -511,6 +532,11 @@ class MainActivity : ComponentActivity() {
                         aiViewModel = aiViewModel,
                         onOpenScanner = {
                             aiViewModel.clearScanState()
+                            showScannerSheet = true
+                        },
+                        onOpenScannerWithMode = { mode ->
+                            aiViewModel.clearScanState()
+                            aiViewModel.setScanMode(mode)
                             showScannerSheet = true
                         },
                         onExitAiOs = { isAiOsModeActive = false }
