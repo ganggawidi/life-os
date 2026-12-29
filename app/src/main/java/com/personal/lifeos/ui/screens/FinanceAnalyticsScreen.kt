@@ -310,7 +310,8 @@ fun FinanceAnalyticsScreen(
                 recentHistory = emptyList(),
                 provider = app?.preferences?.aiProvider?.value ?: "AUTO",
                 openRouterApiKey = orKey,
-                openRouterModel = app?.preferences?.openRouterModel?.value ?: "openrouter/free",
+                openRouterModel = app?.preferences?.openRouterModel?.value ?: com.personal.lifeos.ai.OpenRouterClient.DEFAULT_AGENT_MODEL,
+                onPartialText = { partial -> aiAnalysisText = partial },
                 toolExecutor = { _, _ -> org.json.JSONObject().put("status", "readonly") to null }
             )
             isAnalyzingAi = false

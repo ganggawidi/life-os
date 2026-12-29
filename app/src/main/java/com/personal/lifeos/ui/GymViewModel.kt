@@ -586,6 +586,9 @@ class GymViewModel(
         viewModelScope.launch {
             val st = uiState.value
             val apiKey = prefs.geminiApiKey.value
+            val orKey = prefs.openRouterApiKey.value
+            val provider = prefs.aiProvider.value
+            val orModel = prefs.openRouterModel.value
             val contextStr = DynamicWorkoutCoach.buildAthleteContext(
                 recentSessions = st.sessions,
                 allSets = st.allSets,
@@ -593,14 +596,17 @@ class GymViewModel(
                 latestBody = st.bodyMetrics.firstOrNull()
             )
 
-            val aiAttempt = if (apiKey.isNotBlank()) {
+            val aiAttempt = if (apiKey.isNotBlank() || orKey.isNotBlank()) {
                 GeminiClient.generateDynamicWorkout(
                     apiKey = apiKey,
                     focus = focus,
                     durationMinutes = durationMinutes,
                     equipment = equipment,
                     conditionNote = conditionNote,
-                    athleteHistoryContext = contextStr
+                    athleteHistoryContext = contextStr,
+                    provider = provider,
+                    openRouterApiKey = orKey,
+                    openRouterModel = orModel
                 )
             } else {
                 Result.failure(IllegalStateException("Offline / tanpa API Key"))

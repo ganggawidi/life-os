@@ -332,7 +332,7 @@ class AppPreferences(context: Context) {
         _aiDeepReasoningMode.value = enabled
     }
 
-    // OpenRouter AI Provider & Model Config (Gratis :free maupun berbayar mulai $5)
+    // OpenRouter AI Provider & Dual-Lane Model Config (Agent/Text + Vision/OCR)
     private val _aiProvider = MutableStateFlow(prefs.getString("ai_provider", "AUTO").orEmpty().ifBlank { "AUTO" })
     val aiProvider: StateFlow<String> = _aiProvider.asStateFlow()
 
@@ -340,9 +340,18 @@ class AppPreferences(context: Context) {
     val openRouterApiKey: StateFlow<String> = _openRouterApiKey.asStateFlow()
 
     private val _openRouterModel = MutableStateFlow(
-        prefs.getString("openrouter_model", "openrouter/free").orEmpty().ifBlank { "openrouter/free" }
+        prefs.getString("openrouter_model", com.personal.lifeos.ai.OpenRouterClient.DEFAULT_AGENT_MODEL)
+            .orEmpty()
+            .ifBlank { com.personal.lifeos.ai.OpenRouterClient.DEFAULT_AGENT_MODEL }
     )
     val openRouterModel: StateFlow<String> = _openRouterModel.asStateFlow()
+
+    private val _openRouterVisionModel = MutableStateFlow(
+        prefs.getString("openrouter_vision_model", com.personal.lifeos.ai.OpenRouterClient.DEFAULT_VISION_MODEL)
+            .orEmpty()
+            .ifBlank { com.personal.lifeos.ai.OpenRouterClient.DEFAULT_VISION_MODEL }
+    )
+    val openRouterVisionModel: StateFlow<String> = _openRouterVisionModel.asStateFlow()
 
     fun setAiProvider(provider: String) {
         val clean = provider.trim().uppercase().takeIf { it in setOf("AUTO", "OPENROUTER", "GEMINI") } ?: "AUTO"
@@ -354,16 +363,22 @@ class AppPreferences(context: Context) {
         val clean = key.trim()
         prefs.edit().putString("openrouter_api_key", clean).apply()
         _openRouterApiKey.value = clean
-        // Jika baru isi OpenRouter dan Gemini key masih kosong, otomatis arahkan ke AUTO/OPENROUTER
-        if (clean.isNotBlank() && _geminiApiKey.value.isBlank() && _aiProvider.value == "GEMINI") {
-            setAiProvider("AUTO")
+        // Jika baru isi OpenRouter dan Gemini key masih kosong, otomatis arahkan ke OPENROUTER
+        if (clean.isNotBlank() && _geminiApiKey.value.isBlank()) {
+            setAiProvider("OPENROUTER")
         }
     }
 
     fun setOpenRouterModel(model: String) {
-        val clean = model.trim().ifBlank { "openrouter/free" }
+        val clean = model.trim().ifBlank { com.personal.lifeos.ai.OpenRouterClient.DEFAULT_AGENT_MODEL }
         prefs.edit().putString("openrouter_model", clean).apply()
         _openRouterModel.value = clean
+    }
+
+    fun setOpenRouterVisionModel(model: String) {
+        val clean = model.trim().ifBlank { com.personal.lifeos.ai.OpenRouterClient.DEFAULT_VISION_MODEL }
+        prefs.edit().putString("openrouter_vision_model", clean).apply()
+        _openRouterVisionModel.value = clean
     }
 
     fun setAiDotEnabled(enabled: Boolean) {

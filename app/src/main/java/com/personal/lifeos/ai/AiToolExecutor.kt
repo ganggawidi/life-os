@@ -1147,10 +1147,16 @@ class AiToolExecutor(private val app: LifeOsApp) {
         val q = args.optString("query", "").trim()
         if (q.isBlank()) return JSONObject().put("error", "Query pencarian kosong.") to null
         val apiKey = app.preferences.geminiApiKey.value
-        val res = GeminiClient.searchWebWithGoogleGrounding(apiKey, q)
+        val res = GeminiClient.searchWebWithGoogleGrounding(
+            apiKey = apiKey,
+            query = q,
+            provider = app.preferences.aiProvider.value,
+            openRouterApiKey = app.preferences.openRouterApiKey.value,
+            openRouterModel = app.preferences.openRouterModel.value
+        )
         return res.fold(
-            onSuccess = { txt -> JSONObject().put("status", "ok").put("result", txt) to "Google Search: ${q.take(32)}" },
-            onFailure = { err -> JSONObject().put("error", err.message ?: "Gagal pencarian Google.") to null }
+            onSuccess = { txt -> JSONObject().put("status", "ok").put("result", txt) to "Web Search: ${q.take(32)}" },
+            onFailure = { err -> JSONObject().put("error", err.message ?: "Gagal pencarian web.") to null }
         )
     }
 

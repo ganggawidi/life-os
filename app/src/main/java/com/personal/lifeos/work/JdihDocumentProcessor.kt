@@ -61,7 +61,10 @@ object JdihDocumentProcessor {
     suspend fun extractTextFromUri(
         context: Context,
         uri: Uri,
-        geminiApiKey: String
+        geminiApiKey: String,
+        provider: String = "AUTO",
+        openRouterApiKey: String = "",
+        openRouterVisionModel: String = com.personal.lifeos.ai.OpenRouterClient.DEFAULT_VISION_MODEL
     ): Result<ExtractedJdihFile> = withContext(Dispatchers.IO) {
         runCatching {
             val fileName = resolveFileName(context, uri)
@@ -75,11 +78,24 @@ object JdihDocumentProcessor {
                     extractDocxText(rawBytes)
 
                 lowerName.endsWith(".pdf") || mime.contains("pdf") ->
-                    extractPdfTextWithOcrFallback(context, rawBytes, geminiApiKey)
+                    extractPdfTextWithOcrFallback(
+                        context = context,
+                        pdfBytes = rawBytes,
+                        geminiApiKey = geminiApiKey,
+                        provider = provider,
+                        openRouterApiKey = openRouterApiKey,
+                        openRouterVisionModel = openRouterVisionModel
+                    )
 
                 mime.startsWith("image/") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") -> {
                     val b64 = GeminiClient.compressUriToBase64Jpeg(context, uri, maxDim = 1400).getOrThrow()
-                    ocrBase64ImagesWithGemini(geminiApiKey, listOf(b64))
+                    ocrBase64Images(
+                        geminiApiKey = geminiApiKey,
+                        provider = provider,
+                        openRouterApiKey = openRouterApiKey,
+                        openRouterVisionModel = openRouterVisionModel,
+                        base64Jpegs = listOf(b64)
+                    )
                 }
 
                 else -> String(rawBytes, StandardCharsets.UTF_8)
@@ -88,7 +104,7 @@ object JdihDocumentProcessor {
             }
 
             require(text.isNotBlank()) {
-                "Teks dokumen belum terbaca. Jika file berupa PDF hasil scan, pastikan Gemini API Key sudah aktif untuk OCR otomatis."
+                "Teks dokumen belum terbaca. Jika file berupa PDF hasil scan/foto, pastikan OpenRouter API Key (atau Gemini API Key) sudah aktif untuk OCR otomatis."
             }
 
             val cleanTitle = fileName
@@ -130,20 +146,30 @@ object JdihDocumentProcessor {
         return sb.toString().replace(Regex("\\n{3,}"), "\n\n").trim()
     }
 
-    private fun extractPdfTextWithOcrFallback(
+    private suspend fun extractPdfTextWithOcrFallback(
         context: Context,
         pdfBytes: ByteArray,
-        geminiApiKey: String
+        geminiApiKey: String,
+        provider: String,
+        openRouterApiKey: String,
+        openRouterVisionModel: String
     ): String {
-        // Render halaman PDF via Android PdfRenderer lalu transkripsi akurat lewat Gemini Flash Vision
-        // (Mendukung baik PDF teks digital dengan encoding font kustom maupun PDF hasil scan peraturan!)
+        // Render halaman PDF via Android PdfRenderer lalu transkripsi akurat lewat OpenRouter Vision / Gemini Vision
         val tempFile = File(context.cacheDir, "jdih_tmp_${System.currentTimeMillis()}.pdf")
         try {
             tempFile.writeBytes(pdfBytes)
-            if (geminiApiKey.isNotBlank()) {
+            if (geminiApiKey.isNotBlank() || openRouterApiKey.isNotBlank()) {
                 val pageImages = renderPdfPagesToBase64(tempFile, maxPages = 10)
                 if (pageImages.isNotEmpty()) {
-                    val ocr = runCatching { ocrBase64ImagesWithGemini(geminiApiKey, pageImages) }.getOrNull()
+                    val ocr = runCatching {
+                        ocrBase64Images(
+                            geminiApiKey = geminiApiKey,
+                            provider = provider,
+                            openRouterApiKey = openRouterApiKey,
+                            openRouterVisionModel = openRouterVisionModel,
+                            base64Jpegs = pageImages
+                        )
+                    }.getOrNull()
                     if (!ocr.isNullOrBlank()) return ocr
                 }
             }
@@ -177,6 +203,43 @@ object JdihDocumentProcessor {
             }
         }
         return images
+    }
+
+    private suspend fun ocrBase64Images(
+        geminiApiKey: String,
+        provider: String,
+        openRouterApiKey: String,
+        openRouterVisionModel: String,
+        base64Jpegs: List<String>
+    ): String {
+        val hasGemini = geminiApiKey.isNotBlank()
+        val hasOpenRouter = openRouterApiKey.isNotBlank()
+        val mode = provider.trim().uppercase()
+        val ocrPrompt = "Salin seluruh isi teks dokumen peraturan/hukum berikut secara lengkap, rapi, dan setia sesuai aslinya (pertahankan judul, nomor peraturan, BAB, Pasal, dan Ayat). Jangan meringkas."
+
+        if (mode == "OPENROUTER" || (mode == "AUTO" && !hasGemini && hasOpenRouter)) {
+            return com.personal.lifeos.ai.OpenRouterClient.analyzeImagesWithOpenRouter(
+                apiKey = openRouterApiKey,
+                modelId = openRouterVisionModel,
+                prompt = ocrPrompt,
+                base64Jpegs = base64Jpegs,
+                jsonMode = false,
+                maxTokens = 4096
+            ).getOrThrow()
+        }
+
+        val geminiRes = runCatching { ocrBase64ImagesWithGemini(geminiApiKey, base64Jpegs) }
+        if (geminiRes.isFailure && mode == "AUTO" && hasOpenRouter) {
+            return com.personal.lifeos.ai.OpenRouterClient.analyzeImagesWithOpenRouter(
+                apiKey = openRouterApiKey,
+                modelId = openRouterVisionModel,
+                prompt = ocrPrompt,
+                base64Jpegs = base64Jpegs,
+                jsonMode = false,
+                maxTokens = 4096
+            ).getOrThrow()
+        }
+        return geminiRes.getOrThrow()
     }
 
     private fun ocrBase64ImagesWithGemini(apiKey: String, base64Jpegs: List<String>): String {

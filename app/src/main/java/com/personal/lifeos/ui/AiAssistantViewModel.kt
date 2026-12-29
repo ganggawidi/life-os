@@ -285,13 +285,22 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
         transient.value = transient.value.copy(isScanning = true, scanResult = null, scanError = null)
         viewModelScope.launch {
             val apiKey = app.preferences.geminiApiKey.value
+            val provider = app.preferences.aiProvider.value
+            val openRouterKey = app.preferences.openRouterApiKey.value
+            val openRouterVisionModel = app.preferences.openRouterVisionModel.value
             val compressed = GeminiClient.compressUriToBase64Jpeg(context, uri)
             compressed.onFailure { err ->
                 transient.value = transient.value.copy(isScanning = false, scanError = err.message)
                 return@launch
             }
             val b64 = compressed.getOrThrow()
-            val analyzed = GeminiClient.analyzeSmartImage(apiKey, b64)
+            val analyzed = GeminiClient.analyzeSmartImage(
+                apiKey = apiKey,
+                imageBase64 = b64,
+                provider = provider,
+                openRouterApiKey = openRouterKey,
+                openRouterVisionModel = openRouterVisionModel
+            )
             analyzed.onSuccess { res ->
                 transient.value = transient.value.copy(isScanning = false, scanResult = res, scanError = null)
             }.onFailure { err ->

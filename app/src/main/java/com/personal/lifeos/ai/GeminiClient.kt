@@ -119,60 +119,79 @@ object GeminiClient {
 
     suspend fun analyzeSmartImage(
         apiKey: String,
-        imageBase64: String
+        imageBase64: String,
+        provider: String = "AUTO",
+        openRouterApiKey: String = "",
+        openRouterVisionModel: String = OpenRouterClient.DEFAULT_VISION_MODEL
     ): Result<SmartScanResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (apiKey.isBlank()) {
-                throw IllegalStateException("Masukkan Gemini API Key gratis di menu Sistem terlebih dahulu.")
+        val hasGemini = apiKey.isNotBlank()
+        val hasOpenRouter = openRouterApiKey.isNotBlank()
+        val mode = provider.trim().uppercase()
+
+        if (!hasGemini && !hasOpenRouter) {
+            return@withContext Result.failure(
+                IllegalStateException("Masukkan OpenRouter API Key atau Gemini API Key di Pengaturan -> Sistem & Pembaruan terlebih dahulu.")
+            )
+        }
+
+        val prompt = """
+            Analisis gambar ini. Ada 3 kemungkinan jenis gambar:
+            1. "RECEIPT" = struk belanja fisik ATAU bukti transfer/QRIS bank/e-wallet Indonesia (myBCA, BRImo, OVO, GoPay, DANA, Jago, SeaBank, wondr).
+            2. "HUAWEI_WORKOUT" = screenshot ringkasan 1 sesi olahraga/latihan dari Huawei Health / Watch Fit 4.
+            3. "HUAWEI_DASHBOARD" = screenshot beranda/kartu kesehatan harian Huawei Health (berisi Langkah, Tidur/Sleep, Detak Jantung/HR, SpO2, Stres, Jarak, atau Berat Badan).
+
+            Kembalikan HANYA JSON valid dengan skema persis berikut:
+            Jika RECEIPT:
+            {
+              "kind": "RECEIPT",
+              "merchant": "keterangan pembelian singkat (misal: Sarapan Soto, Kopi Susu, Bensin Pertamax, Tagihan Listrik)",
+              "total_amount": 50000,
+              "wallet_id": "pilih satu: mybca, brimo, jago, seabank, wondr, gopay, ovo, dana, cash",
+              "category_id": "pilih satu: cat_food, cat_transport, cat_bills, cat_laundry, cat_personal_care, cat_health",
+              "note": "ringkasan singkat item/toko opsional",
+              "items": [
+                {"name": "nama barang", "qty": 1, "unit_price": 25000, "subtotal": 25000}
+              ]
             }
+            Jika HUAWEI_WORKOUT:
+            {
+              "kind": "HUAWEI_WORKOUT",
+              "title": "misal: Latihan Beban atau Lari Pagi",
+              "sport_type": "WeightTraining / Run / Walk / Ride / Swim / HIIT / Workout",
+              "duration_minutes": 45,
+              "calories_kcal": 320,
+              "distance_km": 0.0,
+              "avg_hr_bpm": 135,
+              "max_hr_bpm": 168
+            }
+            Jika HUAWEI_DASHBOARD:
+            {
+              "kind": "HUAWEI_DASHBOARD",
+              "steps": 6500,
+              "calories_kcal": 240,
+              "distance_km": 4.5,
+              "sleep_minutes": 435,
+              "sleep_score": 82,
+              "resting_hr_bpm": 62,
+              "avg_hr_bpm": 75,
+              "spo2_percent": 98,
+              "stress_score": 34,
+              "weight_kg": 70.5
+            }
+            Catatan: isi 0 atau null pada field HUAWEI_DASHBOARD yang tidak terlihat di gambar. Untuk tidur "7 jam 15 mnt" konversi ke sleep_minutes = 435.
+        """.trimIndent()
 
-            val prompt = """
-                Analisis gambar ini. Ada 3 kemungkinan jenis gambar:
-                1. "RECEIPT" = struk belanja fisik ATAU bukti transfer/QRIS bank/e-wallet Indonesia (myBCA, BRImo, OVO, GoPay, DANA, Jago, SeaBank, wondr).
-                2. "HUAWEI_WORKOUT" = screenshot ringkasan 1 sesi olahraga/latihan dari Huawei Health / Watch Fit 4.
-                3. "HUAWEI_DASHBOARD" = screenshot beranda/kartu kesehatan harian Huawei Health (berisi Langkah, Tidur/Sleep, Detak Jantung/HR, SpO2, Stres, Jarak, atau Berat Badan).
+        if (mode == "OPENROUTER" || (mode == "AUTO" && !hasGemini && hasOpenRouter)) {
+            return@withContext OpenRouterClient.analyzeImagesWithOpenRouter(
+                apiKey = openRouterApiKey,
+                modelId = openRouterVisionModel,
+                prompt = prompt,
+                base64Jpegs = listOf(imageBase64),
+                jsonMode = true
+            ).mapCatching { text -> parseSmartScanJson(text) }
+        }
 
-                Kembalikan HANYA JSON valid dengan skema persis berikut:
-                Jika RECEIPT:
-                {
-                  "kind": "RECEIPT",
-                  "merchant": "nama toko atau penerima",
-                  "total_amount": 50000,
-                  "wallet_id": "pilih satu: mybca, brimo, jago, seabank, wondr, gopay, ovo, dana, cash",
-                  "category_id": "pilih satu: cat_food, cat_transport, cat_bills, cat_shopping, cat_laundry, cat_personal_care, cat_health, cat_entertainment, cat_other",
-                  "note": "ringkasan singkat opsional",
-                  "items": [
-                    {"name": "nama barang", "qty": 1, "unit_price": 25000, "subtotal": 25000}
-                  ]
-                }
-                Jika HUAWEI_WORKOUT:
-                {
-                  "kind": "HUAWEI_WORKOUT",
-                  "title": "misal: Latihan Beban atau Lari Pagi",
-                  "sport_type": "WeightTraining / Run / Walk / Ride / Swim / HIIT / Workout",
-                  "duration_minutes": 45,
-                  "calories_kcal": 320,
-                  "distance_km": 0.0,
-                  "avg_hr_bpm": 135,
-                  "max_hr_bpm": 168
-                }
-                Jika HUAWEI_DASHBOARD:
-                {
-                  "kind": "HUAWEI_DASHBOARD",
-                  "steps": 6500,
-                  "calories_kcal": 240,
-                  "distance_km": 4.5,
-                  "sleep_minutes": 435,
-                  "sleep_score": 82,
-                  "resting_hr_bpm": 62,
-                  "avg_hr_bpm": 75,
-                  "spo2_percent": 98,
-                  "stress_score": 34,
-                  "weight_kg": 70.5
-                }
-                Catatan: isi 0 atau null pada field HUAWEI_DASHBOARD yang tidak terlihat di gambar. Untuk tidur "7 jam 15 mnt" konversi ke sleep_minutes = 435.
-            """.trimIndent()
-
+        val geminiAttempt = runCatching {
             val reqBody = JSONObject()
                 .put(
                     "contents",
@@ -203,6 +222,17 @@ object GeminiClient {
             val text = extractFirstText(responseJson)
             parseSmartScanJson(text)
         }
+
+        if (geminiAttempt.isFailure && mode == "AUTO" && hasOpenRouter) {
+            return@withContext OpenRouterClient.analyzeImagesWithOpenRouter(
+                apiKey = openRouterApiKey,
+                modelId = openRouterVisionModel,
+                prompt = prompt,
+                base64Jpegs = listOf(imageBase64),
+                jsonMode = true
+            ).mapCatching { text -> parseSmartScanJson(text) }
+        }
+        geminiAttempt
     }
 
     private fun extractFirstJsonObject(raw: String): JSONObject {
@@ -320,69 +350,53 @@ object GeminiClient {
         durationMinutes: Int,
         equipment: String,
         conditionNote: String,
-        athleteHistoryContext: String
+        athleteHistoryContext: String,
+        provider: String = "AUTO",
+        openRouterApiKey: String = "",
+        openRouterModel: String = OpenRouterClient.DEFAULT_AGENT_MODEL
     ): Result<DynamicWorkoutPlan> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (apiKey.isBlank()) {
-                throw IllegalStateException("API Key kosong")
-            }
-            val prompt = """
-                Kamu adalah Pelatih Strength & Conditioning pribadi. Susun materi latihan gym DINAMIS untuk hari ini berdasarkan data nyata pengguna:
-                - Fokus permintaan: $focus
-                - Durasi target: $durationMinutes menit
-                - Peralatan tersedia: $equipment
-                - Catatan kondisi fisik hari ini: ${conditionNote.ifBlank { "Normal / siap latihan" }}
-                $athleteHistoryContext
+        val hasGemini = apiKey.isNotBlank()
+        val hasOpenRouter = openRouterApiKey.isNotBlank()
+        val mode = provider.trim().uppercase()
 
-                Aturan pelatih:
-                1. Pilih variasi gerakan yang segar, efektif, dan sesuai peralatan ($equipment). Hindari mengulang persis sesi kemarin kecuali diminta.
-                2. Terapkan Progressive Overload dari histori beban pengguna (naikkan 1.25-2.5 kg atau tambah 1-2 repetisi jika sesi lalu kuat; turunkan 10% jika kurang tidur / stres tinggi / ada keluhan pegal). Untuk latihan bodyweight isi recommended_weight_kg = 0.
-                3. Jumlah gerakan sesuaikan durasi (30 mnt = 3-4 gerakan, 45 mnt = 4-5 gerakan, 60 mnt = 5-6 gerakan).
+        if (!hasGemini && !hasOpenRouter) {
+            return@withContext Result.failure(IllegalStateException("API Key kosong"))
+        }
 
-                Kembalikan HANYA JSON valid:
+        val prompt = """
+            Kamu adalah Pelatih Strength & Conditioning pribadi. Susun materi latihan gym DINAMIS untuk hari ini berdasarkan data nyata pengguna:
+            - Fokus permintaan: $focus
+            - Durasi target: $durationMinutes menit
+            - Peralatan tersedia: $equipment
+            - Catatan kondisi fisik hari ini: ${conditionNote.ifBlank { "Normal / siap latihan" }}
+            $athleteHistoryContext
+
+            Aturan pelatih:
+            1. Pilih variasi gerakan yang segar, efektif, dan sesuai peralatan ($equipment). Hindari mengulang persis sesi kemarin kecuali diminta.
+            2. Terapkan Progressive Overload dari histori beban pengguna (naikkan 1.25-2.5 kg atau tambah 1-2 repetisi jika sesi lalu kuat; turunkan 10% jika kurang tidur / stres tinggi / ada keluhan pegal). Untuk latihan bodyweight isi recommended_weight_kg = 0.
+            3. Jumlah gerakan sesuaikan durasi (30 mnt = 3-4 gerakan, 45 mnt = 4-5 gerakan, 60 mnt = 5-6 gerakan).
+
+            Kembalikan HANYA JSON valid:
+            {
+              "routine_title": "Judul Sesi Dinamis",
+              "coach_summary": "1-2 kalimat alasan pemilihan menu & penyesuaian recovery hari ini",
+              "estimated_minutes": $durationMinutes,
+              "default_rest_seconds": 90,
+              "exercises": [
                 {
-                  "routine_title": "Judul Sesi Dinamis",
-                  "coach_summary": "1-2 kalimat alasan pemilihan menu & penyesuaian recovery hari ini",
-                  "estimated_minutes": $durationMinutes,
-                  "default_rest_seconds": 90,
-                  "exercises": [
-                    {
-                      "name": "Nama Gerakan",
-                      "sets": 3,
-                      "target_reps": "8-10",
-                      "recommended_weight_kg": 42.5,
-                      "rest_seconds": 90,
-                      "coaching_cue": "Tips teknik singkat 1 baris"
-                    }
-                  ]
+                  "name": "Nama Gerakan",
+                  "sets": 3,
+                  "target_reps": "8-10",
+                  "recommended_weight_kg": 42.5,
+                  "rest_seconds": 90,
+                  "coaching_cue": "Tips teknik singkat 1 baris"
                 }
-            """.trimIndent()
+              ]
+            }
+        """.trimIndent()
 
-            val reqBody = JSONObject()
-                .put(
-                    "contents",
-                    JSONArray().put(
-                        JSONObject().put("role", "user").put(
-                            "parts",
-                            JSONArray().put(JSONObject().put("text", prompt))
-                        )
-                    )
-                )
-                .put(
-                    "generationConfig",
-                    JSONObject()
-                        .put("responseMimeType", "application/json")
-                        .put("maxOutputTokens", 768)
-                )
-
-            val resp = postGenerateContent(apiKey, reqBody)
-            val raw = extractFirstText(resp)
-                .trim()
-                .removePrefix("```json")
-                .removePrefix("```")
-                .removeSuffix("```")
-                .trim()
-            val obj = JSONObject(raw)
+        fun parsePlan(rawText: String): DynamicWorkoutPlan {
+            val obj = extractFirstJsonObject(rawText)
             val arr = obj.optJSONArray("exercises") ?: JSONArray()
             val list = buildList {
                 for (i in 0 until arr.length()) {
@@ -402,7 +416,7 @@ object GeminiClient {
                 }
             }
             if (list.isEmpty()) throw IllegalStateException("Daftar gerakan kosong.")
-            DynamicWorkoutPlan(
+            return DynamicWorkoutPlan(
                 routineTitle = obj.optString("routine_title", "Sesi AI ($focus)").ifBlank { "Sesi AI ($focus)" },
                 coachSummary = obj.optString("coach_summary", "Disusun dinamis mengikuti riwayat beban & kondisi Anda."),
                 estimatedMinutes = obj.optInt("estimated_minutes", durationMinutes),
@@ -411,6 +425,46 @@ object GeminiClient {
                 isAiGenerated = true
             )
         }
+
+        if (mode == "OPENROUTER" || (mode == "AUTO" && !hasGemini && hasOpenRouter)) {
+            return@withContext OpenRouterClient.completeJson(
+                apiKey = openRouterApiKey,
+                modelId = openRouterModel,
+                prompt = prompt,
+                maxTokens = 1024
+            ).mapCatching(::parsePlan)
+        }
+
+        val geminiAttempt = runCatching {
+            val reqBody = JSONObject()
+                .put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject().put("role", "user").put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", prompt))
+                        )
+                    )
+                )
+                .put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("responseMimeType", "application/json")
+                        .put("maxOutputTokens", 768)
+                )
+            val resp = postGenerateContent(apiKey, reqBody)
+            parsePlan(extractFirstText(resp))
+        }
+
+        if (geminiAttempt.isFailure && mode == "AUTO" && hasOpenRouter) {
+            return@withContext OpenRouterClient.completeJson(
+                apiKey = openRouterApiKey,
+                modelId = openRouterModel,
+                prompt = prompt,
+                maxTokens = 1024
+            ).mapCatching(::parsePlan)
+        }
+        geminiAttempt
     }
 
     suspend fun chatWithTools(
@@ -467,6 +521,7 @@ object GeminiClient {
                 userMessage = userMessage,
                 recentHistory = recentHistory,
                 geminiTools = tools,
+                onPartialText = onPartialText,
                 onToolStep = onToolStep,
                 toolExecutor = toolExecutor
             )
@@ -560,6 +615,7 @@ object GeminiClient {
                 userMessage = userMessage,
                 recentHistory = recentHistory,
                 geminiTools = tools,
+                onPartialText = onPartialText,
                 onToolStep = onToolStep,
                 toolExecutor = toolExecutor
             )
@@ -599,11 +655,27 @@ object GeminiClient {
     }
 
     /**
-     * Pencarian web real-time menggunakan built-in Google Search Grounding pada Gemini API.
+     * Pencarian web real-time menggunakan OpenRouter Web Search atau Google Search Grounding Gemini.
      */
-    suspend fun searchWebWithGoogleGrounding(apiKey: String, query: String): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            require(apiKey.isNotBlank()) { "Gemini API Key belum diisi." }
+    suspend fun searchWebWithGoogleGrounding(
+        apiKey: String,
+        query: String,
+        provider: String = "AUTO",
+        openRouterApiKey: String = "",
+        openRouterModel: String = OpenRouterClient.DEFAULT_AGENT_MODEL
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val hasGemini = apiKey.isNotBlank()
+        val hasOpenRouter = openRouterApiKey.isNotBlank()
+        val mode = provider.trim().uppercase()
+
+        if (!hasGemini && !hasOpenRouter) {
+            return@withContext Result.failure(IllegalStateException("OpenRouter / Gemini API Key belum diisi."))
+        }
+        if (mode == "OPENROUTER" || (mode == "AUTO" && !hasGemini && hasOpenRouter)) {
+            return@withContext OpenRouterClient.searchWebOnline(openRouterApiKey, openRouterModel, query)
+        }
+
+        val geminiAttempt = runCatching {
             val reqBody = JSONObject()
                 .put(
                     "contents",
@@ -625,27 +697,58 @@ object GeminiClient {
             val resp = postGenerateContent(apiKey, reqBody, readTimeoutMs = 25_000)
             extractFirstText(resp).ifBlank { "Tidak ditemukan hasil pencarian web." }
         }
+        if (geminiAttempt.isFailure && mode == "AUTO" && hasOpenRouter) {
+            return@withContext OpenRouterClient.searchWebOnline(openRouterApiKey, openRouterModel, query)
+        }
+        geminiAttempt
     }
 
-    suspend fun summarizeBriefing(apiKey: String, rawStats: String): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+    suspend fun summarizeBriefing(
+        apiKey: String,
+        rawStats: String,
+        provider: String = "AUTO",
+        openRouterApiKey: String = "",
+        openRouterModel: String = OpenRouterClient.DEFAULT_AGENT_MODEL
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val hasGemini = apiKey.isNotBlank()
+        val hasOpenRouter = openRouterApiKey.isNotBlank()
+        val mode = provider.trim().uppercase()
+        val prompt = "Ringkas data pribadi berikut menjadi 2-3 kalimat briefing yang padat, jelas, dan membantu dalam Bahasa Indonesia (tanpa emoji):\n$rawStats"
+
+        if (!hasGemini && !hasOpenRouter) {
+            return@withContext Result.failure(IllegalStateException("API Key belum diisi."))
+        }
+        if (mode == "OPENROUTER" || (mode == "AUTO" && !hasGemini && hasOpenRouter)) {
+            return@withContext OpenRouterClient.completeText(
+                apiKey = openRouterApiKey,
+                modelId = openRouterModel,
+                prompt = prompt,
+                maxTokens = 320
+            )
+        }
+
+        val geminiAttempt = runCatching {
             val reqBody = JSONObject().put(
                 "contents",
                 JSONArray().put(
                     JSONObject().put("role", "user").put(
                         "parts",
-                        JSONArray().put(
-                            JSONObject().put(
-                                "text",
-                                "Ringkas data pribadi berikut menjadi 2-3 kalimat briefing yang padat, jelas, dan membantu dalam Bahasa Indonesia (tanpa emoji):\n$rawStats"
-                            )
-                        )
+                        JSONArray().put(JSONObject().put("text", prompt))
                     )
                 )
             )
             val resp = postGenerateContent(apiKey, reqBody)
             extractFirstText(resp)
         }
+        if (geminiAttempt.isFailure && mode == "AUTO" && hasOpenRouter) {
+            return@withContext OpenRouterClient.completeText(
+                apiKey = openRouterApiKey,
+                modelId = openRouterModel,
+                prompt = prompt,
+                maxTokens = 320
+            )
+        }
+        geminiAttempt
     }
 
     private fun postGenerateContent(

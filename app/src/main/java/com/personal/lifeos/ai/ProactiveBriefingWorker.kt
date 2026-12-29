@@ -89,8 +89,17 @@ class ProactiveBriefingWorker(
         }
 
         val apiKey = app.preferences.geminiApiKey.value
-        val finalMessage = if (apiKey.isNotBlank()) {
-            GeminiClient.summarizeBriefing(apiKey, rawPromptData).getOrElse { fallbackBody }
+        val orKey = app.preferences.openRouterApiKey.value
+        val provider = app.preferences.aiProvider.value
+        val orModel = app.preferences.openRouterModel.value
+        val finalMessage = if (apiKey.isNotBlank() || orKey.isNotBlank()) {
+            GeminiClient.summarizeBriefing(
+                apiKey = apiKey,
+                rawStats = rawPromptData,
+                provider = provider,
+                openRouterApiKey = orKey,
+                openRouterModel = orModel
+            ).getOrElse { fallbackBody }
         } else {
             fallbackBody
         }

@@ -166,7 +166,10 @@ class WorkOsViewModel(private val app: LifeOsApp) : ViewModel() {
         val res = JdihDocumentProcessor.extractTextFromUri(
             context = context,
             uri = uri,
-            geminiApiKey = app.preferences.geminiApiKey.value
+            geminiApiKey = app.preferences.geminiApiKey.value,
+            provider = app.preferences.aiProvider.value,
+            openRouterApiKey = app.preferences.openRouterApiKey.value,
+            openRouterVisionModel = app.preferences.openRouterVisionModel.value
         )
         transient.value = transient.value.copy(isBusy = false, busyLabel = "")
         return res
