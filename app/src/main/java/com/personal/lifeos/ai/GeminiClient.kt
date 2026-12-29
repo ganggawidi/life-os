@@ -53,6 +53,28 @@ sealed class SmartScanResult {
         val stressScore: Int?,
         val weightKg: Double?
     ) : SmartScanResult()
+
+    data class IdentityCard(
+        val templateCode: String,
+        val cardTitle: String,
+        val issuerName: String,
+        val validUntilIso: String,
+        val claims: List<Pair<String, String>>,
+        val photoCachePath: String = "",
+        val ocrEngineLabel: String = "On-Device ML Kit (100% Offline)",
+        val rawOcrText: String = ""
+    ) : SmartScanResult()
+
+    data class BankCard(
+        val bankName: String,
+        val cardNetwork: String,
+        val cardNumber: String,
+        val expiryMmYy: String,
+        val holderName: String,
+        val luhnValid: Boolean,
+        val ocrEngineLabel: String = "On-Device ML Kit (100% Offline)",
+        val rawOcrText: String = ""
+    ) : SmartScanResult()
 }
 
 data class DynamicExercisePlan(

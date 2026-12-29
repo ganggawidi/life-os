@@ -10,17 +10,21 @@ import com.personal.lifeos.ai.AiToolExecutor
 import com.personal.lifeos.ai.AssistantMemoryTier
 import com.personal.lifeos.ai.AssistantMemoryType
 import com.personal.lifeos.ai.GeminiClient
+import com.personal.lifeos.ai.HybridDocumentOcrEngine
 import com.personal.lifeos.ai.LearnedBehaviorPattern
 import com.personal.lifeos.ai.LocalInstantAiEngine
 import com.personal.lifeos.ai.PendingAgentApproval
 import com.personal.lifeos.ai.PersonalAssistantMemory
 import com.personal.lifeos.ai.ProactiveInsightCard
+import com.personal.lifeos.ai.ScanDocMode
 import com.personal.lifeos.ai.ScannedReceiptItem
 import com.personal.lifeos.ai.SmartScanResult
 import com.personal.lifeos.ai.SystemLearningEngine
+import com.personal.lifeos.data.FinanceCategoryCatalog
 import com.personal.lifeos.data.local.AiMemoryEntity
 import com.personal.lifeos.data.local.AiMessageEntity
 import com.personal.lifeos.data.local.ReceiptLineItemEntity
+import com.personal.lifeos.data.local.SkippedNotificationEntity
 import com.personal.lifeos.data.local.TxSource
 import com.personal.lifeos.data.local.TxType
 import com.personal.lifeos.data.local.WearableActivityEntity
@@ -37,6 +41,9 @@ data class AiUiState(
     val streamingReply: String = "",
     val isSending: Boolean = false,
     val isScanningImage: Boolean = false,
+    val scanStatusLabel: String = "",
+    val selectedScanMode: ScanDocMode = ScanDocMode.AUTO_RECEIPT_HEALTH,
+    val canRetryWithCloudVision: Boolean = false,
     val pendingScanResult: SmartScanResult? = null,
     val scanError: String? = null,
     val hasApiKey: Boolean = false,
@@ -53,6 +60,11 @@ private data class AiTransient(
     val isSending: Boolean = false,
     val streamingReply: String = "",
     val isScanning: Boolean = false,
+    val scanStatusLabel: String = "",
+    val selectedScanMode: ScanDocMode = ScanDocMode.AUTO_RECEIPT_HEALTH,
+    val lastScannedUri: Uri? = null,
+    val lastPhotoCachePath: String = "",
+    val canRetryWithCloudVision: Boolean = false,
     val scanResult: SmartScanResult? = null,
     val scanError: String? = null,
     val proactiveInsights: List<ProactiveInsightCard> = emptyList()
@@ -96,6 +108,9 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
             streamingReply = tr.streamingReply,
             isSending = tr.isSending,
             isScanningImage = tr.isScanning,
+            scanStatusLabel = tr.scanStatusLabel,
+            selectedScanMode = tr.selectedScanMode,
+            canRetryWithCloudVision = tr.canRetryWithCloudVision,
             pendingScanResult = tr.scanResult,
             scanError = tr.scanError,
             hasApiKey = gKey.isNotBlank() || orKey.isNotBlank(),
@@ -192,7 +207,19 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
     }
 
     fun clearScanState() {
-        transient.value = transient.value.copy(scanResult = null, scanError = null, isScanning = false)
+        transient.value = transient.value.copy(
+            scanResult = null,
+            scanError = null,
+            isScanning = false,
+            scanStatusLabel = "",
+            lastScannedUri = null,
+            lastPhotoCachePath = "",
+            canRetryWithCloudVision = false
+        )
+    }
+
+    fun setScanMode(mode: ScanDocMode) {
+        transient.value = transient.value.copy(selectedScanMode = mode, scanError = null)
     }
 
     fun sendUserPrompt(text: String) {
@@ -281,32 +308,155 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
         }
     }
 
-    fun analyzeImageUri(context: Context, uri: Uri) {
-        transient.value = transient.value.copy(isScanning = true, scanResult = null, scanError = null)
+    fun analyzeImageUri(
+        context: Context,
+        uri: Uri,
+        mode: ScanDocMode = transient.value.selectedScanMode,
+        forceCloudVision: Boolean = false
+    ) {
+        val statusMsg = when {
+            mode == ScanDocMode.AUTO_RECEIPT_HEALTH -> "Membaca struk / Huawei Health dengan OpenRouter Vision..."
+            forceCloudVision -> "Membaca ulang dokumen dengan OpenRouter Vision..."
+            else -> "Membaca teks secara offline di HP (ML Kit · 100% Privat)..."
+        }
+        transient.value = transient.value.copy(
+            isScanning = true,
+            scanStatusLabel = statusMsg,
+            selectedScanMode = mode,
+            lastScannedUri = uri,
+            canRetryWithCloudVision = false,
+            scanResult = null,
+            scanError = null
+        )
         viewModelScope.launch {
             val apiKey = app.preferences.geminiApiKey.value
             val provider = app.preferences.aiProvider.value
             val openRouterKey = app.preferences.openRouterApiKey.value
             val openRouterVisionModel = app.preferences.openRouterVisionModel.value
-            val compressed = GeminiClient.compressUriToBase64Jpeg(context, uri)
-            compressed.onFailure { err ->
-                transient.value = transient.value.copy(isScanning = false, scanError = err.message)
-                return@launch
-            }
-            val b64 = compressed.getOrThrow()
-            val analyzed = GeminiClient.analyzeSmartImage(
-                apiKey = apiKey,
-                imageBase64 = b64,
-                provider = provider,
-                openRouterApiKey = openRouterKey,
-                openRouterVisionModel = openRouterVisionModel
-            )
-            analyzed.onSuccess { res ->
-                transient.value = transient.value.copy(isScanning = false, scanResult = res, scanError = null)
-            }.onFailure { err ->
-                transient.value = transient.value.copy(isScanning = false, scanError = err.message)
+
+            when (mode) {
+                ScanDocMode.AUTO_RECEIPT_HEALTH -> {
+                    val compressed = GeminiClient.compressUriToBase64Jpeg(context, uri)
+                    compressed.onFailure { err ->
+                        transient.value = transient.value.copy(isScanning = false, scanError = err.message)
+                        return@launch
+                    }
+                    val analyzed = GeminiClient.analyzeSmartImage(
+                        apiKey = apiKey,
+                        imageBase64 = compressed.getOrThrow(),
+                        provider = provider,
+                        openRouterApiKey = openRouterKey,
+                        openRouterVisionModel = openRouterVisionModel
+                    )
+                    analyzed.onSuccess { res ->
+                        transient.value = transient.value.copy(isScanning = false, scanResult = res, scanError = null)
+                    }.onFailure { err ->
+                        transient.value = transient.value.copy(isScanning = false, scanError = err.message)
+                    }
+                }
+
+                ScanDocMode.ID_CARD -> {
+                    val photoCache = transient.value.lastPhotoCachePath.ifBlank {
+                        HybridDocumentOcrEngine.saveTempPhotoForVaultHandoff(context, uri).orEmpty()
+                    }
+                    if (!forceCloudVision) {
+                        val offlineRes = HybridDocumentOcrEngine.extractTextOffline(context, uri)
+                        offlineRes.onSuccess { rawText ->
+                            val parsed = HybridDocumentOcrEngine.parseIdCardFromOcrText(rawText, photoCache)
+                            transient.value = transient.value.copy(
+                                isScanning = false,
+                                lastPhotoCachePath = photoCache,
+                                canRetryWithCloudVision = openRouterKey.isNotBlank(),
+                                scanResult = parsed,
+                                scanError = if (rawText.isBlank()) "Teks pada foto ID kurang terbaca offline. Coba foto lebih terang atau pakai tombol OpenRouter Vision." else null
+                            )
+                        }.onFailure { err ->
+                            transient.value = transient.value.copy(
+                                isScanning = false,
+                                lastPhotoCachePath = photoCache,
+                                canRetryWithCloudVision = openRouterKey.isNotBlank(),
+                                scanError = "OCR offline gagal: ${err.message}"
+                            )
+                        }
+                    } else {
+                        val compressed = GeminiClient.compressUriToBase64Jpeg(context, uri, maxDim = 1280)
+                        compressed.onFailure { err ->
+                            transient.value = transient.value.copy(isScanning = false, scanError = err.message)
+                            return@launch
+                        }
+                        val visionRes = HybridDocumentOcrEngine.analyzeIdCardWithVision(
+                            openRouterApiKey = openRouterKey,
+                            visionModel = openRouterVisionModel,
+                            imageBase64 = compressed.getOrThrow(),
+                            photoCachePath = photoCache
+                        )
+                        visionRes.onSuccess { res ->
+                            transient.value = transient.value.copy(
+                                isScanning = false,
+                                lastPhotoCachePath = photoCache,
+                                canRetryWithCloudVision = false,
+                                scanResult = res,
+                                scanError = null
+                            )
+                        }.onFailure { err ->
+                            transient.value = transient.value.copy(isScanning = false, scanError = err.message)
+                        }
+                    }
+                }
+
+                ScanDocMode.BANK_CARD -> {
+                    if (!forceCloudVision) {
+                        val offlineRes = HybridDocumentOcrEngine.extractTextOffline(context, uri)
+                        offlineRes.onSuccess { rawText ->
+                            val parsed = HybridDocumentOcrEngine.parseBankCardFromOcrText(rawText)
+                            transient.value = transient.value.copy(
+                                isScanning = false,
+                                canRetryWithCloudVision = openRouterKey.isNotBlank(),
+                                scanResult = parsed,
+                                scanError = if (parsed.cardNumber.isBlank()) "Nomor kartu belum terbaca jelas offline. Coba foto lebih dekat atau pakai tombol OpenRouter Vision." else null
+                            )
+                        }.onFailure { err ->
+                            transient.value = transient.value.copy(
+                                isScanning = false,
+                                canRetryWithCloudVision = openRouterKey.isNotBlank(),
+                                scanError = "OCR offline gagal: ${err.message}"
+                            )
+                        }
+                    } else {
+                        val compressed = GeminiClient.compressUriToBase64Jpeg(context, uri, maxDim = 1280)
+                        compressed.onFailure { err ->
+                            transient.value = transient.value.copy(isScanning = false, scanError = err.message)
+                            return@launch
+                        }
+                        val visionRes = HybridDocumentOcrEngine.analyzeBankCardWithVision(
+                            openRouterApiKey = openRouterKey,
+                            visionModel = openRouterVisionModel,
+                            imageBase64 = compressed.getOrThrow()
+                        )
+                        visionRes.onSuccess { res ->
+                            transient.value = transient.value.copy(
+                                isScanning = false,
+                                canRetryWithCloudVision = false,
+                                scanResult = res,
+                                scanError = null
+                            )
+                        }.onFailure { err ->
+                            transient.value = transient.value.copy(isScanning = false, scanError = err.message)
+                        }
+                    }
+                }
             }
         }
+    }
+
+    fun retryLastScanWithCloudVision(context: Context) {
+        val uri = transient.value.lastScannedUri ?: return
+        analyzeImageUri(
+            context = context,
+            uri = uri,
+            mode = transient.value.selectedScanMode,
+            forceCloudVision = true
+        )
     }
 
     fun confirmSaveScannedReceipt(
@@ -315,7 +465,8 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
         walletId: String,
         categoryId: String,
         note: String,
-        items: List<ScannedReceiptItem>
+        items: List<ScannedReceiptItem>,
+        sendToPendingQueue: Boolean = true
     ) {
         if (totalAmount <= 0L) return
         viewModelScope.launch {
@@ -324,9 +475,33 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                 if (note.isNotBlank()) "$note · $summary" else summary
             } else note
 
+            if (sendToPendingQueue) {
+                val walletName = app.repository.getWalletsSnapshot()
+                    .firstOrNull { it.id == walletId }?.name ?: walletId.uppercase()
+                app.repository.recordSkippedNotificationIfNew(
+                    SkippedNotificationEntity(
+                        id = UUID.randomUUID().toString(),
+                        packageName = "com.personal.lifeos.ocr",
+                        walletId = walletId,
+                        walletName = walletName,
+                        title = merchant.ifBlank { "Hasil Scan Struk" },
+                        body = itemNote.ifBlank { "Hasil scan struk · $merchant" }.take(260),
+                        detectedAmount = totalAmount,
+                        reason = FinanceCategoryCatalog.encodePendingReason(
+                            txType = TxType.EXPENSE,
+                            suggestedCategoryId = categoryId,
+                            sourceLabel = "OCR"
+                        ),
+                        receivedAtMs = System.currentTimeMillis()
+                    )
+                )
+                clearScanState()
+                return@launch
+            }
+
             val savedTx = app.repository.addTransaction(
                 walletId = walletId,
-                categoryId = categoryId,
+                categoryId = FinanceCategoryCatalog.normalizeCategoryId(categoryId),
                 amount = totalAmount,
                 type = TxType.EXPENSE,
                 merchant = merchant,
@@ -348,6 +523,25 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                 dao.insertLineItems(entities)
             }
             clearScanState()
+        }
+    }
+
+    fun ensureFinanceWalletForScannedBankCard(bankName: String, cardNetwork: String) {
+        val cleanBank = bankName.trim()
+        if (cleanBank.isBlank() || cleanBank.equals("Kartu Bank", ignoreCase = true)) return
+        viewModelScope.launch {
+            val existing = app.repository.getWalletsSnapshot()
+            val alreadyExists = existing.any {
+                it.name.equals(cleanBank, ignoreCase = true) ||
+                    it.name.contains(cleanBank, ignoreCase = true) ||
+                    cleanBank.contains(it.name, ignoreCase = true)
+            }
+            if (!alreadyExists) {
+                val walletName = if (cardNetwork.isNotBlank() && !cleanBank.contains(cardNetwork, ignoreCase = true)) {
+                    "$cleanBank ($cardNetwork)"
+                } else cleanBank
+                app.repository.addCustomWallet(walletName.take(28), "BANK", 0L)
+            }
         }
     }
 

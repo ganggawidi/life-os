@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
@@ -314,6 +315,8 @@ class VaultActivity : ComponentActivity() {
                 val entry = draft
                 val snackbarHostState = remember { SnackbarHostState() }
                 var prefillCardConsumed by remember { mutableStateOf(false) }
+                var prefillVcConsumed by remember { mutableStateOf(false) }
+                var pendingPrefillVc by remember { mutableStateOf<PersonalVerifiableCredential?>(null) }
 
                 BackHandler(enabled = entries != null && activeTab != 0) {
                     activeTab = 0
@@ -332,6 +335,72 @@ class VaultActivity : ComponentActivity() {
                                 notes = intent?.getStringExtra(EXTRA_PREFILL_CARD_NOTES).orEmpty(),
                                 itemType = VaultItemType.CARD,
                                 folder = "Kartu"
+                            )
+                        }
+                        val prefillVcTpl = intent?.getStringExtra(EXTRA_PREFILL_VC_TEMPLATE).orEmpty()
+                        if (!prefillVcConsumed && prefillVcTpl.isNotBlank()) {
+                            prefillVcConsumed = true
+                            activeTab = 1
+                            val tpl = VcCardTemplate.fromCode(prefillVcTpl)
+                            val vcTitle = intent?.getStringExtra(EXTRA_PREFILL_VC_TITLE).orEmpty().ifBlank { tpl.displayName }
+                            val vcIssuer = intent?.getStringExtra(EXTRA_PREFILL_VC_ISSUER).orEmpty().ifBlank { tpl.defaultIssuer }
+                            val vcValidUntil = intent?.getStringExtra(EXTRA_PREFILL_VC_VALID_UNTIL).orEmpty().take(10)
+                            val claimsJson = intent?.getStringExtra(EXTRA_PREFILL_VC_CLAIMS_JSON).orEmpty()
+                            val photoPath = intent?.getStringExtra(EXTRA_PREFILL_VC_PHOTO_PATH).orEmpty()
+
+                            val parsedMap = linkedMapOf<String, String>()
+                            runCatching {
+                                if (claimsJson.isNotBlank()) {
+                                    val arr = org.json.JSONArray(claimsJson)
+                                    for (i in 0 until arr.length()) {
+                                        val o = arr.optJSONObject(i) ?: continue
+                                        val k = o.optString("key").trim()
+                                        val v = o.optString("value").trim()
+                                        if (k.isNotBlank() && v.isNotBlank()) parsedMap[k] = v
+                                    }
+                                }
+                            }
+                            val mergedClaims = mutableListOf<VcClaim>()
+                            tpl.defaultClaims.forEach { (k, lbl, sens) ->
+                                mergedClaims.add(VcClaim(key = k, label = lbl, value = parsedMap.remove(k).orEmpty(), sensitive = sens))
+                            }
+                            parsedMap.forEach { (k, v) ->
+                                mergedClaims.add(
+                                    VcClaim(
+                                        key = k,
+                                        label = k.replace('_', ' ').replaceFirstChar { it.uppercase() },
+                                        value = v,
+                                        sensitive = k.lowercase() in setOf("nik", "nip", "no_kartu", "no_sim", "npwp", "no_paspor", "alamat")
+                                    )
+                                )
+                            }
+
+                            var photoB64 = ""
+                            if (photoPath.isNotBlank()) {
+                                val tempPhoto = java.io.File(photoPath)
+                                if (tempPhoto.exists()) {
+                                    runCatching {
+                                        val bmp = BitmapFactory.decodeFile(tempPhoto.absolutePath)
+                                        if (bmp != null) {
+                                            photoB64 = PersonalVcWallet.compressBitmapToBase64(bmp)
+                                            bmp.recycle()
+                                        }
+                                    }
+                                    runCatching { tempPhoto.delete() }
+                                }
+                            }
+
+                            val did = PersonalVcWallet.getOrCreateHolderDid().did
+                            pendingPrefillVc = PersonalVerifiableCredential(
+                                template = tpl,
+                                cardTitle = vcTitle,
+                                issuerName = vcIssuer,
+                                issuerDid = did,
+                                holderDid = did,
+                                validFromIso = java.time.LocalDate.now().toString(),
+                                validUntilIso = vcValidUntil,
+                                claims = mergedClaims,
+                                photoJpegBase64 = photoB64
                             )
                         }
                         delay(180_000)
@@ -584,7 +653,9 @@ class VaultActivity : ComponentActivity() {
                                         },
                                         onCopySensitive = { lbl, v -> copyToClipboard(lbl, v, sensitive = true) },
                                         onShowMessage = { message = it },
-                                        onPrepareExternalLauncher = { suppressNextStopLock = true }
+                                        onPrepareExternalLauncher = { suppressNextStopLock = true },
+                                        prefillVcDraft = pendingPrefillVc,
+                                        onPrefillConsumed = { pendingPrefillVc = null }
                                     )
                                     2 -> VaultSecurityTab(
                                         entries = entries,
@@ -1287,6 +1358,12 @@ class VaultActivity : ComponentActivity() {
         const val EXTRA_PREFILL_CARD_NUMBER = "extra_vault_prefill_card_number"
         const val EXTRA_PREFILL_CARD_EXPIRY = "extra_vault_prefill_card_expiry"
         const val EXTRA_PREFILL_CARD_NOTES = "extra_vault_prefill_card_notes"
+        const val EXTRA_PREFILL_VC_TEMPLATE = "extra_vault_prefill_vc_template"
+        const val EXTRA_PREFILL_VC_TITLE = "extra_vault_prefill_vc_title"
+        const val EXTRA_PREFILL_VC_ISSUER = "extra_vault_prefill_vc_issuer"
+        const val EXTRA_PREFILL_VC_VALID_UNTIL = "extra_vault_prefill_vc_valid_until"
+        const val EXTRA_PREFILL_VC_CLAIMS_JSON = "extra_vault_prefill_vc_claims_json"
+        const val EXTRA_PREFILL_VC_PHOTO_PATH = "extra_vault_prefill_vc_photo_path"
     }
 }
 

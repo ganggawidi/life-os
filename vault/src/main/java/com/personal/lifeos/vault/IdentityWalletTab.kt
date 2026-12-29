@@ -70,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -97,7 +98,9 @@ internal fun IdentityWalletTab(
     onDeleteIdentityAt: (Int) -> Unit,
     onCopySensitive: (label: String, value: String) -> Unit,
     onShowMessage: (String) -> Unit,
-    onPrepareExternalLauncher: () -> Unit = {}
+    onPrepareExternalLauncher: () -> Unit = {},
+    prefillVcDraft: PersonalVerifiableCredential? = null,
+    onPrefillConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
@@ -114,9 +117,16 @@ internal fun IdentityWalletTab(
     var searchQuery by remember { mutableStateOf("") }
     var activeDetailPair by remember { mutableStateOf<Pair<Int, PersonalVerifiableCredential>?>(null) }
     var showEditorSheet by remember { mutableStateOf(false) }
-    var editingPair by remember { mutableStateOf<Pair<Int, PersonalVerifiableCredential>?>(null) }
+    var editingPair by remember { mutableStateOf<Pair<Int?, PersonalVerifiableCredential>?>(null) }
     var showImportVcDialog by remember { mutableStateOf(false) }
     var selectiveDisclosureTarget by remember { mutableStateOf<Pair<Int, PersonalVerifiableCredential>?>(null) }
+
+    LaunchedEffect(prefillVcDraft) {
+        val draft = prefillVcDraft ?: return@LaunchedEffect
+        editingPair = null to draft
+        showEditorSheet = true
+        onPrefillConsumed()
+    }
 
     val filteredCards = remember(identityPairs, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -779,6 +789,7 @@ internal fun IdentityWalletTab(
     if (showEditorSheet) {
         val existingIdx = editingPair?.first
         val exVc = editingPair?.second
+        val isNewCard = existingIdx == null
         var selectedTemplate by remember(exVc) { mutableStateOf(exVc?.template ?: VcCardTemplate.KTP) }
         var cardTitle by remember(exVc) { mutableStateOf(exVc?.cardTitle ?: VcCardTemplate.KTP.displayName) }
         var issuerName by remember(exVc) { mutableStateOf(exVc?.issuerName ?: VcCardTemplate.KTP.defaultIssuer) }
@@ -833,12 +844,12 @@ internal fun IdentityWalletTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = if (exVc == null) "Tambah Kartu Identitas VC" else "Edit Kartu Identitas VC",
+                    text = if (isNewCard) "Tambah Kartu Identitas VC" else "Edit Kartu Identitas VC",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
 
-                if (exVc == null) {
+                if (isNewCard) {
                     Text("Pilih Jenis Kartu", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         VcCardTemplate.entries.forEach { tpl ->

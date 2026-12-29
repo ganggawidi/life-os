@@ -1049,10 +1049,84 @@ class MainActivity : ComponentActivity() {
                             showScannerSheet = false
                             aiViewModel.clearScanState()
                         },
-                        onAnalyzeUri = { uri -> aiViewModel.analyzeImageUri(this@MainActivity, uri) },
-                        onSaveReceipt = aiViewModel::confirmSaveScannedReceipt,
+                        onSelectScanMode = aiViewModel::setScanMode,
+                        onAnalyzeUri = { uri, mode ->
+                            aiViewModel.analyzeImageUri(this@MainActivity, uri, mode)
+                        },
+                        onRetryWithCloudVision = {
+                            aiViewModel.retryLastScanWithCloudVision(this@MainActivity)
+                        },
+                        onSaveReceipt = { merchant, total, walletId, catId, note, items, sendToQueue ->
+                            aiViewModel.confirmSaveScannedReceipt(
+                                merchant = merchant,
+                                totalAmount = total,
+                                walletId = walletId,
+                                categoryId = catId,
+                                note = note,
+                                items = items,
+                                sendToPendingQueue = sendToQueue
+                            )
+                            if (sendToQueue) {
+                                android.widget.Toast.makeText(
+                                    this@MainActivity,
+                                    "Hasil scan struk masuk ke Antrean Konfirmasi Keuangan.",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
                         onSaveHuaweiWorkout = aiViewModel::confirmSaveScannedHuaweiWorkout,
-                        onSaveHuaweiDashboard = aiViewModel::confirmSaveScannedHuaweiDashboard
+                        onSaveHuaweiDashboard = aiViewModel::confirmSaveScannedHuaweiDashboard,
+                        onSaveIdCardToVault = { tplCode, title, issuer, validUntil, claims, photoPath ->
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                val p = appInstance.preferences
+                                startActivity(
+                                    Intent(this@MainActivity, com.personal.lifeos.vault.VaultActivity::class.java)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, 1)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, finState.themeMode.name)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p.getSupabaseUrl())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p.getSupabaseAnonKey())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p.getSupabaseEmail())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p.getSupabasePassword())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_VC_TEMPLATE, tplCode)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_VC_TITLE, title)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_VC_ISSUER, issuer)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_VC_VALID_UNTIL, validUntil)
+                                        .putExtra(
+                                            com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_VC_CLAIMS_JSON,
+                                            com.personal.lifeos.ai.HybridDocumentOcrEngine.encodeClaimsToJson(claims)
+                                        )
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_VC_PHOTO_PATH, photoPath)
+                                )
+                            }
+                            aiViewModel.clearScanState()
+                        },
+                        onSaveBankCardToVault = { bankName, network, cardNumber, expiry, holderName, createWallet ->
+                            if (createWallet) {
+                                aiViewModel.ensureFinanceWalletForScannedBankCard(bankName, network)
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                val p = appInstance.preferences
+                                val cardNotes = buildList {
+                                    if (network.isNotBlank()) add("Jaringan: $network")
+                                    if (holderName.isNotBlank()) add("Pemegang: $holderName")
+                                    add("Dipindai via Hybrid AI OCR (isi CVV/PIN manual di sini)")
+                                }.joinToString("\n")
+                                startActivity(
+                                    Intent(this@MainActivity, com.personal.lifeos.vault.VaultActivity::class.java)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, 0)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, finState.themeMode.name)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p.getSupabaseUrl())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p.getSupabaseAnonKey())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p.getSupabaseEmail())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p.getSupabasePassword())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_CARD_LABEL, "$bankName ($network)")
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_CARD_NUMBER, cardNumber)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_CARD_EXPIRY, expiry)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_CARD_NOTES, cardNotes)
+                                )
+                            }
+                            aiViewModel.clearScanState()
+                        }
                     )
                 }
 
