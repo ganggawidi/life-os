@@ -293,6 +293,10 @@ class VaultActivity : ComponentActivity() {
         val themeMode = intent?.getStringExtra(EXTRA_THEME_MODE)
         initialTabFromIntent = (intent?.getIntExtra(EXTRA_INITIAL_TAB, 0) ?: 0).coerceIn(0, 3)
         activeTab = initialTabFromIntent
+        // Jika sesi Vault masih aktif dalam rentang waktu kunci, langsung masuk tanpa kunci ulang!
+        VaultSessionCache.getValidEntries(applicationContext)?.let { cached ->
+            items = cached
+        }
         val cloudConfig = VaultCloudConfig(
             url = intent?.getStringExtra(EXTRA_CLOUD_URL).orEmpty(),
             anonKey = intent?.getStringExtra(EXTRA_CLOUD_ANON_KEY).orEmpty(),
@@ -317,24 +321,56 @@ class VaultActivity : ComponentActivity() {
                 var prefillCardConsumed by remember { mutableStateOf(false) }
                 var prefillVcConsumed by remember { mutableStateOf(false) }
                 var pendingPrefillVc by remember { mutableStateOf<PersonalVerifiableCredential?>(null) }
+                var autoPromptedOnce by remember { mutableStateOf(false) }
+                var lockTimeoutMinutes by remember { mutableIntStateOf(VaultSessionCache.getTimeoutMinutes(applicationContext)) }
 
                 BackHandler(enabled = entries != null && activeTab != 0) {
                     activeTab = 0
                 }
 
-                LaunchedEffect(entries != null, activeTab) {
+                // Klik Vault -> langsung minta biometrik sekali -> langsung masuk ke tab Brankas / Dompet ID
+                LaunchedEffect(Unit) {
+                    if (items == null && !autoPromptedOnce) {
+                        autoPromptedOnce = true
+                        authenticate {
+                            val loaded = store.read()
+                            VaultSessionCache.putEntries(loaded)
+                            items = loaded
+                            activeTab = initialTabFromIntent
+                        }
+                    }
+                }
+
+                LaunchedEffect(entries != null, activeTab, lockTimeoutMinutes) {
                     if (entries != null) {
+                        VaultSessionCache.touch()
                         val prefillLabel = intent?.getStringExtra(EXTRA_PREFILL_CARD_LABEL).orEmpty()
                         if (!prefillCardConsumed && prefillLabel.isNotBlank() && draft == null) {
                             prefillCardConsumed = true
-                            activeTab = 0
-                            draft = Login(
-                                label = prefillLabel,
-                                username = intent?.getStringExtra(EXTRA_PREFILL_CARD_NUMBER).orEmpty(),
-                                password = intent?.getStringExtra(EXTRA_PREFILL_CARD_EXPIRY).orEmpty(),
-                                notes = intent?.getStringExtra(EXTRA_PREFILL_CARD_NOTES).orEmpty(),
-                                itemType = VaultItemType.CARD,
-                                folder = "Kartu"
+                            activeTab = 1
+                            val did = PersonalVcWallet.getOrCreateHolderDid().did
+                            val cardNum = intent?.getStringExtra(EXTRA_PREFILL_CARD_NUMBER).orEmpty()
+                            val cardExp = intent?.getStringExtra(EXTRA_PREFILL_CARD_EXPIRY).orEmpty()
+                            val cardNotes = intent?.getStringExtra(EXTRA_PREFILL_CARD_NOTES).orEmpty()
+                            val atmClaims = VcCardTemplate.KARTU_ATM.defaultClaims.map { (k, lbl, sens) ->
+                                val v = when (k) {
+                                    "no_kartu" -> cardNum
+                                    "nama_bank" -> prefillLabel.substringBefore("(").trim()
+                                    "jaringan" -> prefillLabel.substringAfter("(", "").substringBefore(")").trim()
+                                    "berlaku" -> cardExp
+                                    else -> ""
+                                }
+                                VcClaim(key = k, label = lbl, value = v, sensitive = sens)
+                            } + if (cardNotes.isNotBlank()) listOf(VcClaim("catatan", "Catatan", cardNotes, false)) else emptyList()
+                            pendingPrefillVc = PersonalVerifiableCredential(
+                                template = VcCardTemplate.KARTU_ATM,
+                                cardTitle = prefillLabel,
+                                issuerName = prefillLabel.substringBefore("(").trim().ifBlank { "Bank Penerbit" },
+                                issuerDid = did,
+                                holderDid = did,
+                                validFromIso = java.time.LocalDate.now().toString(),
+                                validUntilIso = "",
+                                claims = atmClaims
                             )
                         }
                         val prefillVcTpl = intent?.getStringExtra(EXTRA_PREFILL_VC_TEMPLATE).orEmpty()
@@ -370,7 +406,7 @@ class VaultActivity : ComponentActivity() {
                                         key = k,
                                         label = k.replace('_', ' ').replaceFirstChar { it.uppercase() },
                                         value = v,
-                                        sensitive = k.lowercase() in setOf("nik", "nip", "no_kartu", "no_sim", "npwp", "no_paspor", "alamat")
+                                        sensitive = k.lowercase() in setOf("nik", "nip", "no_kartu", "cvv", "pin", "no_sim", "npwp", "no_paspor", "alamat")
                                     )
                                 )
                             }
@@ -403,8 +439,10 @@ class VaultActivity : ComponentActivity() {
                                 photoJpegBase64 = photoB64
                             )
                         }
-                        delay(180_000)
-                        lock()
+                        if (lockTimeoutMinutes > 0) {
+                            delay(lockTimeoutMinutes * 60_000L)
+                            lock()
+                        }
                     }
                 }
 
@@ -545,30 +583,13 @@ class VaultActivity : ComponentActivity() {
                         if (entries == null) {
                             LockedVaultContent(
                                 transferring = transferring,
-                                initialTab = initialTabFromIntent,
-                                onUnlockBrankas = {
-                                    initialTabFromIntent = 0
+                                onUnlock = {
                                     authenticate {
-                                        items = store.read()
-                                        activeTab = 0
+                                        val loaded = store.read()
+                                        VaultSessionCache.putEntries(loaded)
+                                        items = loaded
+                                        activeTab = initialTabFromIntent
                                     }
-                                },
-                                onUnlockDompetId = {
-                                    initialTabFromIntent = 1
-                                    authenticate {
-                                        items = store.read()
-                                        activeTab = 1
-                                    }
-                                },
-                                onRestoreBackup = {
-                                    suppressNextStopLock = true
-                                    openBackupFile.launch(arrayOf("application/octet-stream", "application/*"))
-                                },
-                                onOpenTransfer = {
-                                    startActivity(
-                                        Intent(this@VaultActivity, DeviceTransferActivity::class.java)
-                                            .putExtra(EXTRA_THEME_MODE, themeMode)
-                                    )
                                 }
                             )
                         } else {
@@ -701,8 +722,14 @@ class VaultActivity : ComponentActivity() {
                                     )
                                     else -> VaultSettingsTab(
                                         itemCount = entries.size,
+                                        lockTimeoutMinutes = lockTimeoutMinutes,
                                         cloudConfigured = cloudConfig.isConfigured,
                                         transferring = transferring,
+                                        onChangeLockTimeout = { mins ->
+                                            lockTimeoutMinutes = mins
+                                            VaultSessionCache.setTimeoutMinutes(applicationContext, mins)
+                                            message = "Rentang kunci otomatis diatur: ${VaultSessionCache.timeoutLabel(mins)}."
+                                        },
                                         onOpenCloudPush = { showCloudSyncDialog = "PUSH" },
                                         onOpenCloudPull = { showCloudSyncDialog = "PULL" },
                                         onOpenMigrationImport = {
@@ -720,6 +747,10 @@ class VaultActivity : ComponentActivity() {
                                         },
                                         onExportBackup = {
                                             authenticate { backup = exportBackup(entries) }
+                                        },
+                                        onRestoreBackup = {
+                                            suppressNextStopLock = true
+                                            openBackupFile.launch(arrayOf("application/octet-stream", "application/*"))
                                         },
                                         onOpenTransfer = {
                                             startActivity(
@@ -1247,6 +1278,7 @@ class VaultActivity : ComponentActivity() {
     private fun persist(entries: List<Login>, customMessage: String = "Perubahan brankas tersimpan.") {
         authenticate {
             store.write(entries)
+            VaultSessionCache.putEntries(entries)
             items = entries
             clearEditor()
             message = customMessage
@@ -1256,6 +1288,7 @@ class VaultActivity : ComponentActivity() {
     private fun persistSmart(entries: List<Login>, customMessage: String = "Perubahan brankas tersimpan.") {
         val directWrite = runCatching { store.write(entries) }
         if (directWrite.isSuccess) {
+            VaultSessionCache.putEntries(entries)
             items = entries
             clearEditor()
             message = customMessage
@@ -1318,6 +1351,7 @@ class VaultActivity : ComponentActivity() {
         pending = null
         authenticatedAction = null
         signal?.cancel()
+        VaultSessionCache.clear()
         items = null
         activeTab = 0
         searchQuery = ""
@@ -1341,8 +1375,8 @@ class VaultActivity : ComponentActivity() {
     override fun onStop() {
         if (suppressNextStopLock) {
             suppressNextStopLock = false
-        } else if (!isChangingConfigurations) {
-            lock()
+        } else {
+            VaultSessionCache.touch()
         }
         super.onStop()
     }
@@ -1370,103 +1404,51 @@ class VaultActivity : ComponentActivity() {
 @Composable
 private fun LockedVaultContent(
     transferring: Boolean,
-    initialTab: Int,
-    onUnlockBrankas: () -> Unit,
-    onUnlockDompetId: () -> Unit,
-    onRestoreBackup: () -> Unit,
-    onOpenTransfer: () -> Unit
+    onUnlock: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(20.dp))
         Box(
             modifier = Modifier
-                .size(68.dp)
+                .size(72.dp)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = if (initialTab == 1) Icons.Outlined.Badge else Icons.Outlined.Shield,
+                imageVector = Icons.Outlined.Shield,
                 contentDescription = null,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(34.dp),
                 tint = MaterialTheme.colorScheme.primary
             )
         }
+        Spacer(Modifier.height(16.dp))
         Text(
-            text = "Vault & Dompet Identitas Terkunci",
+            text = "Vault & Dompet Identitas",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
+        Spacer(Modifier.height(6.dp))
         Text(
-            text = "Aplikasi keamanan pribadi di dalam Life OS: Brankas Sandi & 2FA TOTP, serta Dompet Identitas Pribadi (W3C Verifiable Credential & SD-JWT) berenkripsi AES-256-GCM + StrongBox Hardware Keystore.",
+            text = "Autentikasi biometrik sekali untuk mengakses Brankas Sandi, Dompet ID (KTP/ASN/SIM), dan Kartu ATM Anda.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(20.dp))
         Button(
             enabled = !transferring,
-            onClick = if (initialTab == 1) onUnlockDompetId else onUnlockBrankas,
+            onClick = onUnlock,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(
-                imageVector = if (initialTab == 1) Icons.Outlined.Badge else Icons.Outlined.Key,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
+            Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(if (initialTab == 1) "Buka Dompet ID dengan Biometrik" else "Buka Brankas Sandi dengan Biometrik")
-        }
-        OutlinedButton(
-            enabled = !transferring,
-            onClick = if (initialTab == 1) onUnlockBrankas else onUnlockDompetId,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(
-                imageVector = if (initialTab == 1) Icons.Outlined.Key else Icons.Outlined.Badge,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(if (initialTab == 1) "Buka Brankas Sandi" else "Langsung ke Dompet ID (KTP / ASN / VC)")
-        }
-
-        Spacer(Modifier.height(4.dp))
-
-        VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Pemulihan & Transfer", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Pulihkan cadangan terenkripsi (.lov) ke Vault kosong atau pindahkan akun dari perangkat lama.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    enabled = !transferring,
-                    onClick = onRestoreBackup,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Pulihkan .lov/.lov2")
-                }
-                OutlinedButton(
-                    enabled = !transferring,
-                    onClick = onOpenTransfer,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Transfer HP")
-                }
-            }
+            Text("Buka dengan Biometrik")
         }
     }
 }
@@ -1490,10 +1472,10 @@ private fun VaultEntriesTab(
     onCopySecret: (Login) -> Unit
 ) {
     val nonIdentityEntries = remember(entries) {
-        entries.filter { it.itemType != VaultItemType.IDENTITY }
+        entries.filter { it.itemType != VaultItemType.IDENTITY && it.itemType != VaultItemType.CARD }
     }
     val identityCount = remember(entries) {
-        entries.count { it.itemType == VaultItemType.IDENTITY }
+        entries.count { it.itemType == VaultItemType.IDENTITY || it.itemType == VaultItemType.CARD }
     }
     val folders = remember(nonIdentityEntries) {
         nonIdentityEntries.map { it.folder.ifBlank { "Pribadi" } }.distinct().sorted()
@@ -1503,7 +1485,7 @@ private fun VaultEntriesTab(
         val q = searchQuery.trim().lowercase()
         entries.mapIndexed { idx, login -> idx to login }
             .filter { (_, login) ->
-                if (login.itemType == VaultItemType.IDENTITY) return@filter false
+                if (login.itemType == VaultItemType.IDENTITY || login.itemType == VaultItemType.CARD) return@filter false
                 val matchType = when (typeFilter) {
                     "ALL" -> true
                     "FAVORITE" -> login.isFavorite
@@ -1542,7 +1524,7 @@ private fun VaultEntriesTab(
             Spacer(Modifier.height(6.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val typeOptions = listOf("ALL" to "Semua", "FAVORITE" to "Favorit") +
-                    VaultItemType.entries.filter { it != VaultItemType.IDENTITY }.map { it.key to it.label }
+                    VaultItemType.entries.filter { it != VaultItemType.IDENTITY && it != VaultItemType.CARD }.map { it.key to it.label }
                 items(typeOptions) { (key, label) ->
                     FilterChip(
                         selected = typeFilter == key,
@@ -1557,7 +1539,7 @@ private fun VaultEntriesTab(
                         leadingIcon = {
                             Icon(Icons.Outlined.Badge, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
-                        label = { Text(if (identityCount > 0) "Dompet ID ($identityCount) →" else "Dompet ID →") }
+                        label = { Text(if (identityCount > 0) "Dompet ID & ATM ($identityCount) →" else "Dompet ID & ATM →") }
                     )
                 }
             }
@@ -1828,17 +1810,21 @@ private fun VaultSecurityTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VaultSettingsTab(
     itemCount: Int,
+    lockTimeoutMinutes: Int,
     cloudConfigured: Boolean,
     transferring: Boolean,
+    onChangeLockTimeout: (Int) -> Unit,
     onOpenCloudPush: () -> Unit,
     onOpenCloudPull: () -> Unit,
     onOpenMigrationImport: () -> Unit,
     onOpenEmergencyKit: () -> Unit,
     onOpenAutofillSettings: () -> Unit,
     onExportBackup: () -> Unit,
+    onRestoreBackup: () -> Unit,
     onOpenTransfer: () -> Unit
 ) {
     LazyColumn(
@@ -1846,6 +1832,27 @@ private fun VaultSettingsTab(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Rentang Waktu Kunci Otomatis", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Atur berapa lama Vault & Life OS tetap terbuka setelah autentikasi biometrik pertama (saat ini: ${VaultSessionCache.timeoutLabel(lockTimeoutMinutes)}).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0, 5, 15, 30, 60).forEach { mins ->
+                        FilterChip(
+                            selected = lockTimeoutMinutes == mins,
+                            onClick = { onChangeLockTimeout(mins) },
+                            label = { Text(VaultSessionCache.timeoutLabel(mins)) }
+                        )
+                    }
+                }
+            }
+        }
         item {
             VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
                 Text("Sinkronisasi Cloud Zero-Knowledge (HP ↔ Web)", style = MaterialTheme.typography.titleMedium)
@@ -1951,12 +1958,21 @@ private fun VaultSettingsTab(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    enabled = itemCount > 0 && !transferring,
-                    onClick = onExportBackup,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Buat Cadangan Cepat (.lov)")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        enabled = itemCount > 0 && !transferring,
+                        onClick = onExportBackup,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Buat .lov")
+                    }
+                    OutlinedButton(
+                        enabled = !transferring,
+                        onClick = onRestoreBackup,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Pulihkan .lov/.lov2")
+                    }
                 }
             }
         }

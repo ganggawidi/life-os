@@ -633,11 +633,19 @@ private fun WorkAiAgentScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
-                            Text(
-                                text = msg.content,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (msg.isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                            )
+                            if (msg.isUser) {
+                                Text(
+                                    text = msg.content,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                com.personal.lifeos.ui.components.RichMarkdownText(
+                                    markdown = msg.content,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                             Text(
                                 text = Formatters.timeOnly(msg.createdAtMs),
                                 style = MaterialTheme.typography.labelSmall,

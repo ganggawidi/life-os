@@ -550,8 +550,8 @@ fun FinanceAnalyticsScreen(
                             color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = aiAnalysisText,
+                            com.personal.lifeos.ui.components.RichMarkdownText(
+                                markdown = aiAnalysisText,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(12.dp)
                             )

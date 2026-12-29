@@ -948,6 +948,10 @@ private fun WalletPocketCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val linkedCard = remember(wallet.id, wallet.name) {
+        com.personal.lifeos.vault.VaultOcrBridge.findPreviewForWallet(context, wallet.id, wallet.name)
+    }
     val icon = when (wallet.type.uppercase()) {
         "BANK" -> Icons.Outlined.AccountBalance
         "EWALLET" -> Icons.Outlined.AccountBalanceWallet
@@ -988,12 +992,13 @@ private fun WalletPocketCard(
                     }
                 }
                 Text(
-                    text = badgeLabel,
+                    text = linkedCard?.network?.ifBlank { badgeLabel } ?: badgeLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (linkedCard != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (linkedCard != null) FontWeight.SemiBold else FontWeight.Normal
                 )
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = wallet.name,
                 style = MaterialTheme.typography.titleSmall,
@@ -1009,6 +1014,50 @@ private fun WalletPocketCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (linkedCard != null) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = androidx.compose.ui.graphics.Color(0xFF0F172A),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                val appRef = context.applicationContext as? LifeOsApp
+                                val p = appRef?.preferences
+                                context.startActivity(
+                                    android.content.Intent(context, com.personal.lifeos.vault.VaultActivity::class.java)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, 1)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, p?.themeMode?.value?.name ?: "SYSTEM")
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p?.getSupabaseUrl().orEmpty())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p?.getSupabaseAnonKey().orEmpty())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p?.getSupabaseEmail().orEmpty())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p?.getSupabasePassword().orEmpty())
+                                )
+                            }
+                        }
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Text(
+                            text = linkedCard.maskedNumber.ifBlank { "Kartu di Vault" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = androidx.compose.ui.graphics.Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (linkedCard.expiry.isNotBlank()) {
+                            Text(
+                                text = "Exp ${linkedCard.expiry} · Lihat di Vault →",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.72f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

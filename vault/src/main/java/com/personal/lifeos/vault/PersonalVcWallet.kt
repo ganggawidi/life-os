@@ -146,6 +146,24 @@ internal enum class VcCardTemplate(
             Triple("tahun", "Tahun Lulus / Terbit", false)
         )
     ),
+    KARTU_ATM(
+        code = "KARTU_ATM",
+        vcType = "KartuBankATM",
+        displayName = "Kartu ATM / Debit / Kredit",
+        defaultIssuer = "Bank Penerbit",
+        accentHexLight = 0xFF0F172A,
+        accentHexDark = 0xFF1E293B,
+        defaultClaims = listOf(
+            Triple("no_kartu", "Nomor Kartu (16 Digit)", true),
+            Triple("nama_bank", "Nama Bank / Dompet", false),
+            Triple("jaringan", "Jaringan (Visa/Mastercard/GPN)", false),
+            Triple("berlaku", "Masa Berlaku (MM/YY)", false),
+            Triple("cvv", "CVV / CVC", true),
+            Triple("pin", "PIN ATM (Opsional)", true),
+            Triple("nama_pemegang", "Nama Pemegang", false),
+            Triple("linked_wallet_id", "Tautan Dompet Keuangan (misal: mybca, brimo, jago)", false)
+        )
+    ),
     CUSTOM_VC(
         code = "CUSTOM_VC",
         vcType = "PersonalIdentityCredential",
@@ -526,7 +544,41 @@ internal object PersonalVcWallet {
         if (login.vcJson.isNotBlank()) {
             runCatching { return parseStandardOrInternalVcJson(login.vcJson) }.getOrNull()?.let { return it }
         }
-        // Migrasi otomatis item IDENTITY lama menjadi format W3C VC tanpa kehilangan data
+        // Migrasi otomatis item IDENTITY atau CARD lama menjadi format W3C VC tanpa kehilangan data
+        val did = getOrCreateHolderDid().did
+        if (login.itemType == VaultItemType.CARD) {
+            val cardClaims = mutableListOf<VcClaim>()
+            if (login.username.isNotBlank()) {
+                cardClaims.add(VcClaim("no_kartu", "Nomor Kartu (16 Digit)", login.username, sensitive = true))
+            }
+            cardClaims.add(VcClaim("nama_bank", "Nama Bank / Dompet", login.label.ifBlank { "Bank" }, sensitive = false))
+            if (login.password.isNotBlank()) {
+                val isExp = login.password.contains("/") && login.password.length <= 7
+                cardClaims.add(
+                    VcClaim(
+                        key = if (isExp) "berlaku" else "cvv",
+                        label = if (isExp) "Masa Berlaku (MM/YY)" else "CVV / PIN",
+                        value = login.password,
+                        sensitive = !isExp
+                    )
+                )
+            }
+            if (login.notes.isNotBlank()) {
+                cardClaims.add(VcClaim("catatan", "Catatan Kartu", login.notes, sensitive = false))
+            }
+            return signCredential(
+                PersonalVerifiableCredential(
+                    template = VcCardTemplate.KARTU_ATM,
+                    cardTitle = login.label.ifBlank { "Kartu ATM / Bank" },
+                    issuerName = login.label.ifBlank { "Bank Penerbit" },
+                    issuerDid = did,
+                    holderDid = did,
+                    validFromIso = LocalDate.now().toString(),
+                    validUntilIso = "",
+                    claims = cardClaims
+                )
+            )
+        }
         val claims = mutableListOf<VcClaim>()
         if (login.username.isNotBlank()) {
             claims.add(VcClaim("id_number", "Nomor Identitas", login.username, sensitive = true))
@@ -543,7 +595,6 @@ internal object PersonalVcWallet {
                 }
             }
         }
-        val did = getOrCreateHolderDid().did
         return signCredential(
             PersonalVerifiableCredential(
                 template = VcCardTemplate.CUSTOM_VC,

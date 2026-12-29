@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.personal.lifeos.LifeOsApp
+import com.personal.lifeos.ai.AiChatRoom
+import com.personal.lifeos.ai.AiChatRoomStore
 import com.personal.lifeos.ai.AiToolExecutor
 import com.personal.lifeos.ai.AssistantMemoryTier
 import com.personal.lifeos.ai.AssistantMemoryType
@@ -38,6 +40,9 @@ import java.util.UUID
 
 data class AiUiState(
     val messages: List<AiMessageEntity> = emptyList(),
+    val rooms: List<AiChatRoom> = emptyList(),
+    val activeRoomId: String = "",
+    val activeRoomTitle: String = "Obrolan Utama",
     val streamingReply: String = "",
     val isSending: Boolean = false,
     val isScanningImage: Boolean = false,
@@ -75,10 +80,73 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
     private val dao = app.database.aiAndReceiptDao()
     private val toolExecutor = AiToolExecutor(app)
     private val transient = MutableStateFlow(AiTransient())
+    private val roomsState = MutableStateFlow<List<AiChatRoom>>(emptyList())
+    private val activeRoomIdState = MutableStateFlow("")
+
+    init {
+        viewModelScope.launch {
+            val legacy = runCatching { dao.getRecentMessagesSnapshot().reversed() }.getOrDefault(emptyList())
+            val loaded = AiChatRoomStore.loadRooms(app, legacy)
+            roomsState.value = loaded
+            activeRoomIdState.value = loaded.firstOrNull()?.id.orEmpty()
+        }
+    }
+
+    private fun appendMessageToActiveRoom(msg: AiMessageEntity) {
+        val curRooms = roomsState.value.toMutableList()
+        var activeId = activeRoomIdState.value
+        if (curRooms.isEmpty()) {
+            val fresh = AiChatRoomStore.createNewRoom("Obrolan Utama")
+            curRooms.add(fresh)
+            activeId = fresh.id
+            activeRoomIdState.value = activeId
+        }
+        val idx = curRooms.indexOfFirst { it.id == activeId }.takeIf { it >= 0 } ?: 0
+        val room = curRooms[idx]
+        val updatedTitle = if (msg.isUser && room.messages.isEmpty()) {
+            msg.content.trim().take(36).ifBlank { room.title }
+        } else room.title
+        val updatedRoom = room.copy(
+            title = updatedTitle,
+            updatedAtMs = msg.createdAtEpochMs,
+            messages = (room.messages + msg).takeLast(80)
+        )
+        curRooms[idx] = updatedRoom
+        val sorted = curRooms.sortedByDescending { it.updatedAtMs }
+        roomsState.value = sorted
+        AiChatRoomStore.saveRooms(app, sorted)
+    }
+
+    fun createNewRoom() {
+        val fresh = AiChatRoomStore.createNewRoom("Obrolan Baru")
+        val updated = listOf(fresh) + roomsState.value
+        roomsState.value = updated
+        activeRoomIdState.value = fresh.id
+        AiChatRoomStore.saveRooms(app, updated)
+    }
+
+    fun switchRoom(roomId: String) {
+        if (roomsState.value.any { it.id == roomId }) {
+            activeRoomIdState.value = roomId
+        }
+    }
+
+    fun deleteRoom(roomId: String) {
+        val remaining = roomsState.value.filterNot { it.id == roomId }
+        val finalRooms = if (remaining.isEmpty()) {
+            listOf(AiChatRoomStore.createNewRoom("Obrolan Utama"))
+        } else remaining
+        roomsState.value = finalRooms
+        if (activeRoomIdState.value == roomId || finalRooms.none { it.id == activeRoomIdState.value }) {
+            activeRoomIdState.value = finalRooms.first().id
+        }
+        AiChatRoomStore.saveRooms(app, finalRooms)
+    }
 
     val uiState: StateFlow<AiUiState> = combine(
-        combine(dao.observeMessages(), dao.observeMemories(), SystemLearningEngine.patterns) { m, mem, pat ->
-            Triple(m, mem, pat)
+        combine(roomsState, activeRoomIdState, dao.observeMemories(), SystemLearningEngine.patterns) { rms, activeId, mem, pat ->
+            val activeRoom = rms.firstOrNull { it.id == activeId } ?: rms.firstOrNull()
+            listOf(rms, activeRoom, mem, pat)
         },
         combine(
             app.preferences.geminiApiKey,
@@ -89,7 +157,15 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
         combine(app.preferences.proactiveBriefingsEnabled, app.preferences.aiDeepReasoningMode) { p, d -> p to d },
         SystemLearningEngine.pendingApproval,
         transient
-    ) { dataTriple, keyList, prefPair, approval, tr ->
+    ) { dataList, keyList, prefPair, approval, tr ->
+        @Suppress("UNCHECKED_CAST")
+        val rms = dataList[0] as List<AiChatRoom>
+        val activeRoom = dataList[1] as? AiChatRoom
+        @Suppress("UNCHECKED_CAST")
+        val mems = dataList[2] as List<AiMemoryEntity>
+        @Suppress("UNCHECKED_CAST")
+        val pats = dataList[3] as List<LearnedBehaviorPattern>
+
         val gKey = keyList[0]
         val orKey = keyList[1]
         val prov = keyList[2]
@@ -102,9 +178,12 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
             else -> "Google Gemini"
         }
         AiUiState(
-            messages = dataTriple.first,
-            memories = dataTriple.second,
-            learnedPatterns = dataTriple.third,
+            messages = activeRoom?.messages.orEmpty(),
+            rooms = rms,
+            activeRoomId = activeRoom?.id.orEmpty(),
+            activeRoomTitle = activeRoom?.title ?: "Obrolan Utama",
+            memories = mems,
+            learnedPatterns = pats,
             streamingReply = tr.streamingReply,
             isSending = tr.isSending,
             isScanningImage = tr.isScanning,
@@ -139,7 +218,7 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
         viewModelScope.launch {
             val args = runCatching { org.json.JSONObject(approval.argsJson) }.getOrDefault(org.json.JSONObject())
             val (_, badge) = toolExecutor.execute(approval.toolName, args)
-            dao.insertMessage(
+            appendMessageToActiveRoom(
                 AiMessageEntity(
                     id = UUID.randomUUID().toString(),
                     isUser = false,
@@ -155,7 +234,7 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
         val approval = SystemLearningEngine.pendingApproval.value ?: return
         SystemLearningEngine.clearApproval()
         viewModelScope.launch {
-            dao.insertMessage(
+            appendMessageToActiveRoom(
                 AiMessageEntity(
                     id = UUID.randomUUID().toString(),
                     isUser = false,
@@ -203,7 +282,12 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
     }
 
     fun clearChat() {
-        viewModelScope.launch { dao.clearConversation() }
+        val activeId = activeRoomIdState.value
+        val updated = roomsState.value.map { r ->
+            if (r.id == activeId) r.copy(messages = emptyList(), updatedAtMs = System.currentTimeMillis()) else r
+        }
+        roomsState.value = updated
+        AiChatRoomStore.saveRooms(app, updated)
     }
 
     fun clearScanState() {
@@ -227,7 +311,7 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
         if (clean.isEmpty() || transient.value.isSending) return
 
         viewModelScope.launch {
-            dao.insertMessage(
+            appendMessageToActiveRoom(
                 AiMessageEntity(
                     id = UUID.randomUUID().toString(),
                     isUser = true,
@@ -238,7 +322,7 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
             // Lapis 1: Jawab / eksekusi instan secara lokal (< 10 ms) tanpa menunggu jaringan!
             val instantLocal = runCatching { LocalInstantAiEngine.tryResolveInstant(app, clean) }.getOrNull()
             if (instantLocal != null) {
-                dao.insertMessage(
+                appendMessageToActiveRoom(
                     AiMessageEntity(
                         id = UUID.randomUUID().toString(),
                         isUser = false,
@@ -249,15 +333,16 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                 return@launch
             }
 
-            // Lapis 2: Pertanyaan terbuka / analitis -> tampilkan balon respons seketika + smooth streaming Gemini
+            // Lapis 2: Pertanyaan terbuka / analitis -> tampilkan balon respons seketika + smooth streaming
             transient.value = transient.value.copy(
                 isSending = true,
                 streamingReply = "Menyusun jawaban..."
             )
 
-            val history = dao.getRecentMessagesSnapshot()
-                .reversed()
+            val activeMsgs = roomsState.value.firstOrNull { it.id == activeRoomIdState.value }?.messages.orEmpty()
+            val history = activeMsgs
                 .dropLast(1)
+                .takeLast(8)
                 .map { it.isUser to it.content }
 
             val apiKey = app.preferences.geminiApiKey.value
@@ -287,7 +372,7 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
             )
 
             result.onSuccess { res ->
-                dao.insertMessage(
+                appendMessageToActiveRoom(
                     AiMessageEntity(
                         id = UUID.randomUUID().toString(),
                         isUser = false,
@@ -296,11 +381,11 @@ class AiAssistantViewModel(private val app: LifeOsApp) : ViewModel() {
                     )
                 )
             }.onFailure { err ->
-                dao.insertMessage(
+                appendMessageToActiveRoom(
                     AiMessageEntity(
                         id = UUID.randomUUID().toString(),
                         isUser = false,
-                        content = err.message ?: "Terjadi kesalahan saat menghubungi Gemini AI."
+                        content = err.message ?: "Terjadi kesalahan saat menghubungi AI."
                     )
                 )
             }

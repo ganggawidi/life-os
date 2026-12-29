@@ -32,6 +32,48 @@ class LifeOsApp : Application() {
         super.onCreate()
         SyncTombstoneTracker.init(this)
         com.personal.lifeos.ai.SystemLearningEngine.init(this)
+        // Hubungkan Hybrid OCR & NFC Reader ke Vault Dompet ID agar bisa Scan Kartu langsung dari Vault
+        com.personal.lifeos.vault.VaultOcrBridge.scanCardImage = { ctx, uri, isBankCard ->
+            val rawText = com.personal.lifeos.ai.HybridDocumentOcrEngine.extractTextOffline(ctx, uri).getOrNull().orEmpty()
+            val photoB64 = com.personal.lifeos.ai.GeminiClient.compressUriToBase64Jpeg(ctx, uri, maxDim = 840).getOrNull().orEmpty()
+            if (isBankCard) {
+                val parsed = com.personal.lifeos.ai.HybridDocumentOcrEngine.parseBankCardFromOcrText(rawText)
+                val claims = buildList {
+                    if (parsed.cardNumber.isNotBlank()) add("no_kartu" to parsed.cardNumber)
+                    if (parsed.bankName.isNotBlank()) add("nama_bank" to parsed.bankName)
+                    if (parsed.cardNetwork.isNotBlank()) add("jaringan" to parsed.cardNetwork)
+                    if (parsed.expiryMmYy.isNotBlank()) add("berlaku" to parsed.expiryMmYy)
+                    if (parsed.holderName.isNotBlank()) add("nama_pemegang" to parsed.holderName)
+                }
+                com.personal.lifeos.vault.VaultScannedCardResult(
+                    templateCode = "KARTU_ATM",
+                    cardTitle = "${parsed.bankName} (${parsed.cardNetwork})".trim(),
+                    issuerName = parsed.bankName,
+                    validUntilIso = "",
+                    claims = claims,
+                    photoBase64 = photoB64,
+                    engineLabel = parsed.ocrEngineLabel
+                )
+            } else {
+                val parsed = com.personal.lifeos.ai.HybridDocumentOcrEngine.parseIdCardFromOcrText(rawText)
+                com.personal.lifeos.vault.VaultScannedCardResult(
+                    templateCode = parsed.templateCode,
+                    cardTitle = parsed.cardTitle,
+                    issuerName = parsed.issuerName,
+                    validUntilIso = parsed.validUntilIso,
+                    claims = parsed.claims,
+                    photoBase64 = photoB64,
+                    engineLabel = parsed.ocrEngineLabel
+                )
+            }
+        }
+        com.personal.lifeos.vault.VaultOcrBridge.openNfcReader = { ctx ->
+            com.personal.lifeos.ai.AiNavigationBus.navigateTo("NFC_READER")
+            val i = android.content.Intent(ctx, MainActivity::class.java).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            ctx.startActivity(i)
+        }
         AutoFinanceNotifier.ensureChannel(this)
         ReminderScheduler.ensureChannels(this)
         com.personal.lifeos.ai.ProactiveBriefingWorker.ensureChannel(this)

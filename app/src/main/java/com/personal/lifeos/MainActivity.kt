@@ -258,7 +258,9 @@ class MainActivity : ComponentActivity() {
                             lastPausedAtMs = System.currentTimeMillis()
                             LifeOsWidgetProvider.refreshAll(this@MainActivity)
                         } else if (event == Lifecycle.Event.ON_RESUME) {
-                            if (lastPausedAtMs > 0L && System.currentTimeMillis() - lastPausedAtMs > 45_000L) {
+                            val appRef = application as LifeOsApp
+                            val timeoutMin = appRef.preferences.biometricLockTimeoutMinutes.value
+                            if (timeoutMin > 0 && lastPausedAtMs > 0L && System.currentTimeMillis() - lastPausedAtMs > timeoutMin * 60_000L) {
                                 isBiometricUnlocked = false
                             }
                             isNotifListenerActive = BankNotificationListenerService.isEnabled(this@MainActivity)
@@ -267,7 +269,6 @@ class MainActivity : ComponentActivity() {
                             BankNotificationListenerService.rescanActiveNow(this@MainActivity)
                             productivityViewModel.refreshCalendarEvents()
                             LifeOsWidgetProvider.refreshAll(this@MainActivity)
-                            val appRef = application as LifeOsApp
                             if (appRef.preferences.supabaseConfigured.value && appRef.preferences.autoCloudSyncEnabled.value) {
                                 appRef.appScope.launch {
                                     com.personal.lifeos.sync.SupabaseSyncManager.syncNow(appRef)
@@ -642,19 +643,8 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             }
                                         ) {
-                                            Icon(Icons.Outlined.Key, contentDescription = "Password Manager")
+                                            Icon(Icons.Outlined.Key, contentDescription = "Vault & Identitas")
                                         }
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            aiViewModel.clearScanState()
-                                            showScannerSheet = true
-                                        }
-                                    ) {
-                                        Icon(Icons.Outlined.DocumentScanner, contentDescription = "Scan Struk / Huawei Health")
-                                    }
-                                    IconButton(onClick = { isAiOsModeActive = true }) {
-                                        Icon(Icons.Outlined.Forum, contentDescription = "Life OS AI")
                                     }
                                     IconButton(onClick = { showSettingsPage = true }) {
                                         Icon(Icons.Outlined.Tune, contentDescription = "Sistem & Update")
@@ -1132,23 +1122,28 @@ class MainActivity : ComponentActivity() {
                             }
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                 val p = appInstance.preferences
-                                val cardNotes = buildList {
-                                    if (network.isNotBlank()) add("Jaringan: $network")
-                                    if (holderName.isNotBlank()) add("Pemegang: $holderName")
-                                    add("Dipindai via Hybrid AI OCR (isi CVV/PIN manual di sini)")
-                                }.joinToString("\n")
+                                val atmClaims = listOf(
+                                    "no_kartu" to cardNumber,
+                                    "nama_bank" to bankName,
+                                    "jaringan" to network,
+                                    "berlaku" to expiry,
+                                    "nama_pemegang" to holderName
+                                )
                                 startActivity(
                                     Intent(this@MainActivity, com.personal.lifeos.vault.VaultActivity::class.java)
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, 0)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, 1)
                                         .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, finState.themeMode.name)
                                         .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p.getSupabaseUrl())
                                         .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p.getSupabaseAnonKey())
                                         .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p.getSupabaseEmail())
                                         .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p.getSupabasePassword())
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_CARD_LABEL, "$bankName ($network)")
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_CARD_NUMBER, cardNumber)
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_CARD_EXPIRY, expiry)
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_CARD_NOTES, cardNotes)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_VC_TEMPLATE, "KARTU_ATM")
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_VC_TITLE, "$bankName ($network)")
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_VC_ISSUER, bankName)
+                                        .putExtra(
+                                            com.personal.lifeos.vault.VaultActivity.EXTRA_PREFILL_VC_CLAIMS_JSON,
+                                            com.personal.lifeos.ai.HybridDocumentOcrEngine.encodeClaimsToJson(atmClaims)
+                                        )
                                 )
                             }
                             aiViewModel.clearScanState()

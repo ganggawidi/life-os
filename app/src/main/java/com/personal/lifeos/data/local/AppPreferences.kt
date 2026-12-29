@@ -215,7 +215,7 @@ class AppPreferences(context: Context) {
         _lastCloudSyncStatus.value = statusMessage
     }
 
-    // Keamanan Biometrik Sidik Jari Samsung
+    // Keamanan Biometrik Sidik Jari Samsung + Rentang Waktu Kunci Otomatis (berlaku ke Life OS & Vault)
     private val _biometricLockMode = MutableStateFlow(
         runCatching {
             BiometricLockMode.valueOf(prefs.getString("biometric_lock_mode", "OFF") ?: "OFF")
@@ -223,9 +223,22 @@ class AppPreferences(context: Context) {
     )
     val biometricLockMode: StateFlow<BiometricLockMode> = _biometricLockMode.asStateFlow()
 
+    // 0 = Selama aplikasi terbuka (cukup buka sekali), atau 5 / 15 / 30 / 60 menit
+    private val _biometricLockTimeoutMinutes = MutableStateFlow(
+        prefs.getInt("biometric_lock_timeout_min", 0).coerceAtLeast(0)
+    )
+    val biometricLockTimeoutMinutes: StateFlow<Int> = _biometricLockTimeoutMinutes.asStateFlow()
+
     fun setBiometricLockMode(mode: BiometricLockMode) {
         prefs.edit().putString("biometric_lock_mode", mode.name).apply()
         _biometricLockMode.value = mode
+    }
+
+    fun setBiometricLockTimeoutMinutes(context: android.content.Context, minutes: Int) {
+        val safe = minutes.coerceAtLeast(0)
+        prefs.edit().putInt("biometric_lock_timeout_min", safe).apply()
+        _biometricLockTimeoutMinutes.value = safe
+        com.personal.lifeos.vault.VaultSessionCache.setTimeoutMinutes(context, safe)
     }
 
     // Smart Burn-Rate Alert Deduplication per Week (mencegah spam notifikasi)

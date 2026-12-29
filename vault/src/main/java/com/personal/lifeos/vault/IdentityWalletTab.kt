@@ -76,7 +76,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import java.io.File
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -108,7 +112,7 @@ internal fun IdentityWalletTab(
 
     val identityPairs = remember(allEntries) {
         allEntries.mapIndexedNotNull { index, login ->
-            if (login.itemType == VaultItemType.IDENTITY) {
+            if (login.itemType == VaultItemType.IDENTITY || login.itemType == VaultItemType.CARD) {
                 index to PersonalVcWallet.decodeFromJsonOrMigrateLegacy(login)
             } else null
         }
@@ -785,16 +789,19 @@ internal fun IdentityWalletTab(
         }
     }
 
-    // ===== EDITOR TAMBAH / UBAH KARTU IDENTITAS VC + LAMPIRAN FOTO FISIK TERENKRIPSI =====
+    // ===== EDITOR TAMBAH / UBAH KARTU IDENTITAS & ATM + SCAN OCR + FOTO TERENKRIPSI =====
     if (showEditorSheet) {
         val existingIdx = editingPair?.first
         val exVc = editingPair?.second
         val isNewCard = existingIdx == null
+        val editorScope = rememberCoroutineScope()
         var selectedTemplate by remember(exVc) { mutableStateOf(exVc?.template ?: VcCardTemplate.KTP) }
         var cardTitle by remember(exVc) { mutableStateOf(exVc?.cardTitle ?: VcCardTemplate.KTP.displayName) }
         var issuerName by remember(exVc) { mutableStateOf(exVc?.issuerName ?: VcCardTemplate.KTP.defaultIssuer) }
         var validUntilIso by remember(exVc) { mutableStateOf(exVc?.validUntilIso ?: "") }
         var photoB64 by remember(exVc) { mutableStateOf(exVc?.photoJpegBase64 ?: "") }
+        var isScanningOcr by remember { mutableStateOf(false) }
+        var pendingOcrCameraUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
         val editableClaims = remember(exVc, selectedTemplate) {
             mutableStateListOf<VcClaim>().apply {
@@ -806,6 +813,63 @@ internal fun IdentityWalletTab(
                     }
                 }
             }
+        }
+
+        fun applyOcrScannedUri(uri: android.net.Uri) {
+            val scanner = VaultOcrBridge.scanCardImage
+            if (scanner == null) {
+                onShowMessage("Mesin Scan OCR belum tersedia.")
+                return
+            }
+            isScanningOcr = true
+            editorScope.launch {
+                val res = runCatching {
+                    scanner(context, uri, selectedTemplate == VcCardTemplate.KARTU_ATM)
+                }.getOrNull()
+                isScanningOcr = false
+                if (res != null) {
+                    val detectedTpl = VcCardTemplate.fromCode(res.templateCode)
+                    selectedTemplate = detectedTpl
+                    if (res.cardTitle.isNotBlank()) cardTitle = res.cardTitle
+                    if (res.issuerName.isNotBlank()) issuerName = res.issuerName
+                    if (res.validUntilIso.isNotBlank()) validUntilIso = res.validUntilIso
+                    if (res.photoBase64.isNotBlank()) photoB64 = res.photoBase64
+
+                    val scannedMap = res.claims.toMap()
+                    editableClaims.clear()
+                    detectedTpl.defaultClaims.forEach { (k, lbl, sens) ->
+                        editableClaims.add(VcClaim(key = k, label = lbl, value = scannedMap[k].orEmpty(), sensitive = sens))
+                    }
+                    res.claims.forEach { (k, v) ->
+                        if (editableClaims.none { it.key == k } && v.isNotBlank()) {
+                            editableClaims.add(
+                                VcClaim(
+                                    key = k,
+                                    label = k.replace('_', ' ').replaceFirstChar { it.uppercase() },
+                                    value = v,
+                                    sensitive = k.lowercase() in setOf("nik", "nip", "no_kartu", "cvv", "pin", "alamat")
+                                )
+                            )
+                        }
+                    }
+                    onShowMessage("Kartu dipindai otomatis (${res.engineLabel}) + foto dienkripsi.")
+                } else {
+                    onShowMessage("Teks kartu kurang terbaca. Silakan ulangi di tempat terang atau isi manual.")
+                }
+            }
+        }
+
+        val ocrCameraLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.TakePicture()
+        ) { ok ->
+            val u = pendingOcrCameraUri
+            if (ok && u != null) applyOcrScannedUri(u)
+        }
+
+        val ocrGalleryLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.GetContent()
+        ) { uri ->
+            if (uri != null) applyOcrScannedUri(uri)
         }
 
         val cameraPhotoLauncher = rememberLauncherForActivityResult(
@@ -844,10 +908,64 @@ internal fun IdentityWalletTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = if (isNewCard) "Tambah Kartu Identitas VC" else "Edit Kartu Identitas VC",
+                    text = if (isNewCard) "Tambah Kartu Identitas / ATM" else "Edit Kartu Identitas / ATM",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
+
+                // Fitur Scan Kartu (OCR Offline + Foto Terenkripsi) & Tap NFC langsung di editor manual!
+                if (VaultOcrBridge.scanCardImage != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (isScanningOcr) "Memindai kartu secara offline (ML Kit)..." else "Isi Otomatis via Scan Kartu (OCR Offline) / Tap NFC",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    enabled = !isScanningOcr,
+                                    onClick = {
+                                        onPrepareExternalLauncher()
+                                        val dir = File(context.cacheDir, "captures").apply { mkdirs() }
+                                        val file = File(dir, "vault_ocr_${System.currentTimeMillis()}.jpg")
+                                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                        pendingOcrCameraUri = uri
+                                        ocrCameraLauncher.launch(uri)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Scan Kamera", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    enabled = !isScanningOcr,
+                                    onClick = {
+                                        onPrepareExternalLauncher()
+                                        ocrGalleryLauncher.launch("image/*")
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Scan Galeri", maxLines = 1)
+                                }
+                                if (VaultOcrBridge.openNfcReader != null) {
+                                    OutlinedButton(
+                                        enabled = !isScanningOcr,
+                                        onClick = { VaultOcrBridge.openNfcReader?.invoke(context) },
+                                        modifier = Modifier.weight(0.85f)
+                                    ) {
+                                        Text("Tap NFC", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (isNewCard) {
                     Text("Pilih Jenis Kartu", style = MaterialTheme.typography.labelMedium)
@@ -1008,6 +1126,27 @@ internal fun IdentityWalletTab(
                             auditTrail = audit
                         )
                         val signed = PersonalVcWallet.signCredential(unsigned)
+                        if (signed.template == VcCardTemplate.KARTU_ATM) {
+                            val numVal = signed.claims.firstOrNull { it.key == "no_kartu" }?.value.orEmpty()
+                            val bankVal = signed.claims.firstOrNull { it.key == "nama_bank" }?.value.orEmpty().ifBlank { signed.issuerName }
+                            val netVal = signed.claims.firstOrNull { it.key == "jaringan" }?.value.orEmpty().ifBlank { "Debit" }
+                            val expVal = signed.claims.firstOrNull { it.key == "berlaku" }?.value.orEmpty()
+                            val holderVal = signed.claims.firstOrNull { it.key == "nama_pemegang" }?.value.orEmpty()
+                            val walletLink = signed.claims.firstOrNull { it.key == "linked_wallet_id" }?.value.orEmpty()
+                            VaultOcrBridge.syncCardPreview(
+                                context,
+                                WalletCardPreview(
+                                    cardId = signed.id,
+                                    bankName = bankVal,
+                                    linkedWalletId = walletLink,
+                                    maskedNumber = PersonalVcWallet.maskIdentifier(numVal.filter(Char::isDigit)),
+                                    network = netVal,
+                                    expiry = expVal,
+                                    holderName = holderVal,
+                                    accentHex = signed.template.accentHexLight
+                                )
+                            )
+                        }
                         onSaveIdentityLogin(existingIdx, PersonalVcWallet.toVaultLogin(signed), false)
                         showEditorSheet = false
                         onShowMessage("Kartu '${signed.cardTitle}' ditandatangani StrongBox/TEE & disimpan.")

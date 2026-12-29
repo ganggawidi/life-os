@@ -26,17 +26,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -51,6 +54,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,6 +86,7 @@ import com.personal.lifeos.ai.ScanDocMode
 import com.personal.lifeos.ui.AiAssistantViewModel
 import com.personal.lifeos.ui.AiUiState
 import com.personal.lifeos.ui.components.CleanCard
+import com.personal.lifeos.ui.components.RichMarkdownText
 import com.personal.lifeos.ui.util.Formatters
 
 /**
@@ -99,6 +105,7 @@ fun AiOsShell(
 ) {
     var aiTab by rememberSaveable { mutableIntStateOf(0) } // 0=Agent, 1=Otak Sistem, 2=Misi & Otomasi
     var showAddMemoryDialog by remember { mutableStateOf(false) }
+    var showRoomPickerSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         aiViewModel.refreshProactiveInsights()
@@ -126,14 +133,18 @@ fun AiOsShell(
                     }
                 },
                 title = {
-                    Column {
+                    Column(
+                        modifier = Modifier.clickable(enabled = aiTab == 0) { showRoomPickerSheet = true }
+                    ) {
                         Text(
-                            text = "Life OS AI",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                            text = if (aiTab == 0) aiState.activeRoomTitle else "Life OS AI",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${aiState.activeProviderLabel} · ${if (aiState.deepReasoningMode) "Nalar Pro" else "Cepat"}",
+                            text = aiState.activeProviderLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -142,19 +153,12 @@ fun AiOsShell(
                     }
                 },
                 actions = {
-                    FilterChip(
-                        selected = aiState.deepReasoningMode,
-                        onClick = { aiViewModel.setDeepReasoningMode(!aiState.deepReasoningMode) },
-                        label = {
-                            Text(
-                                if (aiState.deepReasoningMode) "Nalar Pro" else "Cepat",
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    )
                     if (aiTab == 0) {
-                        IconButton(onClick = aiViewModel::clearChat) {
-                            Icon(Icons.Outlined.DeleteSweep, contentDescription = "Bersihkan Chat")
+                        IconButton(onClick = { showRoomPickerSheet = true }) {
+                            Icon(Icons.Outlined.Forum, contentDescription = "Ganti Room Chat")
+                        }
+                        IconButton(onClick = aiViewModel::createNewRoom) {
+                            Icon(Icons.Outlined.AddComment, contentDescription = "Room Chat Baru")
                         }
                     }
                 },
@@ -208,6 +212,91 @@ fun AiOsShell(
                         aiViewModel.sendUserPrompt(prompt)
                     }
                 )
+            }
+        }
+    }
+
+    // Sheet Daftar Room Chat (Multi-Session)
+    if (showRoomPickerSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showRoomPickerSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Room Chat AI (${aiState.rooms.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Button(
+                        onClick = {
+                            aiViewModel.createNewRoom()
+                            showRoomPickerSheet = false
+                        }
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Room Baru")
+                    }
+                }
+                HorizontalDivider()
+                aiState.rooms.forEach { room ->
+                    val isSelected = room.id == aiState.activeRoomId
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                aiViewModel.switchRoom(room.id)
+                                showRoomPickerSheet = false
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = room.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${room.messages.size} pesan · ${Formatters.dateTime(room.updatedAtMs)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (aiState.rooms.size > 1) {
+                                IconButton(onClick = { aiViewModel.deleteRoom(room.id) }) {
+                                    Icon(
+                                        Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Hapus Room",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
@@ -282,6 +371,14 @@ private fun AiAgentConsoleTab(
 ) {
     val context = LocalContext.current
     var draft by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(aiState.messages.size, aiState.streamingReply.length) {
+        val total = aiState.messages.size + (if (aiState.isSending) 1 else 0)
+        if (total > 0) {
+            listState.animateScrollToItem((total - 1).coerceAtLeast(0))
+        }
+    }
 
     val speechLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -301,9 +398,10 @@ private fun AiAgentConsoleTab(
             .imePadding()
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Kartu Guardrail Persetujuan Aksi Sensitif (jika ada)
             aiState.pendingApproval?.let { approval ->
@@ -375,40 +473,59 @@ private fun AiAgentConsoleTab(
                 }
             } else {
                 items(aiState.messages, key = { it.id }) { msg ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (msg.isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                        border = if (msg.isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = if (msg.isUser) 36.dp else 0.dp,
-                                end = if (msg.isUser) 0.dp else 18.dp
-                            )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (msg.actionSummary.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(
+                                topStart = 16.dp,
+                                topEnd = 16.dp,
+                                bottomStart = if (msg.isUser) 16.dp else 4.dp,
+                                bottomEnd = if (msg.isUser) 4.dp else 16.dp
+                            ),
+                            color = if (msg.isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                            border = if (msg.isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(if (msg.isUser) 0.84f else 0.94f)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (msg.actionSummary.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    ) {
+                                        Text(
+                                            text = msg.actionSummary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                if (msg.isUser) {
+                                    Text(
+                                        text = msg.content,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    RichMarkdownText(
+                                        markdown = msg.content,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                                 Text(
-                                    text = "Aksi Sistem: ${msg.actionSummary}",
+                                    text = Formatters.timeOnly(msg.createdAtEpochMs),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold
+                                    color = if (msg.isUser) {
+                                        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
-                            Text(
-                                text = msg.content,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (msg.isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = Formatters.timeOnly(msg.createdAtEpochMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (msg.isUser) {
-                                    MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
                         }
                     }
                 }
@@ -418,17 +535,20 @@ private fun AiAgentConsoleTab(
                 item(key = "ai_os_sending") {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(0.94f)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Text(
-                                text = aiState.streamingReply.ifBlank { "AI Agent sedang bekerja..." },
-                                style = MaterialTheme.typography.bodySmall
+                            CircularProgressIndicator(modifier = Modifier.padding(top = 2.dp).size(15.dp), strokeWidth = 2.dp)
+                            RichMarkdownText(
+                                markdown = aiState.streamingReply.ifBlank { "AI Agent sedang bekerja..." },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }

@@ -106,41 +106,22 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = {
-                                val p = (context.applicationContext as? LifeOsApp)?.preferences
-                                context.startActivity(
-                                    Intent(context, com.personal.lifeos.vault.VaultActivity::class.java)
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, 0)
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, state.themeMode.name)
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p?.getSupabaseUrl().orEmpty())
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p?.getSupabaseAnonKey().orEmpty())
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p?.getSupabaseEmail().orEmpty())
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p?.getSupabasePassword().orEmpty())
-                                )
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Brankas Sandi")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val p = (context.applicationContext as? LifeOsApp)?.preferences
-                                context.startActivity(
-                                    Intent(context, com.personal.lifeos.vault.VaultActivity::class.java)
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, 1)
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, state.themeMode.name)
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p?.getSupabaseUrl().orEmpty())
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p?.getSupabaseAnonKey().orEmpty())
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p?.getSupabaseEmail().orEmpty())
-                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p?.getSupabasePassword().orEmpty())
-                                )
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Dompet ID (VC)")
-                        }
+                    Button(
+                        onClick = {
+                            val p = (context.applicationContext as? LifeOsApp)?.preferences
+                            context.startActivity(
+                                Intent(context, com.personal.lifeos.vault.VaultActivity::class.java)
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, 0)
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, state.themeMode.name)
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p?.getSupabaseUrl().orEmpty())
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p?.getSupabaseAnonKey().orEmpty())
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p?.getSupabaseEmail().orEmpty())
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p?.getSupabasePassword().orEmpty())
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Buka Vault & Dompet Identitas")
                     }
                 }
             }
@@ -856,6 +837,7 @@ fun SettingsScreen(
         item {
             val app = remember(context) { context.applicationContext as LifeOsApp }
             val bioMode by app.preferences.biometricLockMode.collectAsState()
+            val bioTimeoutMin by app.preferences.biometricLockTimeoutMinutes.collectAsState()
             val burnAlertEnabled by app.preferences.burnRateAlertsEnabled.collectAsState()
 
             CleanCard(modifier = Modifier.fillMaxWidth()) {
@@ -892,6 +874,22 @@ fun SettingsScreen(
                         ) {
                             Text(label)
                         }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Rentang Waktu Kunci Otomatis (Life OS & Vault): ${com.personal.lifeos.vault.VaultSessionCache.timeoutLabel(bioTimeoutMin)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0, 5, 15, 30, 60).forEach { mins ->
+                        FilterChip(
+                            selected = bioTimeoutMin == mins,
+                            onClick = { app.preferences.setBiometricLockTimeoutMinutes(context, mins) },
+                            label = { Text(com.personal.lifeos.vault.VaultSessionCache.timeoutLabel(mins)) }
+                        )
                     }
                 }
 
