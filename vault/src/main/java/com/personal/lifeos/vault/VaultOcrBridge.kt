@@ -42,10 +42,27 @@ object VaultOcrBridge {
     private const val KEY_PREVIEWS_JSON = "card_previews_v1"
 
     @Volatile
-    var scanCardImage: (suspend (Context, Uri, Boolean) -> VaultScannedCardResult?)? = null
+    var scanCardImage: (suspend (Context, Uri, String) -> VaultScannedCardResult?)? = null
 
     @Volatile
     var openNfcReader: ((Context) -> Unit)? = null
+
+    /**
+     * Daftar dompet dari tab Keuangan (id -> nama) agar kartu ATM di Vault
+     * bisa ditautkan secara manual dengan 1 ketuk chip dompet.
+     */
+    @Volatile
+    var availableFinanceWallets: List<Pair<String, String>> = listOf(
+        "mybca" to "myBCA",
+        "brimo" to "BRImo",
+        "jago" to "Bank Jago",
+        "seabank" to "SeaBank",
+        "wondr" to "wondr BNI",
+        "gopay" to "GoPay",
+        "ovo" to "OVO",
+        "dana" to "DANA",
+        "cash" to "Tunai"
+    )
 
     fun syncCardPreview(context: Context, preview: WalletCardPreview) {
         val current = loadAllCardPreviews(context).toMutableList()

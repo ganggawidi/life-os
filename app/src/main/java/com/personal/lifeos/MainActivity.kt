@@ -214,7 +214,9 @@ class MainActivity : ComponentActivity() {
                 var showNfcPage by rememberSaveable { mutableStateOf(false) }
                 val vpnRuntime by VpnStateHolder.state.collectAsStateWithLifecycle()
                 var showScannerSheet by remember { mutableStateOf(false) }
-                var isBiometricUnlocked by rememberSaveable { mutableStateOf(false) }
+                var isBiometricUnlocked by rememberSaveable {
+                    mutableStateOf(com.personal.lifeos.vault.VaultSessionCache.isAppSessionValid(this@MainActivity))
+                }
                 var lastPausedAtMs by rememberSaveable { mutableLongStateOf(0L) }
 
                 var showAddTxSheet by remember { mutableStateOf(false) }
@@ -256,12 +258,14 @@ class MainActivity : ComponentActivity() {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_PAUSE) {
                             lastPausedAtMs = System.currentTimeMillis()
+                            com.personal.lifeos.vault.VaultSessionCache.touchAppActivity()
                             LifeOsWidgetProvider.refreshAll(this@MainActivity)
                         } else if (event == Lifecycle.Event.ON_RESUME) {
                             val appRef = application as LifeOsApp
-                            val timeoutMin = appRef.preferences.biometricLockTimeoutMinutes.value
-                            if (timeoutMin > 0 && lastPausedAtMs > 0L && System.currentTimeMillis() - lastPausedAtMs > timeoutMin * 60_000L) {
+                            if (isBiometricUnlocked && !com.personal.lifeos.vault.VaultSessionCache.isAppSessionValid(this@MainActivity)) {
                                 isBiometricUnlocked = false
+                            } else if (!isBiometricUnlocked && com.personal.lifeos.vault.VaultSessionCache.isAppSessionValid(this@MainActivity)) {
+                                isBiometricUnlocked = true
                             }
                             isNotifListenerActive = BankNotificationListenerService.isEnabled(this@MainActivity)
                             isPostNotifGranted = checkPostNotifGranted()
@@ -423,7 +427,10 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) {
                         BiometricGate.authenticate(
                             context = this@MainActivity,
-                            onSuccess = { isBiometricUnlocked = true }
+                            onSuccess = {
+                                com.personal.lifeos.vault.VaultSessionCache.markAppUnlocked()
+                                isBiometricUnlocked = true
+                            }
                         )
                     }
                     Scaffold { lockPadding ->
@@ -447,7 +454,10 @@ class MainActivity : ComponentActivity() {
                                 onClick = {
                                     BiometricGate.authenticate(
                                         context = this@MainActivity,
-                                        onSuccess = { isBiometricUnlocked = true }
+                                        onSuccess = {
+                                            com.personal.lifeos.vault.VaultSessionCache.markAppUnlocked()
+                                            isBiometricUnlocked = true
+                                        }
                                     )
                                 }
                             ) {

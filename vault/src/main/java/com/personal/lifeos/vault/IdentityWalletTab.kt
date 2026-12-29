@@ -57,6 +57,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -77,6 +78,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import java.io.File
@@ -429,6 +431,61 @@ internal fun IdentityWalletTab(
                                         Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("Foto Fisik")
+                                    }
+                                }
+                            }
+
+                            if (vc.template == VcCardTemplate.KARTU_ATM) {
+                                val currentLinkedWallet = vc.claims.firstOrNull { it.key == "linked_wallet_id" }?.value.orEmpty()
+                                val financeWallets = remember { VaultOcrBridge.availableFinanceWallets }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = "Tautkan Manual ke Dompet Keuangan",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            financeWallets.forEach { (wId, wName) ->
+                                                val selected = currentLinkedWallet.equals(wId, ignoreCase = true)
+                                                FilterChip(
+                                                    selected = selected,
+                                                    onClick = {
+                                                        val newWalletId = if (selected) "" else wId
+                                                        val newClaims = vc.claims.filterNot { it.key == "linked_wallet_id" } +
+                                                            if (newWalletId.isNotBlank()) listOf(VcClaim("linked_wallet_id", "Tautan Dompet Keuangan", newWalletId, false)) else emptyList()
+                                                        val updatedVc = PersonalVcWallet.signCredential(vc.copy(claims = newClaims))
+                                                        val numVal = updatedVc.claims.firstOrNull { it.key == "no_kartu" }?.value.orEmpty()
+                                                        val bankVal = updatedVc.claims.firstOrNull { it.key == "nama_bank" }?.value.orEmpty().ifBlank { updatedVc.issuerName }
+                                                        val netVal = updatedVc.claims.firstOrNull { it.key == "jaringan" }?.value.orEmpty().ifBlank { "Debit" }
+                                                        val expVal = updatedVc.claims.firstOrNull { it.key == "berlaku" }?.value.orEmpty()
+                                                        val holderVal = updatedVc.claims.firstOrNull { it.key == "nama_pemegang" }?.value.orEmpty()
+                                                        VaultOcrBridge.syncCardPreview(
+                                                            context,
+                                                            WalletCardPreview(
+                                                                cardId = updatedVc.id,
+                                                                bankName = bankVal,
+                                                                linkedWalletId = newWalletId,
+                                                                maskedNumber = PersonalVcWallet.maskIdentifier(numVal.filter(Char::isDigit)),
+                                                                network = netVal,
+                                                                expiry = expVal,
+                                                                holderName = holderVal,
+                                                                accentHex = updatedVc.template.accentHexLight
+                                                            )
+                                                        )
+                                                        onSaveIdentityLogin(vaultIdx, PersonalVcWallet.toVaultLogin(updatedVc), false)
+                                                        activeDetailPair = vaultIdx to updatedVc
+                                                        onShowMessage(if (newWalletId.isNotBlank()) "Kartu ditautkan ke dompet $wName." else "Tautan dompet dilepas.")
+                                                    },
+                                                    label = { Text(wName, style = MaterialTheme.typography.labelSmall) }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -801,16 +858,42 @@ internal fun IdentityWalletTab(
         var validUntilIso by remember(exVc) { mutableStateOf(exVc?.validUntilIso ?: "") }
         var photoB64 by remember(exVc) { mutableStateOf(exVc?.photoJpegBase64 ?: "") }
         var isScanningOcr by remember { mutableStateOf(false) }
-        var pendingOcrCameraUri by remember { mutableStateOf<android.net.Uri?>(null) }
+        var pendingOcrCameraUriStr by rememberSaveable { mutableStateOf<String?>(null) }
+        var linkedWalletId by remember(exVc) {
+            mutableStateOf(exVc?.claims?.firstOrNull { it.key == "linked_wallet_id" }?.value.orEmpty())
+        }
 
-        val editableClaims = remember(exVc, selectedTemplate) {
+        // PENTING: Hanya di-key pada exVc (BUKAN selectedTemplate!) agar saat OCR selesai & mengubah
+        // selectedTemplate, nilai kolom yang baru diisi AI TIDAK ter-reset ulang menjadi kosong!
+        val editableClaims = remember(exVc) {
             mutableStateListOf<VcClaim>().apply {
-                if (exVc != null && exVc.template == selectedTemplate) {
-                    addAll(exVc.claims)
+                if (exVc != null) {
+                    val existingMap = exVc.claims.associateBy { it.key }
+                    exVc.template.defaultClaims.forEach { (k, lbl, sens) ->
+                        if (k != "linked_wallet_id") {
+                            val prev = existingMap[k]
+                            add(VcClaim(key = k, label = lbl, value = prev?.value.orEmpty(), sensitive = prev?.sensitive ?: sens))
+                        }
+                    }
+                    exVc.claims.forEach { c ->
+                        if (c.key != "linked_wallet_id" && none { it.key == c.key }) add(c)
+                    }
                 } else {
                     selectedTemplate.defaultClaims.forEach { (k, lbl, sens) ->
-                        add(VcClaim(key = k, label = lbl, value = "", sensitive = sens))
+                        if (k != "linked_wallet_id") {
+                            add(VcClaim(key = k, label = lbl, value = "", sensitive = sens))
+                        }
                     }
+                }
+            }
+        }
+
+        fun resetClaimsForTemplate(tpl: VcCardTemplate) {
+            val prevValues = editableClaims.associate { it.key to it.value }
+            editableClaims.clear()
+            tpl.defaultClaims.forEach { (k, lbl, sens) ->
+                if (k != "linked_wallet_id") {
+                    editableClaims.add(VcClaim(key = k, label = lbl, value = prevValues[k].orEmpty(), sensitive = sens))
                 }
             }
         }
@@ -818,13 +901,13 @@ internal fun IdentityWalletTab(
         fun applyOcrScannedUri(uri: android.net.Uri) {
             val scanner = VaultOcrBridge.scanCardImage
             if (scanner == null) {
-                onShowMessage("Mesin Scan OCR belum tersedia.")
+                onShowMessage("Mesin Scan AI belum tersedia.")
                 return
             }
             isScanningOcr = true
             editorScope.launch {
                 val res = runCatching {
-                    scanner(context, uri, selectedTemplate == VcCardTemplate.KARTU_ATM)
+                    scanner(context, uri, selectedTemplate.code)
                 }.getOrNull()
                 isScanningOcr = false
                 if (res != null) {
@@ -835,26 +918,30 @@ internal fun IdentityWalletTab(
                     if (res.validUntilIso.isNotBlank()) validUntilIso = res.validUntilIso
                     if (res.photoBase64.isNotBlank()) photoB64 = res.photoBase64
 
-                    val scannedMap = res.claims.toMap()
+                    val scannedMap = res.claims.associate { (k, v) -> k.lowercase() to v }
                     editableClaims.clear()
                     detectedTpl.defaultClaims.forEach { (k, lbl, sens) ->
-                        editableClaims.add(VcClaim(key = k, label = lbl, value = scannedMap[k].orEmpty(), sensitive = sens))
+                        if (k != "linked_wallet_id") {
+                            editableClaims.add(VcClaim(key = k, label = lbl, value = scannedMap[k.lowercase()].orEmpty(), sensitive = sens))
+                        }
                     }
                     res.claims.forEach { (k, v) ->
-                        if (editableClaims.none { it.key == k } && v.isNotBlank()) {
+                        val lk = k.lowercase()
+                        if (lk != "linked_wallet_id" && editableClaims.none { it.key.equals(lk, ignoreCase = true) } && v.isNotBlank()) {
                             editableClaims.add(
                                 VcClaim(
-                                    key = k,
-                                    label = k.replace('_', ' ').replaceFirstChar { it.uppercase() },
+                                    key = lk,
+                                    label = lk.replace('_', ' ').replaceFirstChar { it.uppercase() },
                                     value = v,
-                                    sensitive = k.lowercase() in setOf("nik", "nip", "no_kartu", "cvv", "pin", "alamat")
+                                    sensitive = lk in setOf("nik", "nip", "no_kartu", "cvv", "pin", "alamat")
                                 )
                             )
                         }
                     }
-                    onShowMessage("Kartu dipindai otomatis (${res.engineLabel}) + foto dienkripsi.")
+                    val filledCount = editableClaims.count { it.value.isNotBlank() }
+                    onShowMessage("AI mengisi $filledCount kolom otomatis (${res.engineLabel}) + foto dienkripsi.")
                 } else {
-                    onShowMessage("Teks kartu kurang terbaca. Silakan ulangi di tempat terang atau isi manual.")
+                    onShowMessage("Gagal menganalisis foto kartu. Pastikan OpenRouter API Key aktif atau pencahayaan jelas.")
                 }
             }
         }
@@ -862,8 +949,10 @@ internal fun IdentityWalletTab(
         val ocrCameraLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.TakePicture()
         ) { ok ->
-            val u = pendingOcrCameraUri
-            if (ok && u != null) applyOcrScannedUri(u)
+            val uStr = pendingOcrCameraUriStr
+            if (ok && !uStr.isNullOrBlank()) {
+                applyOcrScannedUri(android.net.Uri.parse(uStr))
+            }
         }
 
         val ocrGalleryLauncher = rememberLauncherForActivityResult(
@@ -923,11 +1012,14 @@ internal fun IdentityWalletTab(
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = if (isScanningOcr) "Memindai kartu secara offline (ML Kit)..." else "Isi Otomatis via Scan Kartu (OCR Offline) / Tap NFC",
+                                text = if (isScanningOcr) "AI sedang memindai & mengisi seluruh kolom kartu..." else "Isi Otomatis via Scan AI (Foto/Galeri) / Tap NFC",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
                             )
+                            if (isScanningOcr) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 OutlinedButton(
                                     enabled = !isScanningOcr,
@@ -936,7 +1028,7 @@ internal fun IdentityWalletTab(
                                         val dir = File(context.cacheDir, "captures").apply { mkdirs() }
                                         val file = File(dir, "vault_ocr_${System.currentTimeMillis()}.jpg")
                                         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                                        pendingOcrCameraUri = uri
+                                        pendingOcrCameraUriStr = uri.toString()
                                         ocrCameraLauncher.launch(uri)
                                     },
                                     modifier = Modifier.weight(1f)
@@ -977,6 +1069,7 @@ internal fun IdentityWalletTab(
                                     selectedTemplate = tpl
                                     cardTitle = tpl.displayName
                                     issuerName = tpl.defaultIssuer
+                                    resetClaimsForTemplate(tpl)
                                 },
                                 label = { Text(tpl.code.replace('_', ' ')) }
                             )
@@ -1011,6 +1104,26 @@ internal fun IdentityWalletTab(
                 }
 
                 HorizontalDivider()
+                if (selectedTemplate == VcCardTemplate.KARTU_ATM) {
+                    Text(
+                        text = "Tautkan Manual ke Dompet di Tab Keuangan (Opsional)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    val financeWallets = remember { VaultOcrBridge.availableFinanceWallets }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        financeWallets.forEach { (wId, wName) ->
+                            val isChosen = linkedWalletId.equals(wId, ignoreCase = true)
+                            FilterChip(
+                                selected = isChosen,
+                                onClick = { linkedWalletId = if (isChosen) "" else wId },
+                                label = { Text(wName, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                }
                 Text("Atribut / Claim Identitas", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
 
                 editableClaims.forEachIndexed { idx, claim ->
@@ -1100,7 +1213,11 @@ internal fun IdentityWalletTab(
                 Button(
                     enabled = cardTitle.isNotBlank() && editableClaims.any { it.value.isNotBlank() },
                     onClick = {
-                        val nonBlankClaims = editableClaims.filter { it.value.isNotBlank() }
+                        val nonBlankClaims = editableClaims.filter { it.value.isNotBlank() }.toMutableList()
+                        if (selectedTemplate == VcCardTemplate.KARTU_ATM && linkedWalletId.isNotBlank()) {
+                            nonBlankClaims.removeAll { it.key == "linked_wallet_id" }
+                            nonBlankClaims.add(VcClaim("linked_wallet_id", "Tautan Dompet Keuangan", linkedWalletId, sensitive = false))
+                        }
                         val audit = if (exVc == null) {
                             listOf(
                                 VcAuditLog(

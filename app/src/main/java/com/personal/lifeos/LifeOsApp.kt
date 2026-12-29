@@ -32,39 +32,99 @@ class LifeOsApp : Application() {
         super.onCreate()
         SyncTombstoneTracker.init(this)
         com.personal.lifeos.ai.SystemLearningEngine.init(this)
-        // Hubungkan Hybrid OCR & NFC Reader ke Vault Dompet ID agar bisa Scan Kartu langsung dari Vault
-        com.personal.lifeos.vault.VaultOcrBridge.scanCardImage = { ctx, uri, isBankCard ->
-            val rawText = com.personal.lifeos.ai.HybridDocumentOcrEngine.extractTextOffline(ctx, uri).getOrNull().orEmpty()
-            val photoB64 = com.personal.lifeos.ai.GeminiClient.compressUriToBase64Jpeg(ctx, uri, maxDim = 840).getOrNull().orEmpty()
-            if (isBankCard) {
-                val parsed = com.personal.lifeos.ai.HybridDocumentOcrEngine.parseBankCardFromOcrText(rawText)
-                val claims = buildList {
-                    if (parsed.cardNumber.isNotBlank()) add("no_kartu" to parsed.cardNumber)
-                    if (parsed.bankName.isNotBlank()) add("nama_bank" to parsed.bankName)
-                    if (parsed.cardNetwork.isNotBlank()) add("jaringan" to parsed.cardNetwork)
-                    if (parsed.expiryMmYy.isNotBlank()) add("berlaku" to parsed.expiryMmYy)
-                    if (parsed.holderName.isNotBlank()) add("nama_pemegang" to parsed.holderName)
+        com.personal.lifeos.vault.VaultSessionCache.init(this)
+
+        // Hubungkan Hybrid AI OCR (OpenRouter Vision + fallback ML Kit Offline) & NFC Reader ke Vault Dompet ID
+        com.personal.lifeos.vault.VaultOcrBridge.scanCardImage = { ctx, uri, templateHint ->
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val photoB64 = com.personal.lifeos.ai.GeminiClient
+                    .compressUriToBase64Jpeg(ctx, uri, maxDim = 960)
+                    .getOrNull()
+                    .orEmpty()
+                val orKey = preferences.openRouterApiKey.value.trim()
+                val orVisionModel = preferences.openRouterVisionModel.value.trim()
+                val isAtmHint = templateHint.equals("KARTU_ATM", ignoreCase = true)
+
+                // Jalur 1 (Akurasi Tertinggi): OpenRouter Vision AI memetakan otomatis seluruh kolom resmi kartu Indonesia
+                if (orKey.isNotBlank() && photoB64.isNotBlank()) {
+                    if (isAtmHint) {
+                        val atmVision = com.personal.lifeos.ai.HybridDocumentOcrEngine.analyzeBankCardWithVision(
+                            openRouterApiKey = orKey,
+                            visionModel = orVisionModel,
+                            imageBase64 = photoB64
+                        ).getOrNull()
+                        if (atmVision != null && (atmVision.cardNumber.isNotBlank() || atmVision.bankName.isNotBlank())) {
+                            val claims = buildList {
+                                if (atmVision.cardNumber.isNotBlank()) add("no_kartu" to atmVision.cardNumber)
+                                if (atmVision.bankName.isNotBlank()) add("nama_bank" to atmVision.bankName)
+                                if (atmVision.cardNetwork.isNotBlank()) add("jaringan" to atmVision.cardNetwork)
+                                if (atmVision.expiryMmYy.isNotBlank()) add("berlaku" to atmVision.expiryMmYy)
+                                if (atmVision.holderName.isNotBlank()) add("nama_pemegang" to atmVision.holderName)
+                            }
+                            return@withContext com.personal.lifeos.vault.VaultScannedCardResult(
+                                templateCode = "KARTU_ATM",
+                                cardTitle = "${atmVision.bankName} (${atmVision.cardNetwork})".trim(),
+                                issuerName = atmVision.bankName,
+                                validUntilIso = "",
+                                claims = claims,
+                                photoBase64 = photoB64,
+                                engineLabel = atmVision.ocrEngineLabel
+                            )
+                        }
+                    } else {
+                        val idVision = com.personal.lifeos.ai.HybridDocumentOcrEngine.analyzeIdCardWithVision(
+                            openRouterApiKey = orKey,
+                            visionModel = orVisionModel,
+                            imageBase64 = photoB64,
+                            photoCachePath = ""
+                        ).getOrNull()
+                        if (idVision != null && idVision.claims.isNotEmpty()) {
+                            return@withContext com.personal.lifeos.vault.VaultScannedCardResult(
+                                templateCode = idVision.templateCode,
+                                cardTitle = idVision.cardTitle,
+                                issuerName = idVision.issuerName,
+                                validUntilIso = idVision.validUntilIso,
+                                claims = idVision.claims,
+                                photoBase64 = photoB64,
+                                engineLabel = idVision.ocrEngineLabel
+                            )
+                        }
+                    }
                 }
-                com.personal.lifeos.vault.VaultScannedCardResult(
-                    templateCode = "KARTU_ATM",
-                    cardTitle = "${parsed.bankName} (${parsed.cardNetwork})".trim(),
-                    issuerName = parsed.bankName,
-                    validUntilIso = "",
-                    claims = claims,
-                    photoBase64 = photoB64,
-                    engineLabel = parsed.ocrEngineLabel
-                )
-            } else {
-                val parsed = com.personal.lifeos.ai.HybridDocumentOcrEngine.parseIdCardFromOcrText(rawText)
-                com.personal.lifeos.vault.VaultScannedCardResult(
-                    templateCode = parsed.templateCode,
-                    cardTitle = parsed.cardTitle,
-                    issuerName = parsed.issuerName,
-                    validUntilIso = parsed.validUntilIso,
-                    claims = parsed.claims,
-                    photoBase64 = photoB64,
-                    engineLabel = parsed.ocrEngineLabel
-                )
+
+                // Jalur 2 (Fallback Offline 100% di HP): Google ML Kit Text Recognition
+                val rawText = com.personal.lifeos.ai.HybridDocumentOcrEngine.extractTextOffline(ctx, uri).getOrNull().orEmpty()
+                if (rawText.isBlank() && photoB64.isBlank()) return@withContext null
+                if (isAtmHint) {
+                    val parsed = com.personal.lifeos.ai.HybridDocumentOcrEngine.parseBankCardFromOcrText(rawText)
+                    val claims = buildList {
+                        if (parsed.cardNumber.isNotBlank()) add("no_kartu" to parsed.cardNumber)
+                        if (parsed.bankName.isNotBlank()) add("nama_bank" to parsed.bankName)
+                        if (parsed.cardNetwork.isNotBlank()) add("jaringan" to parsed.cardNetwork)
+                        if (parsed.expiryMmYy.isNotBlank()) add("berlaku" to parsed.expiryMmYy)
+                        if (parsed.holderName.isNotBlank()) add("nama_pemegang" to parsed.holderName)
+                    }
+                    com.personal.lifeos.vault.VaultScannedCardResult(
+                        templateCode = "KARTU_ATM",
+                        cardTitle = "${parsed.bankName} (${parsed.cardNetwork})".trim(),
+                        issuerName = parsed.bankName,
+                        validUntilIso = "",
+                        claims = claims,
+                        photoBase64 = photoB64,
+                        engineLabel = parsed.ocrEngineLabel
+                    )
+                } else {
+                    val parsed = com.personal.lifeos.ai.HybridDocumentOcrEngine.parseIdCardFromOcrText(rawText)
+                    com.personal.lifeos.vault.VaultScannedCardResult(
+                        templateCode = parsed.templateCode,
+                        cardTitle = parsed.cardTitle,
+                        issuerName = parsed.issuerName,
+                        validUntilIso = parsed.validUntilIso,
+                        claims = parsed.claims,
+                        photoBase64 = photoB64,
+                        engineLabel = parsed.ocrEngineLabel
+                    )
+                }
             }
         }
         com.personal.lifeos.vault.VaultOcrBridge.openNfcReader = { ctx ->
@@ -103,6 +163,15 @@ class LifeOsApp : Application() {
             }
             if (preferences.supabaseConfigured.value && preferences.autoCloudSyncEnabled.value) {
                 SupabaseSyncManager.syncNow(this@LifeOsApp)
+            }
+        }
+        // Sinkronkan daftar Dompet Keuangan secara live ke Vault agar kartu ATM bisa ditautkan manual 1-ketuk
+        appScope.launch {
+            repository.wallets.collect { list ->
+                if (list.isNotEmpty()) {
+                    com.personal.lifeos.vault.VaultOcrBridge.availableFinanceWallets =
+                        list.map { it.id to it.name }
+                }
             }
         }
     }

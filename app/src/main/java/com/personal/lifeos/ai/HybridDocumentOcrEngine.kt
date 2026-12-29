@@ -120,14 +120,26 @@ object HybridDocumentOcrEngine {
 
         val namaVal = extractAfterLabel(lines, listOf("NAMA LENGKAP", "NAMA PESERTA", "NAMA WAJIB PAJAK", "NAMA", "NAME"))
         val ttlVal = extractAfterLabel(lines, listOf("TEMPAT/TGL LAHIR", "TEMPAT TGL LAHIR", "TEMPAT/TANGGAL LAHIR", "TTL", "LAHIR"))
+        val jkVal = extractAfterLabel(lines, listOf("JENIS KELAMIN", "KELAMIN", "SEX"))
+            ?: Regex("(?i)\\b(LAKI-LAKI|PEREMPUAN|PRIA|WANITA)\\b").find(rawText)?.value?.uppercase()
         val alamatVal = extractAfterLabel(lines, listOf("ALAMAT", "ADDRESS"))
+        val rtRwVal = extractAfterLabel(lines, listOf("RT/RW", "RT / RW"))
+            ?: Regex("\\b\\d{3}\\s*/\\s*\\d{3}\\b").find(rawText)?.value?.replace(" ", "")
+        val kelDesaVal = extractAfterLabel(lines, listOf("KEL/DESA", "KELURAHAN", "DESA"))
+        val kecVal = extractAfterLabel(lines, listOf("KECAMATAN"))
+        val agamaVal = extractAfterLabel(lines, listOf("AGAMA"))
+        val kawinVal = extractAfterLabel(lines, listOf("STATUS PERKAWINAN", "PERKAWINAN"))
         val pekerjaanVal = extractAfterLabel(lines, listOf("PEKERJAAN"))
+        val wniVal = extractAfterLabel(lines, listOf("KEWARGANEGARAAN"))
+            ?: if (upper.contains("WNI")) "WNI" else null
         val golDarahVal = Regex("(?i)gol\\.?\\s*darah\\s*[:\\-]?\\s*(AB|A|B|O|-)").find(rawText)?.groupValues?.getOrNull(1)?.uppercase()
         val jabatanVal = extractAfterLabel(lines, listOf("JABATAN"))
         val instansiVal = extractAfterLabel(lines, listOf("INSTANSI", "UNIT KERJA", "SATUAN KERJA", "KEMENTERIAN", "BADAN"))
         val golonganVal = extractAfterLabel(lines, listOf("PANGKAT", "GOLONGAN", "GOL/RUANG"))
         val faskesVal = extractAfterLabel(lines, listOf("FASKES", "TINGKAT I", "FASKES TINGKAT"))
         val kelasVal = Regex("(?i)kelas\\s*(rawat)?\\s*[:\\-]?\\s*(I{1,3}|1|2|3)").find(rawText)?.groupValues?.getOrNull(2)?.uppercase()
+        val poldaVal = extractAfterLabel(lines, listOf("POLDA", "POLRES", "METRO JAYA"))
+            ?: Regex("(?i)(POLDA\\s+[A-Z\\s]+|METRO\\s+JAYA)").find(rawText)?.value?.trim()
         val validUntilIso = extractValidityIsoDate(rawText)
 
         when (templateCode) {
@@ -135,9 +147,16 @@ object HybridDocumentOcrEngine {
                 addIfNotBlank("nik", nik16)
                 addIfNotBlank("nama", namaVal)
                 addIfNotBlank("ttl", ttlVal)
+                addIfNotBlank("jenis_kelamin", jkVal)
                 addIfNotBlank("gol_darah", golDarahVal)
                 addIfNotBlank("alamat", alamatVal)
+                addIfNotBlank("rt_rw", rtRwVal)
+                addIfNotBlank("kel_desa", kelDesaVal)
+                addIfNotBlank("kecamatan", kecVal)
+                addIfNotBlank("agama", agamaVal)
+                addIfNotBlank("status_perkawinan", kawinVal)
                 addIfNotBlank("pekerjaan", pekerjaanVal)
+                addIfNotBlank("kewarganegaraan", wniVal)
             }
             "KARTU_ASN" -> {
                 addIfNotBlank("nip", nip18)
@@ -150,6 +169,8 @@ object HybridDocumentOcrEngine {
                 addIfNotBlank("no_kartu", bpjs13 ?: Regex("\\b\\d{13}\\b").find(rawText.replace(" ", ""))?.value)
                 addIfNotBlank("nama", namaVal)
                 addIfNotBlank("nik", nik16)
+                addIfNotBlank("tgl_lahir", ttlVal)
+                addIfNotBlank("alamat", alamatVal)
                 addIfNotBlank("faskes", faskesVal)
                 addIfNotBlank("kelas", kelasVal)
             }
@@ -157,14 +178,21 @@ object HybridDocumentOcrEngine {
                 val noSim = Regex("\\b\\d{4}[-\\s]?\\d{4}[-\\s]?\\d{6}\\b").find(rawText)?.value
                     ?: Regex("\\b\\d{12,14}\\b").find(rawText.replace(" ", ""))?.value
                 val golSim = Regex("(?i)\\bSIM\\s*(A|B1|B2|BI|BII|C|CI|CII|D)\\b").find(rawText)?.groupValues?.getOrNull(1)?.uppercase()
+                    ?: Regex("(?m)^\\s*(A|B1|B2|BI|BII|C|CI|CII|D)\\s*$").find(upper)?.groupValues?.getOrNull(1)
                 addIfNotBlank("no_sim", noSim)
                 addIfNotBlank("gol_sim", golSim)
                 addIfNotBlank("nama", namaVal)
+                addIfNotBlank("ttl", ttlVal)
+                addIfNotBlank("gol_darah", listOfNotNull(golDarahVal, jkVal).joinToString(" / ").ifBlank { null })
                 addIfNotBlank("alamat", alamatVal)
+                addIfNotBlank("pekerjaan", pekerjaanVal)
+                addIfNotBlank("polda", poldaVal)
             }
             "NPWP" -> {
                 addIfNotBlank("npwp", npwpDigits ?: nik16)
                 addIfNotBlank("nama", namaVal)
+                addIfNotBlank("nik", nik16)
+                addIfNotBlank("alamat", alamatVal)
                 addIfNotBlank("kpp", extractAfterLabel(lines, listOf("KPP", "TERDAFTAR")))
             }
             "PASPOR" -> {
@@ -173,6 +201,7 @@ object HybridDocumentOcrEngine {
                 addIfNotBlank("nama", namaVal)
                 addIfNotBlank("kewarganegaraan", if (upper.contains("INDONESIA") || upper.contains("IDN")) "INDONESIA" else null)
                 addIfNotBlank("tgl_lahir", ttlVal)
+                addIfNotBlank("jenis_kelamin", jkVal)
             }
             else -> {
                 addIfNotBlank("id_number", nip18 ?: nik16 ?: bpjs13 ?: npwpDigits)
@@ -281,17 +310,28 @@ object HybridDocumentOcrEngine {
         photoCachePath: String
     ): Result<SmartScanResult.IdentityCard> = withContext(Dispatchers.IO) {
         val prompt = """
-            Ekstrak seluruh atribut yang terbaca dari foto kartu identitas ini ke dalam JSON valid SAJA:
+            Identifikasi jenis kartu pada foto ini dan ekstrak SELURUH atribut yang tercetak dengan sangat akurat ke dalam JSON valid SAJA (tanpa teks tambahan):
             {
-              "template_code": "pilih satu: KTP, KARTU_ASN, SIM, BPJS_KIS, NPWP, PASPOR, CUSTOM_VC",
-              "card_title": "Judul Kartu",
-              "issuer_name": "Instansi Penerbit",
-              "valid_until_iso": "YYYY-MM-DD atau kosong jika Seumur Hidup",
+              "template_code": "PILIH SATU: KTP, SIM, KARTU_ASN, BPJS_KIS, NPWP, PASPOR, IJAZAH, KARTU_ATM, CUSTOM_VC",
+              "card_title": "Judul Kartu (misal: e-KTP, SIM C, Kartu Pegawai ASN, BCA Visa Debit)",
+              "issuer_name": "Instansi / Bank Penerbit",
+              "valid_until_iso": "YYYY-MM-DD (atau kosong jika Seumur Hidup / tidak ada)",
               "claims": [
-                {"key": "nik atau nip atau nama atau ttl atau alamat atau jabatan atau instansi atau no_kartu atau no_sim atau npwp atau no_paspor", "value": "nilai persis seperti di kartu"}
+                {"key": "nama_key_persis_dibawah", "value": "nilai persis seperti tercetak"}
               ]
             }
-            Pastikan nomor identitas (NIK/NIP/No Kartu) dibaca sangat teliti tanpa salah digit.
+
+            WAJIB gunakan nama key persis sesuai jenis kartu:
+            - Jika KTP: nik, nama, ttl, jenis_kelamin, gol_darah, alamat, rt_rw, kel_desa, kecamatan, agama, status_perkawinan, pekerjaan, kewarganegaraan
+            - Jika SIM: no_sim, gol_sim, nama, ttl, gol_darah, alamat, pekerjaan, polda
+            - Jika KARTU_ASN: nip, nama, jabatan, instansi, golongan, status
+            - Jika BPJS_KIS: no_kartu, nama, nik, tgl_lahir, alamat, faskes, kelas
+            - Jika NPWP: npwp, nitku, nama, nik, alamat, kpp, tgl_terdaftar
+            - Jika PASPOR: no_paspor, nama, kewarganegaraan, tgl_lahir, tempat_lahir, jenis_kelamin, tgl_terbit, kantor
+            - Jika IJAZAH: no_ijazah, nama, institusi, prodi, tahun
+            - Jika KARTU_ATM: no_kartu (16 digit spasi per 4), nama_bank, jaringan (Visa/Mastercard/GPN/JCB), berlaku (MM/YY), nama_pemegang
+
+            Pastikan setiap digit NIK (16 digit), NIP (18 digit), Nomor SIM, Nomor Kartu BPJS, NPWP, dan Nomor Kartu ATM dibaca sangat teliti tanpa ada satu pun angka yang salah.
         """.trimIndent()
 
         OpenRouterClient.analyzeImagesWithOpenRouter(

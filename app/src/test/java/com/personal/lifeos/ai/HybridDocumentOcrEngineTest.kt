@@ -36,6 +36,32 @@ class HybridDocumentOcrEngineTest {
     }
 
     @Test
+    fun parsesIndonesianSimFieldsAccurately() {
+        val simOcr = """
+            KEPOLISIAN NEGARA REPUBLIK INDONESIA
+            SURAT IZIN MENGEMUDI
+            SIM C
+            1234-5678-901234
+            Nama : GANGGA WIDI
+            Tempat/Tgl Lahir : TANGERANG, 17-07-2001
+            Gol. Darah : O
+            Alamat : JL MERDEKA 12
+            Pekerjaan : ASN
+            POLDA METRO JAYA
+            Berlaku s/d 17-07-2029
+        """.trimIndent()
+
+        val parsed = HybridDocumentOcrEngine.parseIdCardFromOcrText(simOcr)
+        assertEquals("SIM", parsed.templateCode)
+        assertEquals("2029-07-17", parsed.validUntilIso)
+        val map = parsed.claims.toMap()
+        assertEquals("1234-5678-901234", map["no_sim"])
+        assertEquals("C", map["gol_sim"])
+        assertEquals("GANGGA WIDI", map["nama"])
+        assertEquals("POLDA METRO JAYA", map["polda"])
+    }
+
+    @Test
     fun parsesKartuAsnOfflineTextAccurately() {
         val asnOcr = """
             KARTU PEGAWAI APARATUR SIPIL NEGARA

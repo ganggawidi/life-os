@@ -43,28 +43,35 @@ internal enum class VcCardTemplate(
     KTP(
         code = "KTP",
         vcType = "IdentitasKependudukan",
-        displayName = "KTP / Identitas Kependudukan",
-        defaultIssuer = "Ditjen Dukcapil (Arsip Pribadi)",
+        displayName = "e-KTP (Kartu Tanda Penduduk)",
+        defaultIssuer = "Ditjen Dukcapil",
         accentHexLight = 0xFF0284C7,
         accentHexDark = 0xFF0369A1,
         defaultClaims = listOf(
-            Triple("nik", "NIK", true),
+            Triple("nik", "NIK (16 Digit)", true),
             Triple("nama", "Nama Lengkap", false),
             Triple("ttl", "Tempat / Tgl Lahir", false),
+            Triple("jenis_kelamin", "Jenis Kelamin", false),
             Triple("gol_darah", "Golongan Darah", false),
             Triple("alamat", "Alamat", true),
-            Triple("pekerjaan", "Pekerjaan", false)
+            Triple("rt_rw", "RT / RW", false),
+            Triple("kel_desa", "Kel / Desa", false),
+            Triple("kecamatan", "Kecamatan", false),
+            Triple("agama", "Agama", false),
+            Triple("status_perkawinan", "Status Perkawinan", false),
+            Triple("pekerjaan", "Pekerjaan", false),
+            Triple("kewarganegaraan", "Kewarganegaraan", false)
         )
     ),
     KARTU_ASN(
         code = "KARTU_ASN",
         vcType = "KartuPegawaiASN",
         displayName = "Kartu Pegawai ASN Digital",
-        defaultIssuer = "BKN / Instansi (Arsip Pribadi)",
+        defaultIssuer = "BKN / Instansi",
         accentHexLight = 0xFF1E3A8A,
         accentHexDark = 0xFF1E40AF,
         defaultClaims = listOf(
-            Triple("nip", "NIP", true),
+            Triple("nip", "NIP (18 Digit)", true),
             Triple("nama", "Nama Lengkap", false),
             Triple("jabatan", "Jabatan", false),
             Triple("instansi", "Instansi / Unit Kerja", false),
@@ -75,14 +82,16 @@ internal enum class VcCardTemplate(
     BPJS_KIS(
         code = "BPJS_KIS",
         vcType = "KartuIndonesiaSehat",
-        displayName = "Kartu Indonesia Sehat / BPJS",
-        defaultIssuer = "BPJS Kesehatan (Arsip Pribadi)",
+        displayName = "BPJS Kesehatan / KIS",
+        defaultIssuer = "BPJS Kesehatan",
         accentHexLight = 0xFF059669,
         accentHexDark = 0xFF047857,
         defaultClaims = listOf(
-            Triple("no_kartu", "Nomor Kartu", true),
+            Triple("no_kartu", "Nomor Kartu (13 Digit)", true),
             Triple("nama", "Nama Peserta", false),
             Triple("nik", "NIK", true),
+            Triple("tgl_lahir", "Tanggal Lahir", false),
+            Triple("alamat", "Alamat", true),
             Triple("faskes", "Faskes Tingkat I", false),
             Triple("kelas", "Kelas Rawat", false)
         )
@@ -91,22 +100,25 @@ internal enum class VcCardTemplate(
         code = "SIM",
         vcType = "SuratIzinMengemudi",
         displayName = "SIM (Surat Izin Mengemudi)",
-        defaultIssuer = "Korlantas Polri (Arsip Pribadi)",
+        defaultIssuer = "Korlantas Polri",
         accentHexLight = 0xFF334155,
         accentHexDark = 0xFF1E293B,
         defaultClaims = listOf(
             Triple("no_sim", "Nomor SIM", true),
-            Triple("gol_sim", "Golongan SIM (A/C)", false),
+            Triple("gol_sim", "Golongan SIM (A/B1/B2/C/D)", false),
             Triple("nama", "Nama Pemegang", false),
+            Triple("ttl", "Tempat / Tgl Lahir", false),
+            Triple("gol_darah", "Gol. Darah & Kelamin", false),
             Triple("alamat", "Alamat", true),
-            Triple("polda", "Polda Penerbit", false)
+            Triple("pekerjaan", "Pekerjaan", false),
+            Triple("polda", "Polda / Wilayah Penerbit", false)
         )
     ),
     PASPOR(
         code = "PASPOR",
         vcType = "PasporRI",
         displayName = "Paspor Republik Indonesia",
-        defaultIssuer = "Ditjen Imigrasi (Arsip Pribadi)",
+        defaultIssuer = "Ditjen Imigrasi",
         accentHexLight = 0xFF0F766E,
         accentHexDark = 0xFF115E59,
         defaultClaims = listOf(
@@ -114,6 +126,9 @@ internal enum class VcCardTemplate(
             Triple("nama", "Nama Lengkap", false),
             Triple("kewarganegaraan", "Kewarganegaraan", false),
             Triple("tgl_lahir", "Tanggal Lahir", false),
+            Triple("tempat_lahir", "Tempat Lahir", false),
+            Triple("jenis_kelamin", "Jenis Kelamin", false),
+            Triple("tgl_terbit", "Tanggal Pengeluaran", false),
             Triple("kantor", "Kantor Penerbit", false)
         )
     ),
@@ -121,14 +136,17 @@ internal enum class VcCardTemplate(
         code = "NPWP",
         vcType = "IdentitasPajakNPWP",
         displayName = "NPWP / Identitas Pajak",
-        defaultIssuer = "Ditjen Pajak (Arsip Pribadi)",
+        defaultIssuer = "Ditjen Pajak (DJP)",
         accentHexLight = 0xFFB45309,
         accentHexDark = 0xFF92400E,
         defaultClaims = listOf(
-            Triple("npwp", "NPWP 16 Digit", true),
+            Triple("npwp", "NPWP (15 / 16 Digit)", true),
             Triple("nitku", "NITKU", false),
             Triple("nama", "Nama Wajib Pajak", false),
-            Triple("kpp", "KPP Terdaftar", false)
+            Triple("nik", "NIK", true),
+            Triple("alamat", "Alamat", true),
+            Triple("kpp", "KPP Terdaftar", false),
+            Triple("tgl_terdaftar", "Tanggal Terdaftar", false)
         )
     ),
     IJAZAH(

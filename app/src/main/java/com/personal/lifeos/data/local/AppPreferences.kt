@@ -223,11 +223,8 @@ class AppPreferences(context: Context) {
     )
     val biometricLockMode: StateFlow<BiometricLockMode> = _biometricLockMode.asStateFlow()
 
-    // 0 = Selama aplikasi terbuka (cukup buka sekali), atau 5 / 15 / 30 / 60 menit
-    private val _biometricLockTimeoutMinutes = MutableStateFlow(
-        prefs.getInt("biometric_lock_timeout_min", 0).coerceAtLeast(0)
-    )
-    val biometricLockTimeoutMinutes: StateFlow<Int> = _biometricLockTimeoutMinutes.asStateFlow()
+    // 0 = Selama aplikasi terbuka (cukup buka sekali), atau 5 / 15 / 30 / 60 menit (Single Source of Truth dengan VaultSessionCache)
+    val biometricLockTimeoutMinutes: StateFlow<Int> = com.personal.lifeos.vault.VaultSessionCache.timeoutMinutesFlow
 
     fun setBiometricLockMode(mode: BiometricLockMode) {
         prefs.edit().putString("biometric_lock_mode", mode.name).apply()
@@ -237,7 +234,6 @@ class AppPreferences(context: Context) {
     fun setBiometricLockTimeoutMinutes(context: android.content.Context, minutes: Int) {
         val safe = minutes.coerceAtLeast(0)
         prefs.edit().putInt("biometric_lock_timeout_min", safe).apply()
-        _biometricLockTimeoutMinutes.value = safe
         com.personal.lifeos.vault.VaultSessionCache.setTimeoutMinutes(context, safe)
     }
 

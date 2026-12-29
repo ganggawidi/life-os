@@ -504,6 +504,18 @@ object OpenRouterClient {
                 }
                 return parsed
             }
+            // Beberapa model Vision/Gratis menolak parameter response_format -> coba ulang tanpa response_format
+            if (code == 400 && body.has("response_format")) {
+                body.remove("response_format")
+                val retry = runCatching { postRaw(apiKey, body.toString(), readTimeoutMs) }
+                if (retry.isSuccess) {
+                    val (rCode, rText) = retry.getOrThrow()
+                    if (rCode in 200..299) {
+                        val rParsed = JSONObject(rText)
+                        if (!rParsed.has("error")) return rParsed
+                    }
+                }
+            }
             lastError = formatHttpError(code, candidate, text)
             if (code == 401 || code == 402) {
                 throw IllegalStateException(lastError)
