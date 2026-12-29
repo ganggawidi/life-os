@@ -13,7 +13,7 @@ private val lov2Header = byteArrayOf(76, 79, 86, 2) // "LOV\x02"
 private const val LOV2_SALT_SIZE = 16
 private const val LOV2_IV_SIZE = 12
 private const val LOV2_PBKDF2_ITERATIONS = 600_000
-private const val LOV2_MAX_BYTES = 2 * 1024 * 1024
+private const val LOV2_MAX_BYTES = 8 * 1024 * 1024
 private val SECRET_KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // Base32 tanpa 0/O/1/I agar mudah dibaca
 
 internal data class EmergencyKitBackup(

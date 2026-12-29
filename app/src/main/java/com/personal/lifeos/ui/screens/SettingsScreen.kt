@@ -98,29 +98,49 @@ fun SettingsScreen(
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             item {
                 CleanCard(modifier = Modifier.fillMaxWidth()) {
-                    Text("Password Manager (Life OS Vault)", style = MaterialTheme.typography.titleMedium)
+                    Text("Vault & Dompet Identitas (App-in-App)", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Brankas sandi lokal terenkripsi AES-256-GCM, TOTP 2FA, Autofill Android & cadangan .lov. Juga bisa diakses langsung lewat ikon Kunci di bar atas.",
+                        text = "Aplikasi dalam aplikasi (App-in-App) untuk Brankas Sandi, Autofill, 2FA TOTP, serta Dompet Identitas Pribadi (W3C Verifiable Credential & SD-JWT: KTP, Kartu ASN, BPJS, SIM, Paspor, NPWP). Bisa juga dibuka lewat ikon Kunci di bar atas.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            val p = (context.applicationContext as? LifeOsApp)?.preferences
-                            context.startActivity(
-                                Intent(context, com.personal.lifeos.vault.VaultActivity::class.java)
-                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, state.themeMode.name)
-                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p?.getSupabaseUrl().orEmpty())
-                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p?.getSupabaseAnonKey().orEmpty())
-                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p?.getSupabaseEmail().orEmpty())
-                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p?.getSupabasePassword().orEmpty())
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Buka Password Manager")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                val p = (context.applicationContext as? LifeOsApp)?.preferences
+                                context.startActivity(
+                                    Intent(context, com.personal.lifeos.vault.VaultActivity::class.java)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, 0)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, state.themeMode.name)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p?.getSupabaseUrl().orEmpty())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p?.getSupabaseAnonKey().orEmpty())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p?.getSupabaseEmail().orEmpty())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p?.getSupabasePassword().orEmpty())
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Brankas Sandi")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val p = (context.applicationContext as? LifeOsApp)?.preferences
+                                context.startActivity(
+                                    Intent(context, com.personal.lifeos.vault.VaultActivity::class.java)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, 1)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, state.themeMode.name)
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p?.getSupabaseUrl().orEmpty())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p?.getSupabaseAnonKey().orEmpty())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p?.getSupabaseEmail().orEmpty())
+                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p?.getSupabasePassword().orEmpty())
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Dompet ID (VC)")
+                        }
                     }
                 }
             }

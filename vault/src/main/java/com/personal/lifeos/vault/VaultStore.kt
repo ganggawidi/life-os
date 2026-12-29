@@ -38,7 +38,8 @@ internal data class Login(
     val notes: String = "",
     val folder: String = "Pribadi",
     val isFavorite: Boolean = false,
-    val passwordHistory: List<String> = emptyList()
+    val passwordHistory: List<String> = emptyList(),
+    val vcJson: String = ""
 )
 
 @androidx.annotation.RequiresApi(30)
@@ -118,7 +119,7 @@ internal class VaultStore(context: Context) {
     companion object {
         const val MAX_ITEMS = 2_000
         private const val FORMAT: Byte = 1
-        private const val MAX_FILE_BYTES = 2 * 1024 * 1024
+        private const val MAX_FILE_BYTES = 8 * 1024 * 1024
         private const val KEY_ALIAS = "lifeos-vault-preview-aes-v1"
         private const val CIPHER = "AES/GCM/NoPadding"
     }
@@ -207,6 +208,7 @@ internal fun encodeLogins(items: List<Login>): ByteArray {
             it.passwordHistory.take(5).forEach { oldPw -> hist.put(oldPw) }
             item.put("passwordHistory", hist)
         }
+        if (it.vcJson.isNotBlank()) item.put("vcJson", it.vcJson)
         json.put(item)
     }
     return json.toString().toByteArray(Charsets.UTF_8)
@@ -238,7 +240,8 @@ internal fun decodeLogins(plain: ByteArray): List<Login> {
             notes = item.optString("notes", ""),
             folder = item.optString("folder", "Pribadi").ifBlank { "Pribadi" },
             isFavorite = item.optBoolean("isFavorite", false),
-            passwordHistory = history
+            passwordHistory = history,
+            vcJson = item.optString("vcJson", "")
         )
     }
 }
