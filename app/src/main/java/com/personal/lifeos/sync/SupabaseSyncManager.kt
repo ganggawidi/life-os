@@ -82,12 +82,18 @@ object SupabaseSyncManager {
                     val isFreshLocalRestore = lastWatermark == 0L && localTxBeforePull.isEmpty()
                     val dirtyWalletIdsBeforePull = financeDao.getDirtyWallets().map { it.id }.toHashSet()
 
-                    // 2a. Categories
+                    // 2a. Categories (jangan timpa perubahan lokal yang dirty atau lebih baru)
                     val remoteCategories = fetchRowsSince(baseUrl, anonKey, bearerToken, "categories", "updated_at", lastWatermark)
+                    val localCatsById = financeDao.getCategoriesSnapshot().associateBy { it.id }
                     for (i in 0 until remoteCategories.length()) {
                         val obj = remoteCategories.getJSONObject(i)
                         val id = obj.optString("id")
                         if (id.isBlank()) continue
+                        val localCat = localCatsById[id]
+                        val remoteUpdatedAt = obj.optLong("updated_at", 0L)
+                        if (localCat != null && !isFreshLocalRestore && (localCat.isDirtyForSync || remoteUpdatedAt <= localCat.updatedAt)) {
+                            continue
+                        }
                         financeDao.upsertCategory(
                             CategoryEntity(
                                 id = id,
@@ -95,14 +101,14 @@ object SupabaseSyncManager {
                                 type = obj.optString("type", "EXPENSE"),
                                 monthlyBudget = obj.optLong("monthly_budget", 0L),
                                 sortOrder = obj.optInt("sort_order", 0),
-                                updatedAt = obj.optLong("updated_at", syncStartMs),
+                                updatedAt = remoteUpdatedAt.takeIf { it > 0L } ?: syncStartMs,
                                 isDirtyForSync = false
                             )
                         )
                         pulledTotal++
                     }
 
-                    // 2b. Wallets (hanya timpa saldo lokal jika dompet lokal tidak sedang dirty atau saat restore fresh install)
+                    // 2b. Wallets (WAJIB cek live localW.isDirtyForSync & remoteUpdatedAt > localW.updatedAt agar saldo lokal yang baru di-ACC tidak pernah tertimpa cloud lama!)
                     val remoteWallets = fetchRowsSince(baseUrl, anonKey, bearerToken, "wallets", "updated_at", lastWatermark)
                     val pulledCleanWalletIds = mutableSetOf<String>()
                     for (i in 0 until remoteWallets.length()) {
@@ -110,7 +116,13 @@ object SupabaseSyncManager {
                         val id = obj.optString("id")
                         if (id.isBlank()) continue
                         val localW = financeDao.getWalletById(id)
-                        if (localW == null || id !in dirtyWalletIdsBeforePull || isFreshLocalRestore) {
+                        val remoteUpdatedAt = obj.optLong("updated_at", 0L)
+                        val localIsProtected = localW != null && !isFreshLocalRestore && (
+                            localW.isDirtyForSync ||
+                                id in dirtyWalletIdsBeforePull ||
+                                remoteUpdatedAt <= localW.updatedAt
+                            )
+                        if (!localIsProtected) {
                             financeDao.upsertWallet(
                                 WalletEntity(
                                     id = id,
@@ -119,7 +131,7 @@ object SupabaseSyncManager {
                                     balance = obj.optLong("balance", 0L),
                                     packageNamesCsv = obj.optString("package_names_csv", localW?.packageNamesCsv.orEmpty()),
                                     sortOrder = obj.optInt("sort_order", localW?.sortOrder ?: 0),
-                                    updatedAt = obj.optLong("updated_at", syncStartMs),
+                                    updatedAt = remoteUpdatedAt.takeIf { it > 0L } ?: syncStartMs,
                                     isDirtyForSync = false
                                 )
                             )
@@ -864,8 +876,9 @@ object SupabaseSyncManager {
                         .atZone(ZoneId.systemDefault())
                         .format(timeFmt)
                     val summary = "Sinkron berhasil ($formattedTime) · Naik: $pushedTotal, Turun: $pulledTotal"
-                    // Simpan watermark mundur 2 detik untuk toleransi selisih jam kecil antar perangkat
-                    prefs.recordCloudSyncResult((syncStartMs - 2_000L).coerceAtLeast(1L), summary)
+                    // Gunakan nowPushMs saat ada data yang baru diunggah agar unggahan kita sendiri tidak di-pull ulang sebagai perubahan cloud
+                    val nextWatermark = if (pushedTotal > 0) nowPushMs else (syncStartMs - 2_000L).coerceAtLeast(1L)
+                    prefs.recordCloudSyncResult(nextWatermark, summary)
 
                     SyncReport(
                         pushedCount = pushedTotal,
