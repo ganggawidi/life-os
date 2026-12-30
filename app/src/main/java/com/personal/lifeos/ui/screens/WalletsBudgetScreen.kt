@@ -100,7 +100,9 @@ fun WalletsBudgetScreen(
     var editingSavingGoal by remember { mutableStateOf<SavingGoalEntity?>(null) }
     var showImapSetupDialog by remember { mutableStateOf(false) }
     var showWalletSettingsSheet by remember { mutableStateOf(false) }
+    var selectedPocketDetail by remember { mutableStateOf<WalletEntity?>(null) }
     var isSyncingEmail by remember { mutableStateOf(false) }
+    val allVaultCards by com.personal.lifeos.vault.VaultOcrBridge.cardPreviewsFlow.collectAsState()
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -328,8 +330,9 @@ fun WalletsBudgetScreen(
                     pair.forEach { wallet ->
                         WalletPocketCard(
                             wallet = wallet,
+                            allVaultCards = allVaultCards,
                             hideBalances = state.hideBalances,
-                            onClick = { onEditWalletBalance(wallet) },
+                            onClick = { selectedPocketDetail = wallet },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -939,18 +942,166 @@ fun WalletsBudgetScreen(
             }
         )
     }
+
+    // Sheet Detail Pocket Dompet & Sinkronisasi 2-Arah Kartu Vault
+    selectedPocketDetail?.let { pocket ->
+        val livePocket = state.wallets.firstOrNull { it.id == pocket.id } ?: pocket
+        val linkedCard = com.personal.lifeos.vault.VaultOcrBridge.findPreviewForWallet(allVaultCards, livePocket.id, livePocket.name)
+        ModalBottomSheet(
+            onDismissRequest = { selectedPocketDetail = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(livePocket.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = Formatters.rupiah(livePocket.balance, hide = state.hideBalances),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            selectedPocketDetail = null
+                            onEditWalletBalance(livePocket)
+                        }
+                    ) { Text("Ubah Saldo") }
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    text = "Kartu Terhubung dari Vault",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (linkedCard != null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = androidx.compose.ui.graphics.Color(0xFF0F172A),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = linkedCard.bankName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = androidx.compose.ui.graphics.Color.White
+                                )
+                                Text(
+                                    text = linkedCard.network.ifBlank { "ATM" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.8f)
+                                )
+                            }
+                            Text(
+                                text = linkedCard.maskedNumber.ifBlank { "••••" },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = androidx.compose.ui.graphics.Color.White
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = linkedCard.holderName.ifBlank { "Pemegang Kartu" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.75f)
+                                )
+                                if (linkedCard.expiry.isNotBlank()) {
+                                    Text(
+                                        text = "Exp ${linkedCard.expiry}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.75f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Belum ada kartu di Vault yang terhubung ke dompet ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (allVaultCards.isNotEmpty()) {
+                    Text(
+                        text = "Pilih Kartu dari Vault untuk Dihubungkan:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        allVaultCards.forEach { card ->
+                            val isLinkedHere = linkedCard?.cardId == card.cardId
+                            FilterChip(
+                                selected = isLinkedHere,
+                                onClick = {
+                                    val nextLink = if (isLinkedHere) "" else livePocket.id
+                                    com.personal.lifeos.vault.VaultOcrBridge.linkCardToWallet(context, card.cardId, nextLink)
+                                },
+                                label = { Text("${card.bankName} ${card.maskedNumber}".trim()) }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        selectedPocketDetail = null
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                            val p = app?.preferences
+                            context.startActivity(
+                                android.content.Intent(context, com.personal.lifeos.vault.VaultActivity::class.java)
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, 1)
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, p?.themeMode?.value?.name ?: "SYSTEM")
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p?.getSupabaseUrl().orEmpty())
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p?.getSupabaseAnonKey().orEmpty())
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p?.getSupabaseEmail().orEmpty())
+                                    .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p?.getSupabasePassword().orEmpty())
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (linkedCard != null) "Buka Detail Kartu Penuh di Vault" else "+ Tambah / Kelola Kartu di Vault")
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
 }
 
 @Composable
 private fun WalletPocketCard(
     wallet: WalletEntity,
+    allVaultCards: List<com.personal.lifeos.vault.WalletCardPreview>,
     hideBalances: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val linkedCard = remember(wallet.id, wallet.name) {
-        com.personal.lifeos.vault.VaultOcrBridge.findPreviewForWallet(context, wallet.id, wallet.name)
+    val linkedCard = remember(allVaultCards, wallet.id, wallet.name) {
+        com.personal.lifeos.vault.VaultOcrBridge.findPreviewForWallet(allVaultCards, wallet.id, wallet.name)
     }
     val icon = when (wallet.type.uppercase()) {
         "BANK" -> Icons.Outlined.AccountBalance

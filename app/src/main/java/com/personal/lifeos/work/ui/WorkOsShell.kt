@@ -7,7 +7,11 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,8 +42,10 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Gavel
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.AlertDialog
@@ -53,6 +60,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -73,7 +81,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -136,6 +149,8 @@ fun WorkOsShell(
     var agendaSubTab by rememberSaveable { mutableIntStateOf(0) } // 0=Google Calendar, 1=Reminder
     var taskSubTab by rememberSaveable { mutableIntStateOf(0) } // 0=To-Do, 1=Note Taker
     var showNotionSettings by remember { mutableStateOf(false) }
+    var showWorkInfoDialog by remember { mutableStateOf(false) }
+    var showWorkIntro by remember { mutableStateOf(true) }
 
     BackHandler {
         if (workTab != 0) {
@@ -149,6 +164,93 @@ fun WorkOsShell(
         val msg = workState.statusBanner ?: return@LaunchedEffect
         Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
         workViewModel.dismissBanner()
+    }
+
+    // Intro Transisi App-in-App Saat Masuk ke Tab Kerja (Work OS)
+    if (showWorkIntro) {
+        var entered by remember { mutableStateOf(false) }
+        val scale by animateFloatAsState(
+            targetValue = if (entered) 1f else 0.9f,
+            animationSpec = tween(durationMillis = 420),
+            label = "workIntroScale"
+        )
+        val alpha by animateFloatAsState(
+            targetValue = if (entered) 1f else 0f,
+            animationSpec = tween(durationMillis = 420),
+            label = "workIntroAlpha"
+        )
+        LaunchedEffect(Unit) {
+            entered = true
+            delay(950L)
+            showWorkIntro = false
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable { showWorkIntro = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp)
+                    .scale(scale)
+                    .alpha(alpha),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.size(72.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.WorkOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    text = "Work OS",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Jadwal · Tugas · JDIH · Pegawai · AI Kerja",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        return
+    }
+
+    if (showWorkInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showWorkInfoDialog = false },
+            title = { Text("Tentang Work OS") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "• Ruang kerja khusus (aplikasi dalam aplikasi) yang fokus ke pekerjaan Anda dan terpisah dari tab pribadi.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "• AI Kerja menguasai seluruh dokumen JDIH, peraturan kepegawaian, ${workState.employees.size} data pegawai, jadwal kalender, tugas, catatan rapat, serta integrasi Notion.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showWorkInfoDialog = false }) { Text("Mengerti") }
+            }
+        )
     }
 
     Scaffold(
@@ -169,26 +271,30 @@ fun WorkOsShell(
                     }
                 },
                 title = {
-                    Column {
-                        Text(
-                            text = "Work OS",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (workState.notionConfigured) "Notion & Google Calendar Aktif" else "Workspace Kerja Fokus",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = when (workTab) {
+                            0 -> "Jadwal Kerja"
+                            1 -> "Tugas & Catatan"
+                            2 -> "JDIH & Peraturan"
+                            3 -> "Data Pegawai"
+                            else -> "AI Kerja"
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
                 },
                 actions = {
                     if (workTab == 4) {
                         IconButton(onClick = workViewModel::clearWorkAiChat) {
-                            Icon(Icons.Outlined.DeleteSweep, contentDescription = "Bersihkan Chat Work AI")
+                            Icon(Icons.Outlined.DeleteSweep, contentDescription = "Bersihkan Chat")
                         }
+                    }
+                    IconButton(onClick = { showWorkInfoDialog = true }) {
+                        Icon(
+                            Icons.Outlined.Info,
+                            contentDescription = "Info Work OS",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     IconButton(
                         enabled = !workState.isBusy,
@@ -207,7 +313,7 @@ fun WorkOsShell(
                         )
                     }
                     IconButton(onClick = { showNotionSettings = true }) {
-                        Icon(Icons.Outlined.Tune, contentDescription = "Pengaturan Work OS & Notion")
+                        Icon(Icons.Outlined.Tune, contentDescription = "Pengaturan Work OS")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -273,8 +379,12 @@ fun WorkOsShell(
                 0 -> Column(modifier = Modifier.fillMaxSize()) {
                     // Ringkasan Cepat Work OS di atas Kalender
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { workTab = 4 },
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Row(
@@ -284,15 +394,14 @@ fun WorkOsShell(
                         ) {
                             val activeTodosCount = prodState.allTodos.count { !it.isCompleted }
                             Text(
-                                text = "$activeTodosCount Tugas Aktif · ${workState.jdihDocuments.size} JDIH · ${workState.employees.size} Pegawai",
+                                text = "$activeTodosCount Tugas · ${workState.jdihDocuments.size} JDIH · ${workState.employees.size} Pegawai",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Tanya AI ->",
+                                text = "Tanya AI Kerja →",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = 8.dp),
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -680,49 +789,70 @@ private fun WorkAiAgentScreen(
             }
         }
 
-        // Input Bar
+        // Input Bar Minimalis Pill
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp
+            tonalElevation = 1.dp
         ) {
-            Row(
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                IconButton(
-                    onClick = {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Tanya JDIH, Data Pegawai, atau perintahkan Work AI...")
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Tanya JDIH, pegawai, atau jadwal kerja...")
+                            }
+                            runCatching { speechLauncher.launch(intent) }.onFailure {
+                                Toast.makeText(context, "Input suara tidak tersedia.", Toast.LENGTH_SHORT).show()
+                            }
                         }
-                        runCatching { speechLauncher.launch(intent) }.onFailure {
-                            Toast.makeText(context, "Input suara tidak tersedia.", Toast.LENGTH_SHORT).show()
+                    ) {
+                        Icon(Icons.Rounded.Mic, contentDescription = "Input Suara")
+                    }
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        placeholder = { Text("Tanya aturan JDIH, pegawai, atau jadwal...") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent
+                        ),
+                        maxLines = 4,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = if (draft.isNotBlank() && !state.isBusy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        IconButton(
+                            enabled = draft.isNotBlank() && !state.isBusy,
+                            onClick = {
+                                val q = draft.trim()
+                                draft = ""
+                                onSendPrompt(q)
+                            }
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Kirim",
+                                tint = if (draft.isNotBlank() && !state.isBusy) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
-                ) {
-                    Icon(Icons.Rounded.Mic, contentDescription = "Input Suara")
-                }
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    placeholder = { Text("Tanya JDIH, pegawai, atau beri perintah...") },
-                    shape = RoundedCornerShape(14.dp),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    enabled = draft.isNotBlank() && !state.isBusy,
-                    onClick = {
-                        val q = draft.trim()
-                        draft = ""
-                        onSendPrompt(q)
-                    }
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Kirim")
                 }
             }
         }

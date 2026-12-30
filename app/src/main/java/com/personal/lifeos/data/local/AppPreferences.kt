@@ -456,6 +456,20 @@ class AppPreferences(context: Context) {
         _workCalendarFilter.value = clean
     }
 
+    // Konfigurasi Kustomisasi Dashboard Utama (urutan & visibilitas widget lintas modul)
+    private val _dashboardWidgetsConfig = MutableStateFlow(
+        prefs.getString(
+            "dashboard_widgets_config_v1",
+            "HERO_BALANCE:1,WALLET_POCKETS:1,BUDGET_RADAR:1,PENDING_FINANCE:1,AI_QUICK:1,VAULT_SHORTCUT:1,VPN_STATUS:1,GYM_HEALTH:1,WORK_AGENDA:1,WORK_JDIH_EMP:1,RECENT_TX:1"
+        ).orEmpty()
+    )
+    val dashboardWidgetsConfig: StateFlow<String> = _dashboardWidgetsConfig.asStateFlow()
+
+    fun setDashboardWidgetsConfig(config: String) {
+        prefs.edit().putString("dashboard_widgets_config_v1", config).apply()
+        _dashboardWidgetsConfig.value = config
+    }
+
     private fun normalizeNotionId(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isBlank()) return ""

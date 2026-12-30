@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.FitnessCenter
@@ -43,6 +44,22 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Surface
@@ -195,12 +212,15 @@ class MainActivity : ComponentActivity() {
             val sharedImgUri by pendingSharedImageUri.collectAsStateWithLifecycle()
             val widgetAction by pendingWidgetAction.collectAsStateWithLifecycle()
             val aiDotEnabled by appInstance.preferences.aiDotEnabled.collectAsStateWithLifecycle()
+            val dashboardWidgetsCfg by appInstance.preferences.dashboardWidgetsConfig.collectAsStateWithLifecycle()
             val aiNavDest by AiNavigationBus.pendingDestination.collectAsStateWithLifecycle()
             val openAiDotFlag by pendingOpenAiDot.collectAsStateWithLifecycle()
             var showAiDotSheet by remember { mutableStateOf(false) }
 
             LifeOsTheme(themePref = finState.themeMode) {
-                var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+                var showStartupIntro by rememberSaveable { mutableStateOf(savedInstanceState == null) }
+                var showDashboardCustomizer by remember { mutableStateOf(false) }
+                var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0=Dashboard, 1=Keuangan, 2=VPN, 4=Olahraga
                 var isWorkModeActive by rememberSaveable { mutableStateOf(false) }
                 var isAiOsModeActive by rememberSaveable { mutableStateOf(false) }
                 var financeSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Mutasi, 1 = Dompet & Budget
@@ -238,11 +258,15 @@ class MainActivity : ComponentActivity() {
 
                 val snackbarHostState = remember { SnackbarHostState() }
 
-                BackHandler(enabled = showSettingsPage || showAiPage || showVpnPage || showNfcPage) {
-                    showSettingsPage = false
-                    showAiPage = false
-                    showVpnPage = false
-                    showNfcPage = false
+                BackHandler(enabled = showSettingsPage || showAiPage || showVpnPage || showNfcPage || selectedTab != 0) {
+                    if (showSettingsPage || showAiPage || showVpnPage || showNfcPage) {
+                        showSettingsPage = false
+                        showAiPage = false
+                        showVpnPage = false
+                        showNfcPage = false
+                    } else {
+                        selectedTab = 0
+                    }
                 }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -535,7 +559,85 @@ class MainActivity : ComponentActivity() {
                     productivityViewModel.onCalendarPermissionChanged()
                 }
 
-                val tabTitles = listOf("Ringkasan", "Keuangan", "Kerja", "Jadwal", "Gym Goals")
+                val launchVault: (Int) -> Unit = { initTab ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val p = appInstance.preferences
+                        startActivity(
+                            Intent(this@MainActivity, com.personal.lifeos.vault.VaultActivity::class.java)
+                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_INITIAL_TAB, initTab)
+                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, finState.themeMode.name)
+                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p.getSupabaseUrl())
+                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p.getSupabaseAnonKey())
+                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p.getSupabaseEmail())
+                                .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p.getSupabasePassword())
+                        )
+                    }
+                }
+
+                // Intro Animasi Pembuka Saat Aplikasi Pertama Kali Dibuka dari HP
+                if (showStartupIntro) {
+                    var introVisible by remember { mutableStateOf(false) }
+                    val scaleAnim by animateFloatAsState(
+                        targetValue = if (introVisible) 1f else 0.88f,
+                        animationSpec = tween(durationMillis = 520),
+                        label = "introScale"
+                    )
+                    val alphaAnim by animateFloatAsState(
+                        targetValue = if (introVisible) 1f else 0f,
+                        animationSpec = tween(durationMillis = 520),
+                        label = "introAlpha"
+                    )
+                    LaunchedEffect(Unit) {
+                        introVisible = true
+                        delay(1300L)
+                        showStartupIntro = false
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.background,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable { showStartupIntro = false }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(32.dp)
+                                .scale(scaleAnim)
+                                .alpha(alphaAnim),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                shadowElevation = 6.dp,
+                                modifier = Modifier.size(76.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(20.dp))
+                            Text(
+                                text = "Life OS",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Keuangan · Vault · VPN · AI · Olahraga · Kerja",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    return@LifeOsTheme
+                }
 
                 if (isAiOsModeActive) {
                     AiOsShell(
@@ -595,76 +697,71 @@ class MainActivity : ComponentActivity() {
                     )
                 } else Scaffold(
                     topBar = {
-                        TopAppBar(
-                            title = {
-                                Text(
-                                    text = when {
-                                        showSettingsPage -> "Sistem & Pembaruan"
-                                        showAiPage -> "Personal AI"
-                                        showVpnPage -> "Quantum Shield"
-                                        showNfcPage -> "NFC Kartu & e-Money"
-                                        else -> tabTitles[selectedTab]
-                                    },
-                                    style = MaterialTheme.typography.titleLarge
-                                )
-                            },
-                            navigationIcon = {
-                                if (showSettingsPage || showAiPage || showVpnPage || showNfcPage) {
-                                    IconButton(
-                                        onClick = {
-                                            showSettingsPage = false
-                                            showAiPage = false
-                                            showVpnPage = false
-                                            showNfcPage = false
-                                        }
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
+                        // Header Atas Kosong, Minimalis & Rapi
+                        val isSubPage = showSettingsPage || showAiPage || showVpnPage || showNfcPage
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.background)
+                                .statusBarsPadding()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isSubPage) {
+                                TextButton(
+                                    onClick = {
+                                        showSettingsPage = false
+                                        showAiPage = false
+                                        showVpnPage = false
+                                        showNfcPage = false
                                     }
+                                ) {
+                                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali", modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = when {
+                                            showSettingsPage -> "Pengaturan"
+                                            showNfcPage -> "Tap NFC"
+                                            else -> "Kembali"
+                                        },
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
-                            },
-                            actions = {
-                                if (showAiPage) {
-                                    IconButton(onClick = aiViewModel::clearChat) {
-                                        Icon(Icons.Outlined.DeleteSweep, contentDescription = "Bersihkan Chat")
-                                    }
-                                } else if (!showSettingsPage && !showVpnPage && !showNfcPage) {
-                                    IconButton(onClick = { showVpnPage = true }) {
+                            } else if (selectedTab != 0) {
+                                TextButton(onClick = { selectedTab = 0 }) {
+                                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Dashboard", modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Dashboard", style = MaterialTheme.typography.labelLarge)
+                                }
+                            } else {
+                                // Area atas benar-benar kosong & bersih saat di Dashboard utama
+                                Spacer(Modifier.width(8.dp))
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (!isSubPage && selectedTab == 0) {
+                                    IconButton(onClick = { showDashboardCustomizer = true }) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Shield,
-                                            contentDescription = "Quantum Shield VPN",
-                                            tint = if (vpnRuntime.isRunning) {
-                                                androidx.compose.ui.graphics.Color(0xFF059669)
-                                            } else {
-                                                MaterialTheme.colorScheme.onBackground
-                                            }
+                                            imageVector = Icons.Outlined.DashboardCustomize,
+                                            contentDescription = "Kustomisasi Dashboard",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                        IconButton(
-                                            onClick = {
-                                                val p = appInstance.preferences
-                                                startActivity(
-                                                    Intent(this@MainActivity, com.personal.lifeos.vault.VaultActivity::class.java)
-                                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_THEME_MODE, finState.themeMode.name)
-                                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_URL, p.getSupabaseUrl())
-                                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_ANON_KEY, p.getSupabaseAnonKey())
-                                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_EMAIL, p.getSupabaseEmail())
-                                                        .putExtra(com.personal.lifeos.vault.VaultActivity.EXTRA_CLOUD_PASSWORD, p.getSupabasePassword())
-                                                )
-                                            }
-                                        ) {
-                                            Icon(Icons.Outlined.Key, contentDescription = "Vault & Identitas")
-                                        }
-                                    }
+                                }
+                                if (!showSettingsPage) {
                                     IconButton(onClick = { showSettingsPage = true }) {
-                                        Icon(Icons.Outlined.Tune, contentDescription = "Sistem & Update")
+                                        Icon(
+                                            imageVector = Icons.Outlined.Tune,
+                                            contentDescription = "Pengaturan Sistem",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     }
                                 }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.background
-                            )
-                        )
+                            }
+                        }
                     },
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     floatingActionButton = {
@@ -672,57 +769,56 @@ class MainActivity : ComponentActivity() {
                             !showAiPage &&
                             !showVpnPage &&
                             !showNfcPage &&
-                            !(selectedTab == 1 && financeSubTab != 0) &&
-                            selectedTab != 4
+                            (selectedTab == 0 || (selectedTab == 1 && financeSubTab == 0))
                         if (showFab) {
                             FloatingActionButton(
-                                onClick = {
-                                    when (selectedTab) {
-                                        0, 1 -> showAddTxSheet = true
-                                        2 -> if (productivitySubTab == 0) {
-                                            showAddTodoSheet = true
-                                        } else {
-                                            showAddNoteSheet = true
-                                        }
-                                        3 -> {
-                                            if (scheduleSubTab == 0) {
-                                                if (GoogleCalendarBridge.hasWritePermission(this@MainActivity)) {
-                                                    showAddCalendarSheet = true
-                                                } else {
-                                                    calendarPermLauncher.launch(
-                                                        arrayOf(
-                                                            Manifest.permission.READ_CALENDAR,
-                                                            Manifest.permission.WRITE_CALENDAR
-                                                        )
-                                                    )
-                                                }
-                                            } else {
-                                                showAddReminderSheet = true
-                                            }
-                                        }
-                                    }
-                                },
+                                onClick = { showAddTxSheet = true },
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ) {
-                                Icon(Icons.Outlined.Add, contentDescription = "Tambah")
+                                Icon(Icons.Outlined.Add, contentDescription = "Tambah Transaksi")
                             }
                         }
                     },
                     bottomBar = {
-                        if (!showSettingsPage && !showAiPage && !showVpnPage && !showNfcPage) {
+                        if (!showSettingsPage && !showAiPage && !showNfcPage) {
+                            val isVpnSelected = showVpnPage || selectedTab == 2
                             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                                 NavigationBarItem(
-                                    selected = selectedTab == 0,
-                                    onClick = { selectedTab = 0 },
-                                    icon = { Icon(Icons.Outlined.Dashboard, contentDescription = null) },
-                                    label = { Text("Ringkas") }
+                                    selected = !showVpnPage && selectedTab == 1,
+                                    onClick = {
+                                        showVpnPage = false
+                                        selectedTab = if (selectedTab == 1) 0 else 1
+                                    },
+                                    icon = { Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(21.dp)) },
+                                    label = { Text("Keuangan", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
                                 )
                                 NavigationBarItem(
-                                    selected = selectedTab == 1,
-                                    onClick = { selectedTab = 1 },
-                                    icon = { Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null) },
-                                    label = { Text("Keuangan") }
+                                    selected = false,
+                                    onClick = { launchVault(0) },
+                                    icon = { Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(21.dp)) },
+                                    label = { Text("Vault", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
+                                )
+                                NavigationBarItem(
+                                    selected = isVpnSelected,
+                                    onClick = {
+                                        if (showVpnPage) {
+                                            showVpnPage = false
+                                            selectedTab = 0
+                                        } else {
+                                            selectedTab = if (selectedTab == 2) 0 else 2
+                                        }
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Shield,
+                                            contentDescription = null,
+                                            tint = if (vpnRuntime.isRunning) androidx.compose.ui.graphics.Color(0xFF059669)
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    },
+                                    label = { Text("VPN", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
                                 )
                                 NavigationBarItem(
                                     selected = false,
@@ -731,32 +827,35 @@ class MainActivity : ComponentActivity() {
                                         Surface(
                                             shape = CircleShape,
                                             color = MaterialTheme.colorScheme.primary,
-                                            shadowElevation = 4.dp,
-                                            modifier = Modifier.size(40.dp)
+                                            shadowElevation = 3.dp,
+                                            modifier = Modifier.size(36.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.AutoAwesome,
                                                     contentDescription = "Life OS AI",
                                                     tint = MaterialTheme.colorScheme.onPrimary,
-                                                    modifier = Modifier.size(20.dp)
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                         }
                                     },
-                                    label = { Text("AI", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) }
+                                    label = { Text("AI", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, softWrap = false) }
                                 )
                                 NavigationBarItem(
-                                    selected = selectedTab == 4,
-                                    onClick = { selectedTab = 4 },
-                                    icon = { Icon(Icons.Outlined.FitnessCenter, contentDescription = null) },
-                                    label = { Text("Gym") }
+                                    selected = !showVpnPage && selectedTab == 4,
+                                    onClick = {
+                                        showVpnPage = false
+                                        selectedTab = if (selectedTab == 4) 0 else 4
+                                    },
+                                    icon = { Icon(Icons.Outlined.FitnessCenter, contentDescription = null, modifier = Modifier.size(21.dp)) },
+                                    label = { Text("Olahraga", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
                                 )
                                 NavigationBarItem(
                                     selected = false,
                                     onClick = { isWorkModeActive = true },
-                                    icon = { Icon(Icons.Outlined.WorkOutline, contentDescription = null) },
-                                    label = { Text("Kerja") }
+                                    icon = { Icon(Icons.Outlined.WorkOutline, contentDescription = null, modifier = Modifier.size(21.dp)) },
+                                    label = { Text("Kerja", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, softWrap = false) }
                                 )
                             }
                         }
@@ -844,7 +943,15 @@ class MainActivity : ComponentActivity() {
                                 0 -> OverviewScreen(
                                     state = finState,
                                     prodState = prodState,
+                                    gymState = gymState,
+                                    workState = workState,
+                                    vpnState = vpnRuntime,
                                     workoutTemplates = gymState.templates,
+                                    dashboardConfigRaw = dashboardWidgetsCfg,
+                                    showCustomizerSheet = showDashboardCustomizer,
+                                    onDismissCustomizerSheet = { showDashboardCustomizer = false },
+                                    onOpenCustomizerSheet = { showDashboardCustomizer = true },
+                                    onSaveDashboardConfig = appInstance.preferences::setDashboardWidgetsConfig,
                                     isNotificationListenerActive = isNotifListenerActive,
                                     onTogglePrivacy = financeViewModel::togglePrivacy,
                                     onOpenNotificationAccessSettings = ::openNotificationAccessSettings,
@@ -864,8 +971,14 @@ class MainActivity : ComponentActivity() {
                                     onViewAllTransactions = {
                                         selectedTab = 1
                                         financeSubTab = 0
-                                    }
+                                    },
+                                    onOpenVault = { initTab -> launchVault(initTab) },
+                                    onOpenVpn = { selectedTab = 2 },
+                                    onOpenAi = { isAiOsModeActive = true },
+                                    onOpenGym = { selectedTab = 4 },
+                                    onOpenWork = { isWorkModeActive = true }
                                 )
+                                2 -> QuantumVpnScreen()
                                 1 -> if (bioMode == BiometricLockMode.FINANCE_ONLY && !isBiometricUnlocked) {
                                     LaunchedEffect(Unit) {
                                         BiometricGate.authenticate(
@@ -949,106 +1062,6 @@ class MainActivity : ComponentActivity() {
                                         else -> FinanceAnalyticsScreen(
                                             state = finState,
                                             onEditTransaction = { editingTx = it }
-                                        )
-                                    }
-                                }
-                                2 -> Column(modifier = Modifier.fillMaxSize()) {
-                                    SingleChoiceSegmentedButtonRow(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                                    ) {
-                                        SegmentedButton(
-                                            selected = productivitySubTab == 0,
-                                            onClick = { productivitySubTab = 0 },
-                                            shape = SegmentedButtonDefaults.itemShape(0, 2)
-                                        ) { Text("To-Do List") }
-                                        SegmentedButton(
-                                            selected = productivitySubTab == 1,
-                                            onClick = { productivitySubTab = 1 },
-                                            shape = SegmentedButtonDefaults.itemShape(1, 2)
-                                        ) { Text("Quick Notes") }
-                                    }
-                                    if (productivitySubTab == 0) {
-                                        TodoScreen(
-                                            state = prodState,
-                                            onSelectSection = productivityViewModel::setTodoSection,
-                                            onSelectProject = productivityViewModel::setSelectedProject,
-                                            onToggleTodo = productivityViewModel::toggleTodo,
-                                            onToggleSubtask = productivityViewModel::toggleSubtask,
-                                            onEditTodo = { editingTodo = it },
-                                            onToggleHabit = productivityViewModel::toggleHabitToday,
-                                            onAddHabit = productivityViewModel::addHabit,
-                                            onStartFocus = { title -> productivityViewModel.startFocusTimer(title) },
-                                            onStopFocus = productivityViewModel::stopFocusTimer
-                                        )
-                                    } else {
-                                        NotesScreen(
-                                            state = prodState,
-                                            onSearchChange = productivityViewModel::setNoteSearchQuery,
-                                            onSelectFolder = productivityViewModel::setNoteFolderFilter,
-                                            onEditNote = { editingNote = it },
-                                            onTogglePin = productivityViewModel::toggleNotePin,
-                                            onConvertToTodo = productivityViewModel::convertNoteToTodo,
-                                            onToggleChecklistLine = productivityViewModel::toggleNoteChecklistLine
-                                        )
-                                    }
-                                }
-                                3 -> Column(modifier = Modifier.fillMaxSize()) {
-                                    SingleChoiceSegmentedButtonRow(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                                    ) {
-                                        SegmentedButton(
-                                            selected = scheduleSubTab == 0,
-                                            onClick = { scheduleSubTab = 0 },
-                                            shape = SegmentedButtonDefaults.itemShape(0, 2)
-                                        ) { Text("Kalender") }
-                                        SegmentedButton(
-                                            selected = scheduleSubTab == 1,
-                                            onClick = { scheduleSubTab = 1 },
-                                            shape = SegmentedButtonDefaults.itemShape(1, 2)
-                                        ) { Text("Reminder & Tagihan") }
-                                    }
-                                    if (scheduleSubTab == 0) {
-                                        CalendarScreen(
-                                            state = prodState,
-                                            workoutTemplates = gymState.templates,
-                                            workoutSessions = gymState.sessions,
-                                            wearableActivities = gymState.wearableActivities,
-                                            hideBalances = finState.hideBalances,
-                                            onRequestCalendarPermissions = {
-                                                calendarPermLauncher.launch(
-                                                    arrayOf(
-                                                        Manifest.permission.READ_CALENDAR,
-                                                        Manifest.permission.WRITE_CALENDAR
-                                                    )
-                                                )
-                                            },
-                                            onPrevMonth = { productivityViewModel.changeCalendarMonth(-1) },
-                                            onNextMonth = { productivityViewModel.changeCalendarMonth(1) },
-                                            onSelectDate = productivityViewModel::selectCalendarDate,
-                                            onToggleTodo = productivityViewModel::toggleTodo,
-                                            onCompleteReminder = { productivityViewModel.completeReminder(it.id) },
-                                            onOpenGymTab = { selectedTab = 4 },
-                                            onDeleteCalendarEvent = productivityViewModel::deleteGoogleCalendarEvent,
-                                            onUpdateCalendarEvent = productivityViewModel::updateGoogleCalendarEvent
-                                        )
-                                    } else {
-                                        ReminderScreen(
-                                            state = prodState,
-                                            wallets = finState.wallets,
-                                            hideBalances = finState.hideBalances,
-                                            canScheduleExactAlarms = canScheduleExactAlarms,
-                                            onOpenExactAlarmSettings = ::openExactAlarmSettings,
-                                            onCompleteReminder = { productivityViewModel.completeReminder(it.id) },
-                                            onSnooze30m = { productivityViewModel.snoozeReminder(it.id, 30) },
-                                            onPayBill = { rem ->
-                                                val fallback = finState.wallets.firstOrNull()?.id ?: "brimo"
-                                                productivityViewModel.payBillAndAdvance(rem, fallback)
-                                            },
-                                            onEditReminder = { editingReminder = it }
                                         )
                                     }
                                 }

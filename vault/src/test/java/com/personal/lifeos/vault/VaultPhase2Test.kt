@@ -35,6 +35,25 @@ class VaultPhase2Test {
     }
 
     @Test
+    fun passwordOnlyLov3RoundTripAndWrongPasswordRejection() {
+        val sample = listOf(
+            Login("Zimbra", "user@bssn.go.id", "PasswordVaultKuat#2026", url = "https://mail.bssn.go.id")
+        )
+        val pw = "PasswordBrankasUtama99!"
+        val encrypted = VaultRecoveryKit.exportWithPasswordOnly(sample, pw)
+
+        assertTrue(VaultRecoveryKit.isLov3Backup(encrypted))
+        assertFalse(VaultRecoveryKit.isLov2Backup(encrypted))
+
+        val restored = VaultRecoveryKit.importWithPasswordOnly(encrypted, pw)
+        assertEquals(sample, restored)
+
+        assertThrows(GeneralSecurityException::class.java) {
+            VaultRecoveryKit.importWithPasswordOnly(encrypted, "PasswordSalah123!")
+        }
+    }
+
+    @Test
     fun browserWebDomainMatchingSupportsSubdomainsAndRejectsSpoofing() {
         val logins = listOf(
             Login("Google", "a@gmail.com", "pass1234567890123", url = "https://accounts.google.com/signin"),

@@ -1654,6 +1654,7 @@
   // ZERO-KNOWLEDGE WEB VAULT (Web Crypto PBKDF2-SHA256 600k + AES-256-GCM)
   // =========================================================================
   const LOV2_HEADER = new Uint8Array([76, 79, 86, 2]);
+  const LOV3_HEADER = new Uint8Array([76, 79, 86, 3]);
   const SECRET_KEY_ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
   function normalizeVaultSecretKey(raw) {
@@ -1697,9 +1698,35 @@
     );
   }
 
-  async function decryptLov2Bytes(bytes, masterPassword, secretKey) {
+  async function deriveLov3PasswordOnlyKey(masterPassword, saltBytes) {
+    if (!masterPassword || masterPassword.length < 8) throw new Error("Password Vault minimal 8 karakter.");
+    const enc = new TextEncoder();
+    const baseKey = await crypto.subtle.importKey("raw", enc.encode(masterPassword), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt: saltBytes, iterations: 600000, hash: "SHA-256" },
+      baseKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"]
+    );
+  }
+
+  async function decryptLov2Bytes(bytes, masterPassword, secretKey = "") {
+    if (bytes.length >= 48 && bytes[0] === 76 && bytes[1] === 79 && bytes[2] === 86 && bytes[3] === 3) {
+      const aad = bytes.slice(0, 20);
+      const salt = bytes.slice(4, 20);
+      const iv = bytes.slice(20, 32);
+      const ct = bytes.slice(32);
+      const key = await deriveLov3PasswordOnlyKey(masterPassword, salt);
+      const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: iv, additionalData: aad }, key, ct);
+      const parsed = JSON.parse(new TextDecoder().decode(plainBuf));
+      return Array.isArray(parsed) ? parsed : [];
+    }
     if (bytes.length < 48 || bytes[0] !== 76 || bytes[1] !== 79 || bytes[2] !== 86 || bytes[3] !== 2) {
-      throw new Error("Format berkas bukan .lov2 yang valid.");
+      throw new Error("Format berkas Vault tidak valid.");
+    }
+    if (!secretKey || normalizeVaultSecretKey(secretKey).length < 32) {
+      throw new Error("Data Cloud masih format lama (.lov2). Klik 'Sinkronkan' sekali dari menu Vault → Pengaturan di HP agar selanjutnya cukup Password saja.");
     }
     const aad = bytes.slice(0, 20);
     const salt = bytes.slice(4, 20);
@@ -1712,13 +1739,13 @@
     return Array.isArray(parsed) ? parsed : [];
   }
 
-  async function encryptLov2Bytes(items, masterPassword, secretKey) {
+  async function encryptLov2Bytes(items, masterPassword) {
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const aad = new Uint8Array(20);
-    aad.set(LOV2_HEADER, 0);
+    aad.set(LOV3_HEADER, 0);
     aad.set(salt, 4);
-    const key = await deriveLov2AesKey(masterPassword, secretKey, salt);
+    const key = await deriveLov3PasswordOnlyKey(masterPassword, salt);
     const plain = new TextEncoder().encode(JSON.stringify(items));
     const ctBuf = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv, additionalData: aad }, key, plain);
     const ct = new Uint8Array(ctBuf);
@@ -1727,6 +1754,19 @@
     out.set(iv, 20);
     out.set(ct, 32);
     return out;
+  }
+
+  function decodeWebVcClaims(item) {
+    const t = item.itemType || "LOGIN";
+    if ((t === "CARD" || t === "IDENTITY") && item.notes && String(item.notes).trim().startsWith("{")) {
+      try {
+        const obj = JSON.parse(item.notes);
+        if (obj && obj.credentialSubject && Array.isArray(obj.credentialSubject.claims)) {
+          return obj;
+        }
+      } catch (_e) {}
+    }
+    return null;
   }
 
   async function computeWebTotp(base32Seed) {
@@ -1766,47 +1806,35 @@
   function renderVault(container, actions) {
     if (state.vaultItems === null) {
       container.innerHTML =
-        '<div class="grid-2">' +
-          '<div class="card">' +
-            '<h3 class="section-title" style="margin-bottom:6px">Buka Web Vault dari Cloud (Zero-Knowledge)</h3>' +
-            '<p class="text-muted" style="margin-bottom:12px">Seluruh dekripsi berjalan 100% lokal di browser Anda memakai Web Crypto API (PBKDF2 600.000 iterasi + AES-256-GCM). Master Password &amp; Secret Key tidak pernah disimpan ke localStorage.</p>' +
-            '<form id="vaultUnlockForm" class="form-stack">' +
-              '<div><label class="field-label">Master Password</label><input type="password" id="vMp" required placeholder="Master Password Anda" /></div>' +
-              '<div><label class="field-label">Secret Key (LO-XXXXXX-...)</label><input type="password" id="vSk" required placeholder="LO-XXXXXX-XXXXXX-..." /></div>' +
-              '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-                '<button type="submit" class="btn btn-primary" ' + (isSupabaseConfigured() ? "" : "disabled") + '>Buka dari Supabase Cloud</button>' +
-                '<label class="btn" style="cursor:pointer">Buka Berkas .lov2 Lokal<input type="file" id="vLocalFile" accept=".lov2,application/octet-stream" style="display:none" /></label>' +
-              '</div>' +
-            '</form>' +
-          '</div>' +
-          '<div class="card">' +
-            '<h3 class="section-title" style="margin-bottom:8px">Cara Sinkron HP ↔ Web Vault</h3>' +
-            '<ol style="padding-left:18px; display:flex; flex-direction:column; gap:8px; color:var(--text-secondary)">' +
-              '<li>Jalankan 1x file <code>supabase/migrations/003_zero_knowledge_vault.sql</code> di Supabase SQL Editor.</li>' +
-              '<li>Di HP Android: buka <strong>Password Manager → Pengaturan → Sinkronisasi Cloud Zero-Knowledge → Unggah Cloud</strong>.</li>' +
-              '<li>Masukkan <strong>Master Password</strong> dan <strong>Secret Key</strong> yang sama di formulir sebelah kiri untuk membuka Vault di laptop.</li>' +
-            '</ol>' +
-          '</div>' +
+        '<div class="card" style="max-width:520px">' +
+          '<h3 class="section-title" style="margin-bottom:6px">Buka Vault &amp; Dompet Kartu</h3>' +
+          '<p class="text-muted" style="margin-bottom:14px">Masukkan Password Vault Anda untuk membuka seluruh sandi, 2FA, Kartu Identitas, dan Kartu Bank yang tersinkron dengan HP.</p>' +
+          '<form id="vaultUnlockForm" class="form-stack">' +
+            '<div><label class="field-label">Password Vault</label><input type="password" id="vMp" required placeholder="Masukkan Password Vault" /></div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+              '<button type="submit" class="btn btn-primary" ' + (isSupabaseConfigured() ? "" : "disabled") + '>Buka Vault</button>' +
+              '<label class="btn" style="cursor:pointer">Buka File Lokal<input type="file" id="vLocalFile" accept=".lov2,.lov3,application/octet-stream" style="display:none" /></label>' +
+            '</div>' +
+          '</form>' +
         '</div>';
 
       container.querySelector("#vaultUnlockForm").addEventListener("submit", async (e) => {
         e.preventDefault();
         const mp = container.querySelector("#vMp").value;
-        const sk = container.querySelector("#vSk").value.trim();
         try {
-          showToast("Mendekripsi Vault di browser...");
+          showToast("Membuka Vault...");
           const rows = await sbFetch("/rest/v1/vault_blobs?id=eq.primary&select=*");
-          if (!rows || rows.length === 0) throw new Error("Belum ada Vault terenkripsi di Cloud. Unggah dari HP terlebih dahulu.");
+          if (!rows || rows.length === 0) throw new Error("Belum ada Vault di Cloud. Klik Sinkronkan dari HP terlebih dahulu.");
           const bytes = b64ToBytes(rows[0].ciphertext_b64);
-          const decrypted = await decryptLov2Bytes(bytes, mp, sk);
+          const decrypted = await decryptLov2Bytes(bytes, mp, "");
           state.vaultItems = decrypted;
           state.vaultMasterPassword = mp;
-          state.vaultSecretKey = sk;
+          state.vaultSecretKey = "";
           state.vaultLastUpdatedMs = Number(rows[0].updated_at || 0);
-          showToast("Web Vault terbuka (" + decrypted.length + " item).");
+          showToast("Vault terbuka (" + decrypted.length + " item).");
           render();
         } catch (err) {
-          showToast(err.message || "Gagal membuka Vault. Periksa Master Password & Secret Key.");
+          showToast(err.message || "Gagal membuka Vault. Periksa Password Vault.");
         }
       });
 
@@ -1814,21 +1842,20 @@
         const file = e.target.files && e.target.files[0];
         if (!file) return;
         const mp = container.querySelector("#vMp").value;
-        const sk = container.querySelector("#vSk").value.trim();
-        if (mp.length < 8 || sk.length < 32) {
-          showToast("Isi Master Password & Secret Key terlebih dahulu sebelum memilih file .lov2.");
+        if (mp.length < 8) {
+          showToast("Isi Password Vault terlebih dahulu sebelum memilih file.");
           return;
         }
         try {
           const buf = await file.arrayBuffer();
-          const decrypted = await decryptLov2Bytes(new Uint8Array(buf), mp, sk);
+          const decrypted = await decryptLov2Bytes(new Uint8Array(buf), mp, "");
           state.vaultItems = decrypted;
           state.vaultMasterPassword = mp;
-          state.vaultSecretKey = sk;
-          showToast("Berkas .lov2 berhasil didekripsi (" + decrypted.length + " item).");
+          state.vaultSecretKey = "";
+          showToast("Vault terbuka (" + decrypted.length + " item).");
           render();
         } catch (err) {
-          showToast(err.message || "Dekripsi .lov2 gagal.");
+          showToast(err.message || "Gagal membuka file cadangan.");
         }
       });
       return;
@@ -1837,31 +1864,31 @@
     // Topbar Actions saat Web Vault terbuka
     const addBtn = document.createElement("button");
     addBtn.className = "btn btn-primary";
-    addBtn.textContent = "+ Item Vault";
+    addBtn.textContent = "+ Tambah";
     addBtn.addEventListener("click", () => openVaultItemModal(-1));
     actions.appendChild(addBtn);
 
     if (isSupabaseConfigured()) {
       const pushBtn = document.createElement("button");
       pushBtn.className = "btn";
-      pushBtn.textContent = "Unggah E2EE ke Cloud";
+      pushBtn.textContent = "Sinkronkan ke HP & Cloud";
       pushBtn.addEventListener("click", async () => {
         try {
-          showToast("Mengenkripsi & mengunggah ke Cloud...");
-          const bytes = await encryptLov2Bytes(state.vaultItems, state.vaultMasterPassword, state.vaultSecretKey);
+          showToast("Menyinkronkan ke Cloud...");
+          const bytes = await encryptLov2Bytes(state.vaultItems, state.vaultMasterPassword);
           await sbUpsert("vault_blobs", "id", [{
             id: "primary",
             ciphertext_b64: bytesToB64(bytes),
-            format_version: 2,
+            format_version: 3,
             item_count: state.vaultItems.length,
             updated_at: Date.now(),
-            device_label: "Web Vault"
+            device_label: "Web Vault PC"
           }]);
           state.vaultLastUpdatedMs = Date.now();
-          showToast("Vault terenkripsi berhasil diunggah ke Cloud.");
+          showToast("Vault tersinkron ke Cloud & HP.");
           render();
         } catch (err) {
-          showToast("Gagal unggah: " + err.message);
+          showToast("Gagal sinkron: " + err.message);
         }
       });
       actions.appendChild(pushBtn);
@@ -1915,17 +1942,29 @@
           ? '<p class="text-muted">Tidak ada item yang cocok.</p>'
           : '<div class="tx-list">' + filtered.map(({ item, idx }) => {
               const type = item.itemType || "LOGIN";
-              const sub = type === "NOTE" ? String(item.notes || "").slice(0, 60) : (item.username || item.url || "-");
+              const vcObj = decodeWebVcClaims(item);
+              const vcClaims = vcObj ? (vcObj.credentialSubject.claims || []).filter((c) => c.key !== "linked_wallet_id" && c.value) : null;
+              let linkedWalletInfo = "";
+              if (vcObj && type === "CARD" && state.wallets && state.wallets.length > 0) {
+                const linkClaim = (vcObj.credentialSubject.claims || []).find((c) => c.key === "linked_wallet_id");
+                const bankLower = String(item.label || "").toLowerCase();
+                const matchedW = (linkClaim && state.wallets.find((w) => w.id === linkClaim.value)) ||
+                  state.wallets.find((w) => bankLower.includes(String(w.name || "").toLowerCase()) || String(w.name || "").toLowerCase().includes(bankLower.split(" ")[0]));
+                if (matchedW) linkedWalletInfo = " · Dompet " + matchedW.name + ": " + rupiah(matchedW.balance, state.hideBalances);
+              }
+              const sub = vcClaims
+                ? vcClaims.slice(0, 4).map((c) => c.label + ": " + c.value).join(" · ")
+                : (type === "NOTE" ? String(item.notes || "").slice(0, 60) : (item.username || item.url || "-"));
               return '<div class="tx-row" data-vidx="' + idx + '">' +
                 '<div style="min-width:0;flex:1">' +
                   '<div class="tx-title">' + (item.isFavorite ? "★ " : "") + esc(item.label) + '</div>' +
-                  '<div class="tx-meta">' + esc(sub) + ' · ' + esc(item.folder || "Pribadi") + (item.totpSeed ? " · 2FA" : "") + '</div>' +
+                  '<div class="tx-meta">' + esc(sub) + esc(linkedWalletInfo) + (item.totpSeed ? " · 2FA" : "") + '</div>' +
                 '</div>' +
                 '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-                  (item.username ? '<button class="btn btn-sm" data-copy-user="' + idx + '">Salin User</button>' : "") +
-                  (item.password ? '<button class="btn btn-sm" data-copy-pass="' + idx + '">Salin Sandi</button>' : "") +
+                  (item.username ? '<button class="btn btn-sm" data-copy-user="' + idx + '">' + (vcClaims ? "Salin Nomor" : "Salin User") + '</button>' : "") +
+                  (item.password ? '<button class="btn btn-sm" data-copy-pass="' + idx + '">' + (vcClaims ? "Salin CVV/PIN" : "Salin Sandi") + '</button>' : "") +
                   (item.totpSeed ? '<button class="btn btn-sm" data-copy-totp="' + idx + '">2FA OTP</button>' : "") +
-                  '<button class="btn btn-sm" data-edit-v="' + idx + '">Edit</button>' +
+                  '<button class="btn btn-sm" data-edit-v="' + idx + '">Detail</button>' +
                 '</div>' +
               '</div>';
             }).join("") + '</div>') +

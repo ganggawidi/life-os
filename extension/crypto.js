@@ -1,5 +1,6 @@
-// Zero-Knowledge E2EE .lov2 Crypto & TOTP Engine (100% compatible with Life OS Android & Web Vault)
-const LOV2_HEADER = new Uint8Array([76, 79, 86, 2]); // "LOV" + version 2
+// Zero-Knowledge E2EE .lov3 (Password-Only Bitwarden-Style) & .lov2 Crypto + TOTP Engine
+const LOV2_HEADER = new Uint8Array([76, 79, 86, 2]); // "LOV" + version 2 (legacy Master Password + Secret Key)
+const LOV3_HEADER = new Uint8Array([76, 79, 86, 3]); // "LOV" + version 3 (Password-Only)
 const SECRET_KEY_ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export function normalizeSecretKey(raw) {
@@ -51,7 +52,42 @@ async function deriveLov2AesKey(masterPassword, secretKey, saltBytes) {
   );
 }
 
-export async function decryptLov2Bytes(bytes, masterPassword, secretKey) {
+async function deriveLov3PasswordOnlyAesKey(masterPassword, saltBytes) {
+  if (!masterPassword || masterPassword.length < 8) {
+    throw new Error("Password Vault minimal 8 karakter.");
+  }
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(masterPassword),
+    "PBKDF2",
+    false,
+    ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: saltBytes, iterations: 600000, hash: "SHA-256" },
+    baseKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+export async function decryptLov2Bytes(bytes, masterPassword, secretKey = "") {
+  if (bytes.length >= 48 && bytes[0] === 76 && bytes[1] === 79 && bytes[2] === 86 && bytes[3] === 3) {
+    const aad = bytes.slice(0, 20);
+    const salt = bytes.slice(4, 20);
+    const iv = bytes.slice(20, 32);
+    const ct = bytes.slice(32);
+    const key = await deriveLov3PasswordOnlyAesKey(masterPassword, salt);
+    const plainBuf = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv, additionalData: aad },
+      key,
+      ct
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(plainBuf));
+    return Array.isArray(parsed) ? parsed : [];
+  }
   if (
     bytes.length < 48 ||
     bytes[0] !== 76 ||
@@ -59,7 +95,10 @@ export async function decryptLov2Bytes(bytes, masterPassword, secretKey) {
     bytes[2] !== 86 ||
     bytes[3] !== 2
   ) {
-    throw new Error("Format berkas bukan .lov2 yang valid.");
+    throw new Error("Format berkas Vault tidak valid.");
+  }
+  if (!secretKey || normalizeSecretKey(secretKey).length < 32) {
+    throw new Error("NEED_LEGACY_SECRET_KEY::Data Cloud masih format lama. Klik 'Sinkronkan' sekali dari menu Vault → Pengaturan di HP agar selanjutnya cukup Password saja, atau isi Secret Key lama.");
   }
   const aad = bytes.slice(0, 20);
   const salt = bytes.slice(4, 20);
@@ -75,13 +114,13 @@ export async function decryptLov2Bytes(bytes, masterPassword, secretKey) {
   return Array.isArray(parsed) ? parsed : [];
 }
 
-export async function encryptLov2Bytes(items, masterPassword, secretKey) {
+export async function encryptLov2Bytes(items, masterPassword) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const aad = new Uint8Array(20);
-  aad.set(LOV2_HEADER, 0);
+  aad.set(LOV3_HEADER, 0);
   aad.set(salt, 4);
-  const key = await deriveLov2AesKey(masterPassword, secretKey, salt);
+  const key = await deriveLov3PasswordOnlyAesKey(masterPassword, salt);
   const plain = new TextEncoder().encode(JSON.stringify(items));
   const ctBuf = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: aad },

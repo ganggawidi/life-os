@@ -16,6 +16,7 @@ const state = {
   tabHost: "",
   search: "",
   typeFilter: "ALL",
+  showLegacyKey: false,
   editIndex: -1,
   genLength: 18,
   genValue: generateStrongPassword(18)
@@ -81,6 +82,24 @@ function isCloudConfigured() {
   return Boolean(state.config.url && state.config.anonKey && state.config.email && state.config.password);
 }
 
+const SVG_GEN = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>`;
+const SVG_SYNC = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`;
+const SVG_LOCK = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
+const SVG_GEAR = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+
+function decodeVcCardIfPresent(item) {
+  const type = item.itemType || "LOGIN";
+  if ((type === "CARD" || type === "IDENTITY") && item.notes && item.notes.trim().startsWith("{")) {
+    try {
+      const obj = JSON.parse(item.notes);
+      if (obj && obj.credentialSubject && Array.isArray(obj.credentialSubject.claims)) {
+        return obj.credentialSubject.claims;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 function renderTopbar(subtitle) {
   return `
     <div class="topbar">
@@ -93,12 +112,12 @@ function renderTopbar(subtitle) {
       </div>
       <div class="icon-actions">
         ${state.unlocked ? `
-          <button class="icon-btn" id="btnGen" title="Generator Sandi">⚡</button>
-          <button class="icon-btn" id="btnAdd" title="Tambah Item">+</button>
-          <button class="icon-btn" id="btnSync" title="Sinkron Cloud">↻</button>
-          <button class="icon-btn" id="btnLock" title="Kunci Vault">🔒</button>
+          <button class="icon-btn" id="btnGen" title="Generator Sandi" aria-label="Generator Sandi">${SVG_GEN}</button>
+          <button class="icon-btn" id="btnAdd" title="Tambah Item" aria-label="Tambah Item">+</button>
+          <button class="icon-btn" id="btnSync" title="Sinkron Cloud" aria-label="Sinkron Cloud">${SVG_SYNC}</button>
+          <button class="icon-btn" id="btnLock" title="Kunci Vault" aria-label="Kunci Vault">${SVG_LOCK}</button>
         ` : ""}
-        <button class="icon-btn" id="btnCfg" title="Pengaturan Cloud">⚙</button>
+        <button class="icon-btn" id="btnCfg" title="Pengaturan Koneksi" aria-label="Pengaturan">${SVG_GEAR}</button>
       </div>
     </div>
   `;
@@ -215,30 +234,30 @@ function renderSettings(app) {
 function renderUnlock(app) {
   const ready = isCloudConfigured();
   app.innerHTML =
-    renderTopbar(state.tabHost || "Vault Terkunci") +
+    renderTopbar(state.tabHost || "Terkunci") +
     `<div class="content">
       <div class="card">
-        <div class="card-title">Buka Brankas E2EE</div>
-        <div class="muted">Dekripsi berjalan 100% lokal di browser (PBKDF2 600k + AES-256-GCM). Otomatis terkunci setelah 15 menit.</div>
-        ${!ready ? `<div class="notice-box">Koneksi <strong>Supabase Cloud</strong> belum diatur. Klik tombol <strong>Atur Koneksi Supabase Cloud</strong> di bawah (cukup 1x) sebelum membuka dari Cloud, atau gunakan <strong>Buka File .lov2 Lokal</strong>.</div>` : ""}
+        <div class="card-title">Buka Vault</div>
+        <div class="muted">Masukkan Password Vault Anda untuk membuka seluruh sandi &amp; dompet kartu.</div>
+        ${!ready ? `<div class="notice-box">Hubungkan akun Life OS sekali lewat ikon pengaturan di kanan atas sebelum membuka Vault.</div>` : ""}
         <div id="unlockErr" class="error-box hidden"></div>
         <form id="unlockForm" class="form-stack">
           <div>
-            <label class="field-label">Master Password</label>
-            <input id="uMp" type="password" required placeholder="Master Password Vault" />
+            <label class="field-label">Password Vault</label>
+            <input id="uMp" type="password" required autofocus placeholder="Masukkan Password Vault" />
           </div>
+          ${state.showLegacyKey ? `
           <div>
-            <label class="field-label">Secret Key (LO-XXXXXX-...)</label>
-            <input id="uSk" type="password" required placeholder="LO-XXXXXX-XXXXXX-..." />
-          </div>
+            <label class="field-label">Secret Key Lama (Opsional)</label>
+            <input id="uSk" type="password" placeholder="LO-XXXXXX-..." />
+          </div>` : ""}
           <button type="submit" id="btnUnlockCloud" class="btn btn-primary btn-full">
-            ${ready ? "Buka dari Supabase Cloud" : "Atur Supabase Cloud Dulu →"}
+            ${ready ? "Buka Vault" : "Hubungkan Akun Dulu →"}
           </button>
           <label class="btn btn-full" style="cursor:pointer">
-            Buka File .lov2 Lokal
-            <input id="uLocal" type="file" accept=".lov2,application/octet-stream" style="display:none" />
+            Buka File Cadangan Lokal
+            <input id="uLocal" type="file" accept=".lov2,.lov3,application/octet-stream" style="display:none" />
           </label>
-          ${!ready ? `<button type="button" id="goCfg" class="btn btn-full">Atur Koneksi Supabase Cloud</button>` : ""}
         </form>
       </div>
     </div>`;
@@ -246,17 +265,20 @@ function renderUnlock(app) {
   wireTopbar();
   const errEl = document.getElementById("unlockErr");
   const showErr = (m) => {
-    errEl.textContent = m;
+    const clean = String(m || "").replace(/^NEED_LEGACY_SECRET_KEY::/, "");
+    if (String(m || "").startsWith("NEED_LEGACY_SECRET_KEY::") && !state.showLegacyKey) {
+      state.showLegacyKey = true;
+      render();
+      const nextErr = document.getElementById("unlockErr");
+      if (nextErr) {
+        nextErr.textContent = clean;
+        nextErr.classList.remove("hidden");
+      }
+      return;
+    }
+    errEl.textContent = clean;
     errEl.classList.remove("hidden");
   };
-
-  const goCfg = document.getElementById("goCfg");
-  if (goCfg) {
-    goCfg.addEventListener("click", () => {
-      state.view = "settings";
-      render();
-    });
-  }
 
   document.getElementById("unlockForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -264,14 +286,14 @@ function renderUnlock(app) {
     if (!ready) {
       state.view = "settings";
       render();
-      showToast("Isi koneksi Supabase Cloud dulu (1x).");
+      showToast("Hubungkan akun Supabase sekali saja.");
       return;
     }
     const mp = document.getElementById("uMp").value;
-    const sk = document.getElementById("uSk").value.trim();
+    const sk = document.getElementById("uSk") ? document.getElementById("uSk").value.trim() : "";
     const btn = document.getElementById("btnUnlockCloud");
     btn.disabled = true;
-    btn.textContent = "Mendekripsi...";
+    btn.textContent = "Membuka...";
     const res = await sendBg({ type: "UNLOCK_CLOUD", masterPassword: mp, secretKey: sk });
     if (res?.ok) {
       state.unlocked = true;
@@ -281,8 +303,8 @@ function renderUnlock(app) {
       render();
     } else {
       btn.disabled = false;
-      btn.textContent = "Buka dari Supabase Cloud";
-      showErr(res?.error || "Gagal membuka Vault. Periksa Master Password & Secret Key.");
+      btn.textContent = "Buka Vault";
+      showErr(res?.error || "Password Vault salah atau koneksi gagal.");
     }
   });
 
@@ -291,9 +313,9 @@ function renderUnlock(app) {
     const file = e.target.files?.[0];
     if (!file) return;
     const mp = document.getElementById("uMp").value;
-    const sk = document.getElementById("uSk").value.trim();
-    if (!mp || !sk) {
-      showErr("Isi Master Password & Secret Key terlebih dahulu sebelum memilih file .lov2.");
+    const sk = document.getElementById("uSk") ? document.getElementById("uSk").value.trim() : "";
+    if (!mp) {
+      showErr("Isi Password Vault terlebih dahulu sebelum memilih file.");
       return;
     }
     const buf = new Uint8Array(await file.arrayBuffer());
@@ -307,10 +329,10 @@ function renderUnlock(app) {
       state.unlocked = true;
       state.items = res.items;
       state.lastUpdatedMs = res.lastUpdatedMs;
-      showToast(`File .lov2 terbuka (${res.items.length} item).`);
+      showToast(`Vault terbuka (${res.items.length} item).`);
       render();
     } else {
-      showErr(res?.error || "Dekripsi .lov2 gagal.");
+      showErr(res?.error || "Gagal membuka file cadangan.");
     }
   });
 }
@@ -466,7 +488,10 @@ function renderEdit(app) {
 
 function renderItemCard(item, idx, isMatched) {
   const initial = (item.label || "L").trim().charAt(0).toUpperCase() || "L";
-  const sub = item.username || item.url || "-";
+  const vcClaims = decodeVcCardIfPresent(item);
+  const sub = vcClaims
+    ? vcClaims.filter((c) => c.key !== "linked_wallet_id" && c.value).slice(0, 2).map((c) => `${c.label}: ${c.value}`).join(" · ")
+    : (item.username || item.url || "-");
   const isLogin = (item.itemType || "LOGIN") === "LOGIN";
 
   return `
@@ -478,15 +503,15 @@ function renderItemCard(item, idx, isMatched) {
             ${item.isFavorite ? "★ " : ""}${esc(item.label)}
             ${item.totpSeed ? `<span class="badge">2FA</span>` : ""}
           </div>
-          <div class="item-sub">${esc(sub)}</div>
+          <div class="item-sub">${esc(sub || "-")}</div>
         </div>
       </div>
       <div class="item-actions">
         ${isLogin ? `<button class="btn btn-sm ${isMatched ? "btn-primary" : ""}" data-fill="${idx}">Isi Otomatis</button>` : ""}
-        ${item.username ? `<button class="btn btn-sm" data-cuser="${idx}">User</button>` : ""}
-        ${item.password ? `<button class="btn btn-sm" data-cpass="${idx}">Sandi</button>` : ""}
+        ${item.username ? `<button class="btn btn-sm" data-cuser="${idx}">${vcClaims ? "Nomor" : "User"}</button>` : ""}
+        ${item.password ? `<button class="btn btn-sm" data-cpass="${idx}">${vcClaims ? "CVV/PIN" : "Sandi"}</button>` : ""}
         ${item.totpSeed ? `<button class="btn btn-sm" data-ctotp="${idx}">2FA OTP</button>` : ""}
-        <button class="btn btn-sm" data-edit="${idx}">Edit</button>
+        <button class="btn btn-sm" data-edit="${idx}">Detail</button>
       </div>
     </div>
   `;
@@ -519,10 +544,10 @@ function renderVault(app) {
 
   const chips = [
     ["ALL", `Semua (${state.items.length})`],
-    ["LOGIN", "Login"],
-    ["2FA", "2FA"],
-    ["CARD", "Kartu"],
-    ["NOTE", "Catatan"]
+    ["LOGIN", "Sandi"],
+    ["CARD", "Kartu Bank"],
+    ["IDENTITY", "Identitas"],
+    ["2FA", "2FA"]
   ];
 
   app.innerHTML =

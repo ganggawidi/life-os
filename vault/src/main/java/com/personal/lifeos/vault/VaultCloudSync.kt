@@ -60,17 +60,15 @@ internal object VaultCloudSync {
     fun pushEncryptedVault(
         cfg: VaultCloudConfig,
         logins: List<Login>,
-        masterPassword: String,
-        secretKey: String
-    ): EmergencyKitBackup {
+        masterPassword: String
+    ) {
         require(cfg.isConfigured) { "Sinkronisasi Cloud Supabase belum diatur di menu Sistem Life OS." }
         val token = loginSupabase(cfg)
-        val kit = VaultRecoveryKit.exportWithMasterAndSecretKey(
+        val encryptedBytes = VaultRecoveryKit.exportWithPasswordOnly(
             logins = logins,
-            masterPassword = masterPassword,
-            existingSecretKey = secretKey
+            masterPassword = masterPassword
         )
-        val b64 = Base64.getEncoder().encodeToString(kit.fileBytes)
+        val b64 = Base64.getEncoder().encodeToString(encryptedBytes)
         val base = cleanBaseUrl(cfg.url)
         val conn = (URL("$base/rest/v1/vault_blobs?on_conflict=id").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -86,7 +84,7 @@ internal object VaultCloudSync {
             val row = JSONObject()
                 .put("id", "primary")
                 .put("ciphertext_b64", b64)
-                .put("format_version", 2)
+                .put("format_version", 3)
                 .put("item_count", logins.size)
                 .put("updated_at", System.currentTimeMillis())
                 .put("device_label", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
@@ -94,9 +92,8 @@ internal object VaultCloudSync {
             val code = conn.responseCode
             if (code !in 200..299) {
                 val errBody = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                throw IllegalStateException("Gagal unggah Vault ($code). Pastikan migrasi SQL 003_zero_knowledge_vault.sql sudah dijalankan. $errBody".take(220))
+                throw IllegalStateException("Gagal unggah Vault ($code). Pastikan tabel vault_blobs aktif di Supabase. $errBody".take(220))
             }
-            return kit
         } finally {
             conn.disconnect()
         }
@@ -105,7 +102,7 @@ internal object VaultCloudSync {
     fun pullEncryptedVault(
         cfg: VaultCloudConfig,
         masterPassword: String,
-        secretKey: String
+        legacySecretKey: String = ""
     ): VaultCloudPullResult {
         require(cfg.isConfigured) { "Sinkronisasi Cloud Supabase belum diatur di menu Sistem Life OS." }
         val token = loginSupabase(cfg)
@@ -122,16 +119,26 @@ internal object VaultCloudSync {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                throw IllegalStateException("Gagal mengunduh Vault ($code). Pastikan migrasi SQL 003 sudah dijalankan.")
+                throw IllegalStateException("Gagal mengunduh Vault ($code).")
             }
             val arr = JSONArray(body)
             if (arr.length() == 0) {
-                throw IllegalStateException("Belum ada data Vault terenkripsi di Cloud. Unggah dari HP terlebih dahulu.")
+                throw IllegalStateException("Belum ada data Vault di Cloud. Unggah dari HP terlebih dahulu.")
             }
             val row = arr.getJSONObject(0)
             val b64 = row.optString("ciphertext_b64", "")
             val bytes = Base64.getDecoder().decode(b64)
-            val logins = VaultRecoveryKit.importWithMasterAndSecretKey(bytes, masterPassword, secretKey)
+            val logins = when {
+                VaultRecoveryKit.isLov3Backup(bytes) ->
+                    VaultRecoveryKit.importWithPasswordOnly(bytes, masterPassword)
+                VaultRecoveryKit.isLov2Backup(bytes) -> {
+                    require(legacySecretKey.trim().length >= 32) {
+                        "Data Cloud masih format lama (.lov2). Isi Secret Key lama sekali untuk menarik, atau Unggah Cloud baru dari HP agar selanjutnya cukup Password saja."
+                    }
+                    VaultRecoveryKit.importWithMasterAndSecretKey(bytes, masterPassword, legacySecretKey)
+                }
+                else -> throw IllegalStateException("Format data Cloud Vault tidak dikenali.")
+            }
             return VaultCloudPullResult(
                 items = logins,
                 updatedAtMs = row.optLong("updated_at", 0L),

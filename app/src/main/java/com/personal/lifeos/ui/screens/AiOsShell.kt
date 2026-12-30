@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -40,6 +41,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -59,6 +62,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -76,6 +80,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,6 +111,26 @@ fun AiOsShell(
     var aiTab by rememberSaveable { mutableIntStateOf(0) } // 0=Agent, 1=Otak Sistem, 2=Misi & Otomasi
     var showAddMemoryDialog by remember { mutableStateOf(false) }
     var showRoomPickerSheet by remember { mutableStateOf(false) }
+    var showAiInfoDialog by remember { mutableStateOf(false) }
+
+    if (showAiInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showAiInfoDialog = false },
+            title = { Text("Tentang Life OS AI") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("• Mesin aktif: ${aiState.activeProviderLabel}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = "• Mengorkestrasi Keuangan, Antrean Konfirmasi, Work OS (JDIH & Pegawai), Olahraga, dan Quantum VPN dengan pengaman persetujuan untuk aksi sensitif.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAiInfoDialog = false }) { Text("Mengerti") }
+            }
+        )
+    }
 
     LaunchedEffect(Unit) {
         aiViewModel.refreshProactiveInsights()
@@ -133,7 +158,8 @@ fun AiOsShell(
                     }
                 },
                 title = {
-                    Column(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.clickable(enabled = aiTab == 0) { showRoomPickerSheet = true }
                     ) {
                         Text(
@@ -141,25 +167,32 @@ fun AiOsShell(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        Text(
-                            text = aiState.activeProviderLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (aiTab == 0) {
+                            Spacer(Modifier.width(2.dp))
+                            Icon(
+                                Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = "Pilih Room",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 },
                 actions = {
                     if (aiTab == 0) {
-                        IconButton(onClick = { showRoomPickerSheet = true }) {
-                            Icon(Icons.Outlined.Forum, contentDescription = "Ganti Room Chat")
-                        }
                         IconButton(onClick = aiViewModel::createNewRoom) {
-                            Icon(Icons.Outlined.AddComment, contentDescription = "Room Chat Baru")
+                            Icon(Icons.Outlined.AddComment, contentDescription = "Chat Baru")
                         }
+                    }
+                    IconButton(onClick = { showAiInfoDialog = true }) {
+                        Icon(
+                            Icons.Outlined.Info,
+                            contentDescription = "Info AI",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -432,18 +465,38 @@ private fun AiAgentConsoleTab(
                 }
             }
 
-            // Kartu Inisiatif Proaktif (muncul saat chat masih kosong atau di bagian atas)
+            // Tampilan Sambutan Minimalis saat Chat Kosong
             if (aiState.messages.isEmpty()) {
                 item(key = "ai_os_welcome") {
-                    CleanCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 36.dp, bottom = 16.dp, start = 12.dp, end = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(52.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "Orchestrator Utama Life OS AI",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "Ada yang bisa dibantu?",
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Digerakkan oleh OpenRouter Dual-Lane (SSE Streaming + Hybrid AI OCR) & Instant Local Engine (<100ms). Mengorkestrasi Keuangan, Antrean Konfirmasi, Work OS (JDIH, Pegawai, Notion, GCal), Gym Dinamis, & Quantum Shield dengan Guardrail Otonom Berjenjang.",
+                            text = "Tanya data pribadi, kerjaan, atau minta AI mengeksekusi aksi.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -452,14 +505,13 @@ private fun AiAgentConsoleTab(
                 items(aiState.proactiveInsights, key = { it.title }) { card ->
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onSendPrompt(card.suggestedPrompt) }
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -556,76 +608,78 @@ private fun AiAgentConsoleTab(
             }
         }
 
-        // Pintasan Cepat Hybrid AI OCR + Input Bar: Scan + Voice + Text + Send
-        Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+        // Input Bar Minimalis Pill (Hanya 1 tombol Scan tanpa duplikasi chip!)
+        Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilterChip(
-                        selected = false,
-                        onClick = { onOpenScannerWithMode(ScanDocMode.AUTO_RECEIPT_HEALTH) },
-                        leadingIcon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                        label = { Text("Scan Struk", style = MaterialTheme.typography.labelSmall) }
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = { onOpenScannerWithMode(ScanDocMode.ID_CARD) },
-                        leadingIcon = { Icon(Icons.Outlined.Badge, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                        label = { Text("Scan ID Card", style = MaterialTheme.typography.labelSmall) }
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = { onOpenScannerWithMode(ScanDocMode.BANK_CARD) },
-                        leadingIcon = { Icon(Icons.Outlined.CreditCard, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                        label = { Text("Scan ATM", style = MaterialTheme.typography.labelSmall) }
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onOpenScanner) {
-                        Icon(Icons.Outlined.DocumentScanner, contentDescription = "Hybrid AI OCR Scanner")
+                        Icon(
+                            Icons.Outlined.DocumentScanner,
+                            contentDescription = "Pindai Struk atau Kartu",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                IconButton(
-                    onClick = {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Perintahkan Life OS AI...")
+                    IconButton(
+                        onClick = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Perintahkan Life OS AI...")
+                            }
+                            runCatching { speechLauncher.launch(intent) }.onFailure {
+                                Toast.makeText(context, "Input suara tidak tersedia.", Toast.LENGTH_SHORT).show()
+                            }
                         }
-                        runCatching { speechLauncher.launch(intent) }.onFailure {
-                            Toast.makeText(context, "Input suara tidak tersedia.", Toast.LENGTH_SHORT).show()
+                    ) {
+                        Icon(
+                            Icons.Rounded.Mic,
+                            contentDescription = "Input Suara",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        placeholder = { Text("Tanya atau beri perintah...") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent
+                        ),
+                        maxLines = 4,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = if (draft.isNotBlank() && !aiState.isSending) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        IconButton(
+                            enabled = draft.isNotBlank() && !aiState.isSending,
+                            onClick = {
+                                val q = draft.trim()
+                                draft = ""
+                                onSendPrompt(q)
+                            }
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Kirim",
+                                tint = if (draft.isNotBlank() && !aiState.isSending) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
-                ) {
-                    Icon(Icons.Rounded.Mic, contentDescription = "Input Suara")
-                }
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    placeholder = { Text("Tanya apa saja atau perintahkan AI...") },
-                    shape = RoundedCornerShape(14.dp),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    enabled = draft.isNotBlank() && !aiState.isSending,
-                    onClick = {
-                        val q = draft.trim()
-                        draft = ""
-                        onSendPrompt(q)
-                    }
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Kirim")
-                }
                 }
             }
         }

@@ -60,7 +60,7 @@ object WorkAiAgent {
             val allMemories = app.database.aiAndReceiptDao().getAllMemoriesSnapshot()
 
             // 1. Local Hybrid RAG: cari otomatis potongan pasal JDIH yang relevan dengan pertanyaan pengguna
-            val ragHits = JdihDocumentProcessor.searchRelevantChunks(userMessage, allDocs, allChunks, limit = 5)
+            val ragHits = JdihDocumentProcessor.searchRelevantChunks(userMessage, allDocs, allChunks, limit = 8)
             val citations = mutableSetOf<String>()
             ragHits.forEach { hit ->
                 val numPart = if (hit.document.docNumber.isNotBlank()) " No. ${hit.document.docNumber}/${hit.document.docYear}" else " (${hit.document.docYear})"
@@ -73,24 +73,24 @@ object WorkAiAgent {
             contextSb.appendLine("- Waktu Lokal: ${ZonedDateTime.now()}")
             contextSb.appendLine("- Integrasi Notion: ${if (app.preferences.notionConfigured.value) "TERHUBUNG (${app.preferences.lastNotionSyncStatus.value})" else "Belum dikonfigurasi"}")
 
-            // Ringkasan Google Calendar Kerja (Hari Ini & 3 Hari ke Depan)
+            // Ringkasan Google Calendar Kerja (3 Hari Lalu s/d 14 Hari ke Depan agar paham konteks jadwal penuh)
             val zone = ZoneId.systemDefault()
-            val startTodayMs = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
-            val end3DaysMs = LocalDate.now(zone).plusDays(4).atStartOfDay(zone).toInstant().toEpochMilli()
+            val startRangeMs = LocalDate.now(zone).minusDays(3).atStartOfDay(zone).toInstant().toEpochMilli()
+            val endRangeMs = LocalDate.now(zone).plusDays(15).atStartOfDay(zone).toInstant().toEpochMilli()
             val calFilter = app.preferences.workCalendarFilter.value.trim().lowercase(Locale.ROOT)
-            val calEvents = GoogleCalendarBridge.queryEventsInRange(app.applicationContext, startTodayMs, end3DaysMs)
+            val calEvents = GoogleCalendarBridge.queryEventsInRange(app.applicationContext, startRangeMs, endRangeMs)
                 .filter { ev ->
                     calFilter.isBlank() ||
                         ev.calendarName.lowercase(Locale.ROOT).contains(calFilter) ||
                         ev.accountName.lowercase(Locale.ROOT).contains(calFilter)
                 }
             if (calEvents.isNotEmpty()) {
-                contextSb.appendLine("- Agenda Google Calendar Kerja (Hari Ini - 3 Hari ke Depan):")
-                calEvents.take(10).forEach { e ->
+                contextSb.appendLine("- Jadwal Google Calendar Kerja (-3 s/d +14 Hari):")
+                calEvents.take(20).forEach { e ->
                     contextSb.appendLine("  * ${Formatters.dateTime(e.startMs)} | ${e.title}${if (e.location.isNotBlank()) " @ ${e.location}" else ""}")
                 }
             } else {
-                contextSb.appendLine("- Agenda Google Calendar Kerja: Kosong / izin belum aktif.")
+                contextSb.appendLine("- Jadwal Google Calendar Kerja: Kosong / izin belum aktif.")
             }
 
             // Ringkasan To-Do, Note, & Reminder Kerja
@@ -114,15 +114,50 @@ object WorkAiAgent {
                 }
             }
 
-            // Statistik Data Pegawai
+            // Statistik & Auto-RAG Data Pegawai
             contextSb.appendLine("- Direktori Data Pegawai: Total ${allEmployees.size} pegawai.")
             if (allEmployees.isNotEmpty()) {
                 val byKategori = allEmployees.filter { it.kategori.isNotBlank() }.groupingBy { it.kategori }.eachCount()
+                val byRumpun = allEmployees.filter { it.rumpun.isNotBlank() }.groupingBy { it.rumpun }.eachCount()
                 val byUker = allEmployees.filter { it.kelUker.isNotBlank() }.groupingBy { it.kelUker }.eachCount()
                 val byStatus = allEmployees.filter { it.status.isNotBlank() }.groupingBy { it.status }.eachCount()
-                if (byKategori.isNotEmpty()) contextSb.appendLine("  * Per Kategori: " + byKategori.entries.take(8).joinToString(", ") { "${it.key}=${it.value}" })
-                if (byUker.isNotEmpty()) contextSb.appendLine("  * Per Kel Uker: " + byUker.entries.take(8).joinToString(", ") { "${it.key}=${it.value}" })
-                if (byStatus.isNotEmpty()) contextSb.appendLine("  * Per Status: " + byStatus.entries.take(6).joinToString(", ") { "${it.key}=${it.value}" })
+                if (byKategori.isNotEmpty()) contextSb.appendLine("  * Per Kategori: " + byKategori.entries.take(10).joinToString(", ") { "${it.key}=${it.value}" })
+                if (byRumpun.isNotEmpty()) contextSb.appendLine("  * Per Rumpun: " + byRumpun.entries.take(12).joinToString(", ") { "${it.key}=${it.value}" })
+                if (byUker.isNotEmpty()) contextSb.appendLine("  * Per Kel Uker: " + byUker.entries.take(15).joinToString(", ") { "${it.key}=${it.value}" })
+                if (byStatus.isNotEmpty()) contextSb.appendLine("  * Per Status: " + byStatus.entries.take(8).joinToString(", ") { "${it.key}=${it.value}" })
+
+                // Auto-RAG Pegawai berdasarkan kata kunci pertanyaan pengguna
+                val stopWords = setOf(
+                    "siapa", "itu", "yang", "apa", "dari", "dan", "untuk", "saya", "kamu", "bagaimana",
+                    "berapa", "tentang", "ada", "bisa", "tolong", "cari", "data", "pegawai", "nama", "dengan"
+                )
+                val tokens = userMessage.lowercase(Locale.ROOT)
+                    .split(Regex("[^a-z0-9]+"))
+                    .filter { it.length >= 3 && it !in stopWords }
+                    .distinct()
+                if (tokens.isNotEmpty()) {
+                    val matchedEmps = allEmployees.mapNotNull { e ->
+                        val hayName = e.nama.lowercase(Locale.ROOT)
+                        val hayMeta = "${e.kedudukan} ${e.kategori} ${e.rumpun} ${e.tingkat} ${e.kelUker} ${e.status} ${e.extraInfo}".lowercase(Locale.ROOT)
+                        var sc = 0
+                        for (t in tokens) {
+                            sc += when {
+                                hayName.contains(t) -> 3
+                                hayMeta.contains(t) -> 1
+                                else -> 0
+                            }
+                        }
+                        if (sc >= 3) Pair(sc, e) else null
+                    }.sortedByDescending { it.first }.take(10)
+                    if (matchedEmps.isNotEmpty()) {
+                        contextSb.appendLine("  * Kecocokan Langsung Pegawai:")
+                        matchedEmps.forEach { (_, e) ->
+                            contextSb.appendLine(
+                                "    - [No.${e.orderNo}] ${e.nama} | Kedudukan=${e.kedudukan} | Kategori=${e.kategori} | Rumpun=${e.rumpun} | Tingkat=${e.tingkat} | Kel Uker=${e.kelUker} | Status=${e.status}"
+                            )
+                        }
+                    }
+                }
             }
 
             // Katalog Dokumen JDIH

@@ -99,10 +99,10 @@ async function pullFromCloud(masterPassword, secretKey) {
   return session;
 }
 
-async function pushToCloud(items, masterPassword, secretKey) {
+async function pushToCloud(items, masterPassword) {
   const cfg = await getConfig();
   const { base, token } = await supabaseLogin(cfg);
-  const bytes = await encryptLov2Bytes(items, masterPassword, secretKey);
+  const bytes = await encryptLov2Bytes(items, masterPassword);
   const now = Date.now();
   const resp = await fetch(`${base}/rest/v1/vault_blobs?on_conflict=id`, {
     method: "POST",
@@ -115,7 +115,7 @@ async function pushToCloud(items, masterPassword, secretKey) {
     body: JSON.stringify({
       id: "primary",
       ciphertext_b64: bytesToB64(bytes),
-      format_version: 2,
+      format_version: 3,
       item_count: items.length,
       updated_at: now,
       device_label: "Chrome Extension"
@@ -127,7 +127,7 @@ async function pushToCloud(items, masterPassword, secretKey) {
   const session = {
     items,
     masterPassword,
-    secretKey,
+    secretKey: "",
     lastUpdatedMs: now,
     source: "cloud"
   };

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.QrCodeScanner
@@ -72,6 +73,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -121,11 +123,14 @@ internal fun IdentityWalletTab(
     }
 
     var searchQuery by remember { mutableStateOf("") }
+    var cardCategoryFilter by remember { mutableStateOf("ALL") } // ALL, ID, ATM
+    var showVcInfoDialog by remember { mutableStateOf(false) }
     var activeDetailPair by remember { mutableStateOf<Pair<Int, PersonalVerifiableCredential>?>(null) }
     var showEditorSheet by remember { mutableStateOf(false) }
     var editingPair by remember { mutableStateOf<Pair<Int?, PersonalVerifiableCredential>?>(null) }
     var showImportVcDialog by remember { mutableStateOf(false) }
     var selectiveDisclosureTarget by remember { mutableStateOf<Pair<Int, PersonalVerifiableCredential>?>(null) }
+    val financeSnapshots by VaultOcrBridge.financeWalletsFlow.collectAsState()
 
     LaunchedEffect(prefillVcDraft) {
         val draft = prefillVcDraft ?: return@LaunchedEffect
@@ -134,115 +139,120 @@ internal fun IdentityWalletTab(
         onPrefillConsumed()
     }
 
-    val filteredCards = remember(identityPairs, searchQuery) {
+    val filteredCards = remember(identityPairs, searchQuery, cardCategoryFilter) {
         val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) identityPairs
-        else identityPairs.filter { (_, vc) ->
-            vc.cardTitle.lowercase().contains(q) ||
+        identityPairs.filter { (_, vc) ->
+            val catOk = when (cardCategoryFilter) {
+                "ID" -> vc.template != VcCardTemplate.KARTU_ATM
+                "ATM" -> vc.template == VcCardTemplate.KARTU_ATM
+                else -> true
+            }
+            val qOk = q.isEmpty() ||
+                vc.cardTitle.lowercase().contains(q) ||
                 vc.issuerName.lowercase().contains(q) ||
                 vc.template.displayName.lowercase().contains(q) ||
                 vc.claims.any { it.label.lowercase().contains(q) || it.value.lowercase().contains(q) }
+            catOk && qOk
         }
+    }
+
+    if (showVcInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showVcInfoDialog = false },
+            title = { Text("Tentang Dompet Kartu & Identitas") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "• Menyimpan kartu identitas resmi (e-KTP, SIM, Kartu ASN, BPJS/KIS, NPWP, Paspor, Ijazah) sekaligus Kartu Bank/ATM dalam satu dompet terpadu.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "• Kartu Bank/ATM otomatis tersambung 2 arah dengan saldo Pocket Dompet di tab Keuangan.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "• Arsitektur teknis: ${holderDid.securityHardwareLabel}, Holder DID ${holderDid.did.take(28)}…, mendukung Bagikan Seperlunya (Selective Disclosure QR) & lampiran foto fisik terenkripsi.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showVcInfoDialog = false }) { Text("Mengerti") }
+            }
+        )
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Header Holder DID & Hardware StrongBox Status
-        item(key = "did_header") {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Outlined.VerifiedUser,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Dompet Identitas VC Pribadi",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = "${identityPairs.size} Kartu",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = "${holderDid.securityHardwareLabel} · 100% Lokal & Terisolasi dari AI",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Holder DID: ${holderDid.did}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        // 2. Action Buttons: + Kartu Identitas & Impor QR/JSON VC
+        // 1. Baris Aksi Minimalis: + Tambah Kartu, Impor QR, & Ikon (i)
         item(key = "vc_actions") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
                     onClick = {
                         editingPair = null
                         showEditorSheet = true
                     },
-                    modifier = Modifier.weight(1.15f)
+                    modifier = Modifier.weight(1.2f)
                 ) {
                     Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Tambah Kartu ID")
+                    Text("Tambah Kartu")
                 }
                 OutlinedButton(
                     onClick = { showImportVcDialog = true },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.9f)
                 ) {
                     Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Impor QR / VC")
+                    Text("Impor QR")
+                }
+                IconButton(onClick = { showVcInfoDialog = true }) {
+                    Icon(
+                        Icons.Outlined.Info,
+                        contentDescription = "Informasi Dompet Kartu",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
-        // 3. Search Bar
-        if (identityPairs.isNotEmpty()) {
+        // 2. Filter Kategori Kartu (Semua · Identitas · Kartu Bank) & Pencarian
+        item(key = "vc_filters") {
+            val idCount = identityPairs.count { it.second.template != VcCardTemplate.KARTU_ATM }
+            val atmCount = identityPairs.count { it.second.template == VcCardTemplate.KARTU_ATM }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = cardCategoryFilter == "ALL",
+                    onClick = { cardCategoryFilter = "ALL" },
+                    label = { Text("Semua (${identityPairs.size})") }
+                )
+                FilterChip(
+                    selected = cardCategoryFilter == "ID",
+                    onClick = { cardCategoryFilter = "ID" },
+                    label = { Text("Identitas ($idCount)") }
+                )
+                FilterChip(
+                    selected = cardCategoryFilter == "ATM",
+                    onClick = { cardCategoryFilter = "ATM" },
+                    label = { Text("Kartu Bank ($atmCount)") }
+                )
+            }
+        }
+
+        if (identityPairs.size > 2) {
             item(key = "vc_search") {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Cari kartu identitas, penerbit, atau atribut...") },
+                    placeholder = { Text("Cari kartu...") },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -258,7 +268,7 @@ internal fun IdentityWalletTab(
             }
         }
 
-        // 4. Visual Identity Card Stack (mengadaptasi tampilan Kartu BLPID Hal. 17)
+        // 3. Tumpukan Kartu Visual Minimalis
         if (filteredCards.isEmpty()) {
             item(key = "vc_empty") {
                 Surface(
@@ -270,21 +280,21 @@ internal fun IdentityWalletTab(
                     Column(
                         modifier = Modifier.padding(22.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             Icons.Outlined.Badge,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(36.dp)
                         )
                         Text(
-                            text = "Dompet Identitas Masih Kosong",
+                            text = "Belum Ada Kartu Tersimpan",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Simpan KTP, Kartu Pegawai ASN, KIS/BPJS, SIM, Paspor, NPWP, atau Ijazah Anda dalam format Verifiable Credential terenkripsi AES-256-GCM + tanda tangan StrongBox/TEE. Mendukung fitur 'Bagikan Seperlunya' (Selective Disclosure QR) & lampiran foto kartu terenkripsi.",
+                            text = "Ketuk 'Tambah Kartu' lalu foto KTP, SIM, Kartu ASN, BPJS, atau Kartu ATM Anda untuk mengisi kolom secara otomatis.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -294,8 +304,14 @@ internal fun IdentityWalletTab(
         } else {
             items(filteredCards, key = { (idx, vc) -> "${idx}_${vc.id}" }) { pair ->
                 val (_, vc) = pair
+                val linkedFinance = if (vc.template == VcCardTemplate.KARTU_ATM) {
+                    val linkId = vc.claims.firstOrNull { it.key == "linked_wallet_id" }?.value.orEmpty()
+                    val bank = vc.claims.firstOrNull { it.key == "nama_bank" }?.value.orEmpty().ifBlank { vc.issuerName }
+                    VaultOcrBridge.findFinanceWalletForCard(linkId, bank)
+                } else null
                 VisualVcIdentityCard(
                     vc = vc,
+                    linkedFinance = linkedFinance,
                     dark = dark,
                     onClick = { activeDetailPair = pair }
                 )
@@ -305,13 +321,19 @@ internal fun IdentityWalletTab(
 
     // ===== DETAIL KARTU IDENTITAS (ATRIBUT / PENGGUNAAN / BUKTI VC — HAL. 17 & 22) =====
     activeDetailPair?.let { (vaultIdx, vc) ->
-        var subTab by remember(vc.id) { mutableIntStateOf(0) } // 0=Atribut, 1=Penggunaan, 2=Bukti VC
+        var subTab by remember(vc.id) { mutableIntStateOf(0) } // 0=Data Kartu, 1=Riwayat
+        var showTechnicalProofDialog by remember(vc.id) { mutableStateOf(false) }
         val revealedKeys = remember(vc.id) { mutableStateListOf<String>() }
         var showEncryptedPhotoDialog by remember(vc.id) { mutableStateOf(false) }
         val isIntegrityValid = remember(vc) { PersonalVcWallet.verifyCredentialIntegrity(vc) }
         val (validityText, isCardActive) = remember(vc) {
             PersonalVcWallet.evaluateValidityBadge(vc.validUntilIso, vc.status)
         }
+        val detailLinkedFinance = if (vc.template == VcCardTemplate.KARTU_ATM) {
+            val linkId = vc.claims.firstOrNull { it.key == "linked_wallet_id" }?.value.orEmpty()
+            val bank = vc.claims.firstOrNull { it.key == "nama_bank" }?.value.orEmpty().ifBlank { vc.issuerName }
+            VaultOcrBridge.findFinanceWalletForCard(linkId, bank)
+        } else null
 
         fun appendAuditAndPersist(action: String, note: String, disclosed: List<String>) {
             val newLog = VcAuditLog(
@@ -336,7 +358,7 @@ internal fun IdentityWalletTab(
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 6.dp)
             ) {
-                VisualVcIdentityCard(vc = vc, dark = dark, onClick = {})
+                VisualVcIdentityCard(vc = vc, linkedFinance = detailLinkedFinance, dark = dark, onClick = {})
                 Spacer(Modifier.height(10.dp))
 
                 Row(
@@ -353,12 +375,15 @@ internal fun IdentityWalletTab(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "$validityText · ${if (isIntegrityValid) "Tamper-Verified" else "Perlu Tanda Tangan Ulang"}",
+                            text = validityText,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     Row {
+                        IconButton(onClick = { showTechnicalProofDialog = true }) {
+                            Icon(Icons.Outlined.Info, contentDescription = "Bukti Teknis Kartu", modifier = Modifier.size(18.dp))
+                        }
                         IconButton(
                             onClick = {
                                 editingPair = vaultIdx to vc
@@ -370,6 +395,7 @@ internal fun IdentityWalletTab(
                         }
                         IconButton(
                             onClick = {
+                                VaultOcrBridge.removeCardPreview(context, vc.id)
                                 onDeleteIdentityAt(vaultIdx)
                                 activeDetailPair = null
                             }
@@ -385,11 +411,11 @@ internal fun IdentityWalletTab(
                 }
 
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    listOf("Atribut (${vc.claims.size})", "Penggunaan (${vc.auditTrail.size})", "Bukti VC").forEachIndexed { idx, title ->
+                    listOf("Data Kartu", "Riwayat (${vc.auditTrail.size})").forEachIndexed { idx, title ->
                         SegmentedButton(
                             selected = subTab == idx,
                             onClick = { subTab = idx },
-                            shape = SegmentedButtonDefaults.itemShape(idx, 3)
+                            shape = SegmentedButtonDefaults.itemShape(idx, 2)
                         ) {
                             Text(title, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
@@ -437,28 +463,44 @@ internal fun IdentityWalletTab(
 
                             if (vc.template == VcCardTemplate.KARTU_ATM) {
                                 val currentLinkedWallet = vc.claims.firstOrNull { it.key == "linked_wallet_id" }?.value.orEmpty()
-                                val financeWallets = remember { VaultOcrBridge.availableFinanceWallets }
+                                val bankNameForWallet = vc.claims.firstOrNull { it.key == "nama_bank" }?.value.orEmpty().ifBlank { vc.issuerName.ifBlank { vc.cardTitle } }
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(
-                                            text = "Tautkan Manual ke Dompet Keuangan",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Dompet Keuangan Terhubung",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            if (detailLinkedFinance != null) {
+                                                Text(
+                                                    text = "${detailLinkedFinance.name} · ${VaultOcrBridge.formatRupiahCompact(detailLinkedFinance.balance, detailLinkedFinance.hideBalances)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
                                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            financeWallets.forEach { (wId, wName) ->
-                                                val selected = currentLinkedWallet.equals(wId, ignoreCase = true)
+                                            financeSnapshots.forEach { snap ->
+                                                val wId = snap.id
+                                                val wName = snap.name
+                                                val selected = currentLinkedWallet.equals(wId, ignoreCase = true) ||
+                                                    (currentLinkedWallet.isBlank() && detailLinkedFinance?.id == wId)
                                                 FilterChip(
                                                     selected = selected,
                                                     onClick = {
-                                                        val newWalletId = if (selected) "" else wId
+                                                        val newWalletId = if (currentLinkedWallet.equals(wId, ignoreCase = true)) "" else wId
                                                         val newClaims = vc.claims.filterNot { it.key == "linked_wallet_id" } +
-                                                            if (newWalletId.isNotBlank()) listOf(VcClaim("linked_wallet_id", "Tautan Dompet Keuangan", newWalletId, false)) else emptyList()
+                                                            if (newWalletId.isNotBlank()) listOf(VcClaim("linked_wallet_id", "Dompet Keuangan", newWalletId, false)) else emptyList()
                                                         val updatedVc = PersonalVcWallet.signCredential(vc.copy(claims = newClaims))
                                                         val numVal = updatedVc.claims.firstOrNull { it.key == "no_kartu" }?.value.orEmpty()
                                                         val bankVal = updatedVc.claims.firstOrNull { it.key == "nama_bank" }?.value.orEmpty().ifBlank { updatedVc.issuerName }
@@ -480,9 +522,19 @@ internal fun IdentityWalletTab(
                                                         )
                                                         onSaveIdentityLogin(vaultIdx, PersonalVcWallet.toVaultLogin(updatedVc), false)
                                                         activeDetailPair = vaultIdx to updatedVc
-                                                        onShowMessage(if (newWalletId.isNotBlank()) "Kartu ditautkan ke dompet $wName." else "Tautan dompet dilepas.")
+                                                        onShowMessage(if (newWalletId.isNotBlank()) "Terhubung ke dompet $wName." else "Tautan dompet dilepas.")
                                                     },
                                                     label = { Text(wName, style = MaterialTheme.typography.labelSmall) }
+                                                )
+                                            }
+                                            if (detailLinkedFinance == null && VaultOcrBridge.createFinanceWalletFromVault != null) {
+                                                FilterChip(
+                                                    selected = false,
+                                                    onClick = {
+                                                        VaultOcrBridge.createFinanceWalletFromVault?.invoke(bankNameForWallet, "BANK")
+                                                        onShowMessage("Dompet '$bankNameForWallet' dibuat di tab Keuangan.")
+                                                    },
+                                                    label = { Text("+ Buat Dompet $bankNameForWallet", style = MaterialTheme.typography.labelSmall) }
                                                 )
                                             }
                                         }
@@ -490,7 +542,7 @@ internal fun IdentityWalletTab(
                                 }
                             }
 
-                            vc.claims.forEach { claim ->
+                            vc.claims.filterNot { it.key == "linked_wallet_id" }.forEach { claim ->
                                 val isRevealed = !claim.sensitive || claim.key in revealedKeys
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
@@ -640,6 +692,59 @@ internal fun IdentityWalletTab(
             }
         }
 
+        if (showTechnicalProofDialog) {
+            val prettyJson = remember(vc) {
+                runCatching {
+                    org.json.JSONObject(
+                        PersonalVcWallet.encodeToJson(
+                            vc.copy(photoJpegBase64 = if (vc.photoJpegBase64.isNotBlank()) "<FOTO_TERENKRIPSI>" else "")
+                        )
+                    ).toString(2)
+                }.getOrDefault("{}")
+            }
+            AlertDialog(
+                onDismissRequest = { showTechnicalProofDialog = false },
+                title = { Text("Detail Kriptografi & Bukti VC") },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Status Tanda Tangan: ${if (isIntegrityValid) "Valid (Tamper-Verified)" else "Perlu diperbarui"} · Suite: ${vc.cryptosuite}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = prettyJson,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            onCopySensitive("VC JSON", PersonalVcWallet.encodeToJson(vc))
+                            showTechnicalProofDialog = false
+                        }
+                    ) { Text("Salin JSON") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showTechnicalProofDialog = false }) { Text("Tutup") }
+                }
+            )
+        }
+
         if (showEncryptedPhotoDialog) {
             val bmp = remember(vc.photoJpegBase64) { PersonalVcWallet.decodePhotoBitmap(vc.photoJpegBase64) }
             AlertDialog(
@@ -692,12 +797,12 @@ internal fun IdentityWalletTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Bagikan Seperlunya (Selective Disclosure)",
+                    text = "Bagikan Seperlunya",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Sesuai prinsip pelindungan data pribadi: centang HANYA atribut yang diperlukan. Atribut lain yang tidak dicentang tetap tersembunyi dalam hash SD-JWT.",
+                    text = "Centang hanya data yang diperlukan. Data lain tetap disembunyikan dan tidak ikut dibagikan.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -742,7 +847,7 @@ internal fun IdentityWalletTab(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(claim.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        text = if (checked) claim.value else "Tidak ikut dibuka (SD-JWT Blinded)",
+                                        text = if (checked) claim.value else "Disembunyikan",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (checked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1275,6 +1380,59 @@ internal fun IdentityWalletTab(
                 Spacer(Modifier.height(14.dp))
             }
         }
+
+        if (showTechnicalProofDialog) {
+            val prettyJson = remember(vc) {
+                runCatching {
+                    org.json.JSONObject(
+                        PersonalVcWallet.encodeToJson(
+                            vc.copy(photoJpegBase64 = if (vc.photoJpegBase64.isNotBlank()) "<FOTO_TERENKRIPSI>" else "")
+                        )
+                    ).toString(2)
+                }.getOrDefault("{}")
+            }
+            AlertDialog(
+                onDismissRequest = { showTechnicalProofDialog = false },
+                title = { Text("Detail Kriptografi & Bukti VC") },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Status Tanda Tangan: ${if (isIntegrityValid) "Valid (Tamper-Verified)" else "Perlu diperbarui"} · Suite: ${vc.cryptosuite}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = prettyJson,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            onCopySensitive("VC JSON", PersonalVcWallet.encodeToJson(vc))
+                            showTechnicalProofDialog = false
+                        }
+                    ) { Text("Salin JSON") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showTechnicalProofDialog = false }) { Text("Tutup") }
+                }
+            )
+        }
     }
 
     // ===== DIALOG IMPOR QR / W3C VERIFIABLE CREDENTIAL JSON =====
@@ -1373,14 +1531,16 @@ internal fun IdentityWalletTab(
 @Composable
 private fun VisualVcIdentityCard(
     vc: PersonalVerifiableCredential,
+    linkedFinance: FinanceWalletSnapshot? = null,
     dark: Boolean,
     onClick: () -> Unit
 ) {
     val bgColor = Color(if (dark) vc.template.accentHexDark else vc.template.accentHexLight)
-    val primaryNumber = vc.claims.firstOrNull { it.sensitive && it.value.isNotBlank() }
+    val visibleClaimsCount = vc.claims.count { it.key != "linked_wallet_id" && it.value.isNotBlank() }
+    val primaryNumber = vc.claims.firstOrNull { it.key != "linked_wallet_id" && it.sensitive && it.value.isNotBlank() }
     val holderName = vc.claims.firstOrNull {
         it.key.contains("nama", ignoreCase = true) && it.value.isNotBlank()
-    }?.value ?: vc.claims.firstOrNull { !it.sensitive && it.value.isNotBlank() }?.value.orEmpty()
+    }?.value ?: vc.claims.firstOrNull { it.key != "linked_wallet_id" && !it.sensitive && it.value.isNotBlank() }?.value.orEmpty()
     val (validityLabel, _) = PersonalVcWallet.evaluateValidityBadge(vc.validUntilIso, vc.status)
 
     Surface(
@@ -1415,23 +1575,38 @@ private fun VisualVcIdentityCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.18f),
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Outlined.VerifiedUser,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                if (linkedFinance != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White.copy(alpha = 0.18f)
+                    ) {
+                        Text(
+                            text = "${linkedFinance.name} · ${VaultOcrBridge.formatRupiahCompact(linkedFinance.balance, linkedFinance.hideBalances)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.18f),
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Outlined.VerifiedUser,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
             if (primaryNumber != null) {
                 Text(
@@ -1466,7 +1641,7 @@ private fun VisualVcIdentityCard(
                         )
                     }
                     Text(
-                        text = "${vc.claims.size} atribut${if (vc.photoJpegBase64.isNotBlank()) " · Foto Terenkripsi" else ""}",
+                        text = "$visibleClaimsCount data${if (vc.photoJpegBase64.isNotBlank()) " · Foto Tersimpan" else ""}",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.78f)
                     )

@@ -55,6 +55,7 @@ import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
@@ -296,6 +297,7 @@ class VaultActivity : ComponentActivity() {
         // Jika sesi Vault masih aktif dalam rentang waktu kunci, langsung masuk tanpa kunci ulang!
         VaultSessionCache.getValidEntries(applicationContext)?.let { cached ->
             items = cached
+            VaultOcrBridge.syncAllCardsFromEntries(applicationContext, cached)
         }
         val cloudConfig = VaultCloudConfig(
             url = intent?.getStringExtra(EXTRA_CLOUD_URL).orEmpty(),
@@ -323,6 +325,7 @@ class VaultActivity : ComponentActivity() {
                 var pendingPrefillVc by remember { mutableStateOf<PersonalVerifiableCredential?>(null) }
                 var autoPromptedOnce by remember { mutableStateOf(false) }
                 var lockTimeoutMinutes by remember { mutableIntStateOf(VaultSessionCache.getTimeoutMinutes(applicationContext)) }
+                var showVaultInfoDialog by remember { mutableStateOf(false) }
 
                 BackHandler(enabled = entries != null && activeTab != 0) {
                     activeTab = 0
@@ -335,6 +338,7 @@ class VaultActivity : ComponentActivity() {
                         authenticate {
                             val loaded = store.read()
                             VaultSessionCache.putEntries(loaded)
+                            VaultOcrBridge.syncAllCardsFromEntries(applicationContext, loaded)
                             items = loaded
                             activeTab = initialTabFromIntent
                         }
@@ -477,34 +481,26 @@ class VaultActivity : ComponentActivity() {
                                 }
                             },
                             title = {
-                                Column {
-                                    Text(
-                                        text = when {
-                                            entries == null -> "Vault & Identitas"
-                                            activeTab == 0 -> "Brankas Sandi"
-                                            activeTab == 1 -> "Dompet ID (VC)"
-                                            activeTab == 2 -> "Pusat Keamanan"
-                                            else -> "Pengaturan Vault"
-                                        },
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = when {
-                                            entries == null -> "AES-256-GCM · StrongBox VC Wallet"
-                                            activeTab == 0 -> "Password Manager · Autofill & 2FA TOTP"
-                                            activeTab == 1 -> "Personal Verifiable Credential & SD-JWT"
-                                            activeTab == 2 -> "Audit Sandi & HIBP k-Anonymity"
-                                            else -> "E2EE Cloud · Emergency Kit · X-Wing PQC"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = when {
+                                        entries == null -> "Vault"
+                                        activeTab == 0 -> "Sandi"
+                                        activeTab == 1 -> "Dompet Kartu"
+                                        activeTab == 2 -> "Keamanan"
+                                        else -> "Pengaturan"
+                                    },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
                             },
                             actions = {
+                                IconButton(onClick = { showVaultInfoDialog = true }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Info,
+                                        contentDescription = "Informasi Keamanan Vault",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 if (entries != null) {
                                     IconButton(onClick = { lock() }) {
                                         Icon(
@@ -544,14 +540,14 @@ class VaultActivity : ComponentActivity() {
                                 NavigationBarItem(
                                     selected = activeTab == 0,
                                     onClick = { activeTab = 0 },
-                                    icon = { Icon(Icons.Outlined.Key, contentDescription = "Brankas") },
-                                    label = { Text("Brankas", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    icon = { Icon(Icons.Outlined.Key, contentDescription = "Sandi") },
+                                    label = { Text("Sandi", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 )
                                 NavigationBarItem(
                                     selected = activeTab == 1,
                                     onClick = { activeTab = 1 },
-                                    icon = { Icon(Icons.Outlined.Badge, contentDescription = "Dompet ID") },
-                                    label = { Text("Dompet ID", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    icon = { Icon(Icons.Outlined.Badge, contentDescription = "Kartu & ID") },
+                                    label = { Text("Kartu & ID", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 )
                                 NavigationBarItem(
                                     selected = activeTab == 2,
@@ -587,6 +583,7 @@ class VaultActivity : ComponentActivity() {
                                     authenticate {
                                         val loaded = store.read()
                                         VaultSessionCache.putEntries(loaded)
+                                        VaultOcrBridge.syncAllCardsFromEntries(applicationContext, loaded)
                                         items = loaded
                                         activeTab = initialTabFromIntent
                                     }
@@ -956,24 +953,52 @@ class VaultActivity : ComponentActivity() {
                     )
                 }
 
-                // Dialog Sinkronisasi Cloud Zero-Knowledge (HP <-> Web Vault via Supabase E2EE)
+                // Dialog Informasi Arsitektur Keamanan (disembunyikan di balik ikon (i))
+                if (showVaultInfoDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showVaultInfoDialog = false },
+                        title = { Text("Tentang Keamanan Vault") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "• Penyimpanan Lokal: Seluruh sandi, kode 2FA, kartu identitas, kartu ATM, dan foto fisik dienkripsi lokal menggunakan AES-256-GCM di Android Keystore (terisolasi 100% dari AI).",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    text = "• Dompet Kartu & Identitas: Mengikuti arsitektur Verifiable Credential (W3C VC v2 + SD-JWT) dengan tanda tangan kriptografi perangkat (StrongBox / TEE ECDSA P-256) dan fitur Bagikan Seperlunya.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    text = "• Sinkronisasi Ekstensi & PC: Cukup menggunakan 1 Password Vault Anda (PBKDF2 600.000 iterasi + AES-256-GCM Zero-Knowledge) — server cloud tidak pernah tahu sandi maupun isi brankas Anda.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showVaultInfoDialog = false }) { Text("Mengerti") }
+                        }
+                    )
+                }
+
+                // Dialog Sinkronisasi Cloud 1-Password (HP <-> Ekstensi Browser & PC Web)
                 showCloudSyncDialog?.let { mode ->
                     val currentItems = entries.orEmpty()
                     var mp by remember(mode) { mutableStateOf("") }
+                    var useLegacySk by remember(mode) { mutableStateOf(false) }
                     var sk by remember(mode) { mutableStateOf("") }
                     val isPush = mode == "PUSH"
                     AlertDialog(
                         onDismissRequest = { showCloudSyncDialog = null },
                         title = {
-                            Text(if (isPush) "Unggah Vault Terenkripsi (E2EE)" else "Tarik Vault dari Cloud (E2EE)")
+                            Text(if (isPush) "Sinkronkan ke Cloud" else "Tarik Vault dari Cloud")
                         },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
                                     text = if (isPush) {
-                                        "Seluruh ${currentItems.size} item akan dienkripsi lokal (.lov2 PBKDF2 + AES-256-GCM) sebelum diunggah ke Supabase. Gunakan Master Password & Secret Key yang sama saat membuka Web Vault di laptop."
+                                        "Masukkan Password Vault Anda. Di Ekstensi Browser dan PC Web nanti Anda cukup mengetik password ini saja untuk langsung membuka seluruh sandi & kartu."
                                     } else {
-                                        "Masukkan Master Password & Secret Key yang Anda pakai saat mengunggah untuk mendekripsi & menggabungkan data dari Cloud."
+                                        "Masukkan Password Vault yang Anda pakai saat mengunggah ke Cloud."
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -981,50 +1006,46 @@ class VaultActivity : ComponentActivity() {
                                 OutlinedTextField(
                                     value = mp,
                                     onValueChange = { mp = it.take(128) },
-                                    label = { Text("Master Password (min 8 kar)") },
+                                    label = { Text("Password Vault (min 8 karakter)") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                     visualTransformation = PasswordVisualTransformation(),
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                OutlinedTextField(
-                                    value = sk,
-                                    onValueChange = { sk = it.take(80) },
-                                    label = { Text("Secret Key (LO-XXXXXX-...)") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                if (isPush) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(
-                                            onClick = { sk = VaultRecoveryKit.generateSecretKey() },
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Buat Key Baru") }
-                                        if (sk.isNotBlank()) {
-                                            OutlinedButton(
-                                                onClick = { copyToClipboard("Secret Key", sk, true) },
-                                                modifier = Modifier.weight(1f)
-                                            ) { Text("Salin Key") }
-                                        }
+                                if (!isPush) {
+                                    TextButton(onClick = { useLegacySk = !useLegacySk }) {
+                                        Text(
+                                            text = if (useLegacySk) "Sembunyikan Secret Key lama" else "Cadangan lama pakai Secret Key?",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                    if (useLegacySk) {
+                                        OutlinedTextField(
+                                            value = sk,
+                                            onValueChange = { sk = it.take(80) },
+                                            label = { Text("Secret Key Lama (LO-XXXXXX-...)") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
                                     }
                                 }
                             }
                         },
                         confirmButton = {
                             Button(
-                                enabled = !transferring && mp.length >= 8 && sk.trim().length >= 32,
+                                enabled = !transferring && mp.length >= 8 && (!useLegacySk || sk.trim().length >= 32),
                                 onClick = {
                                     val chosenMp = mp
-                                    val chosenSk = sk.trim()
+                                    val chosenSk = if (useLegacySk) sk.trim() else ""
                                     showCloudSyncDialog = null
                                     transferring = true
                                     lifecycleScope.launch {
                                         try {
                                             if (isPush) {
                                                 withContext(Dispatchers.IO) {
-                                                    VaultCloudSync.pushEncryptedVault(cloudConfig, currentItems, chosenMp, chosenSk)
+                                                    VaultCloudSync.pushEncryptedVault(cloudConfig, currentItems, chosenMp)
                                                 }
-                                                message = "Vault terenkripsi (${currentItems.size} item) berhasil diunggah ke Cloud (Zero-Knowledge)."
+                                                message = "Vault (${currentItems.size} item) tersinkron ke Cloud. Buka di PC/Ekstensi cukup dengan Password ini."
                                             } else {
                                                 val pulled = withContext(Dispatchers.IO) {
                                                     VaultCloudSync.pullEncryptedVault(cloudConfig, chosenMp, chosenSk)
@@ -1033,7 +1054,7 @@ class VaultActivity : ComponentActivity() {
                                                 if (merged.addedCount > 0) {
                                                     persist(
                                                         entries = merged.merged,
-                                                        customMessage = "Berhasil menarik ${merged.addedCount} item baru dari Cloud (${merged.duplicateCount} sudah ada)."
+                                                        customMessage = "Berhasil menarik ${merged.addedCount} item baru dari Cloud."
                                                     )
                                                 } else {
                                                     message = "Vault sudah sinkron dengan Cloud (${pulled.items.size} item)."
@@ -1042,14 +1063,14 @@ class VaultActivity : ComponentActivity() {
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled
                                         } catch (err: Exception) {
-                                            message = err.message ?: "Sinkronisasi Cloud gagal. Periksa Master Password, Secret Key, & koneksi."
+                                            message = err.message ?: "Sinkronisasi Cloud gagal. Periksa Password Vault & koneksi."
                                         } finally {
                                             transferring = false
                                         }
                                     }
                                 }
                             ) {
-                                Text(if (isPush) "Unggah E2EE" else "Tarik & Gabung")
+                                Text(if (isPush) "Sinkronkan" else "Tarik Data")
                             }
                         },
                         dismissButton = {
@@ -1183,20 +1204,31 @@ class VaultActivity : ComponentActivity() {
                     )
                 }
 
-                // Dialog Pemulihan Cadangan (.lov v1 atau .lov2 Emergency Kit)
+                // Dialog Pemulihan Cadangan (.lov v1, .lov2 Emergency Kit, atau .lov3 Password-Only)
                 pendingImport?.let { chosenBackup ->
                     val isLov2 = remember(chosenBackup) { VaultRecoveryKit.isLov2Backup(chosenBackup) }
+                    val isLov3 = remember(chosenBackup) { VaultRecoveryKit.isLov3Backup(chosenBackup) }
                     AlertDialog(
                         onDismissRequest = { lock() },
-                        title = { Text(if (isLov2) "Pulihkan Emergency Kit (.lov2)" else "Pulihkan Cadangan (.lov)") },
+                        title = { Text("Pulihkan Cadangan Vault") },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    text = "Pemulihan hanya tersedia untuk Vault kosong agar data yang sudah ada tetap terlindungi.",
+                                    text = "Pemulihan hanya tersedia saat Vault masih kosong.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                if (isLov2) {
+                                if (isLov3) {
+                                    OutlinedTextField(
+                                        value = restoreMasterPassword,
+                                        onValueChange = { restoreMasterPassword = it.take(128) },
+                                        label = { Text("Password Vault") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else if (isLov2) {
                                     OutlinedTextField(
                                         value = restoreMasterPassword,
                                         onValueChange = { restoreMasterPassword = it.take(128) },
@@ -1227,10 +1259,10 @@ class VaultActivity : ComponentActivity() {
                             }
                         },
                         confirmButton = {
-                            val canRestore = if (isLov2) {
-                                restoreMasterPassword.length >= 8 && restoreSecretKey.trim().length >= 32
-                            } else {
-                                recoveryCode.trim().length == 43
+                            val canRestore = when {
+                                isLov3 -> restoreMasterPassword.length >= 8
+                                isLov2 -> restoreMasterPassword.length >= 8 && restoreSecretKey.trim().length >= 32
+                                else -> recoveryCode.trim().length == 43
                             }
                             Button(
                                 enabled = canRestore && !transferring,
@@ -1243,10 +1275,10 @@ class VaultActivity : ComponentActivity() {
                                         lifecycleScope.launch {
                                             try {
                                                 val restored = withContext(Dispatchers.IO) {
-                                                    if (isLov2) {
-                                                        VaultRecoveryKit.importWithMasterAndSecretKey(chosenBackup, mp, sk)
-                                                    } else {
-                                                        importBackup(chosenBackup, rc)
+                                                    when {
+                                                        isLov3 -> VaultRecoveryKit.importWithPasswordOnly(chosenBackup, mp)
+                                                        isLov2 -> VaultRecoveryKit.importWithMasterAndSecretKey(chosenBackup, mp, sk)
+                                                        else -> importBackup(chosenBackup, rc)
                                                     }
                                                 }
                                                 store.restore(restored)
@@ -1279,6 +1311,7 @@ class VaultActivity : ComponentActivity() {
         authenticate {
             store.write(entries)
             VaultSessionCache.putEntries(entries)
+            VaultOcrBridge.syncAllCardsFromEntries(applicationContext, entries)
             items = entries
             clearEditor()
             message = customMessage
@@ -1289,6 +1322,7 @@ class VaultActivity : ComponentActivity() {
         val directWrite = runCatching { store.write(entries) }
         if (directWrite.isSuccess) {
             VaultSessionCache.putEntries(entries)
+            VaultOcrBridge.syncAllCardsFromEntries(applicationContext, entries)
             items = entries
             clearEditor()
             message = customMessage
@@ -1827,6 +1861,17 @@ private fun VaultSettingsTab(
     onRestoreBackup: () -> Unit,
     onOpenTransfer: () -> Unit
 ) {
+    var infoTopic by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    infoTopic?.let { (title, body) ->
+        AlertDialog(
+            onDismissRequest = { infoTopic = null },
+            title = { Text(title) },
+            text = { Text(body, style = MaterialTheme.typography.bodySmall) },
+            confirmButton = { TextButton(onClick = { infoTopic = null }) { Text("Tutup") } }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
@@ -1834,14 +1879,8 @@ private fun VaultSettingsTab(
     ) {
         item {
             VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Rentang Waktu Kunci Otomatis", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Atur berapa lama Vault & Life OS tetap terbuka setelah autentikasi biometrik pertama (saat ini: ${VaultSessionCache.timeoutLabel(lockTimeoutMinutes)}).",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
+                Text("Durasi Kunci Otomatis", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(0, 5, 15, 30, 60).forEach { mins ->
                         FilterChip(
@@ -1855,17 +1894,30 @@ private fun VaultSettingsTab(
         }
         item {
             VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Sinkronisasi Cloud Zero-Knowledge (HP ↔ Web)", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = if (cloudConfigured) {
-                        "Unggah atau tarik brankas terenkripsi (.lov2 AES-256-GCM + Secret Key 256-bit) lewat Supabase agar bisa diakses aman dari Web Vault di laptop."
-                    } else {
-                        "Hubungkan akun Supabase terlebih dahulu di menu Sistem & Pembaruan Life OS untuk mengaktifkan sinkronisasi Zero-Knowledge ke Web Vault."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Sinkronisasi Ekstensi & PC", style = MaterialTheme.typography.titleMedium)
+                    IconButton(
+                        onClick = {
+                            infoTopic = "Sinkronisasi Cloud Zero-Knowledge" to
+                                "Seluruh sandi & kartu dienkripsi lokal di HP dengan Password Vault Anda (PBKDF2 600.000 iterasi + AES-256-GCM) sebelum dikirim ke Supabase. Di Ekstensi Browser & PC Web Anda cukup memasukkan Password Vault yang sama — tanpa token tambahan."
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Outlined.Info, contentDescription = "Info Cloud", modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (!cloudConfigured) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Hubungkan akun Supabase terlebih dahulu di menu Pengaturan Life OS.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
@@ -1875,7 +1927,7 @@ private fun VaultSettingsTab(
                     ) {
                         Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Unggah Cloud")
+                        Text("Sinkronkan")
                     }
                     OutlinedButton(
                         enabled = cloudConfigured && !transferring,
@@ -1889,111 +1941,114 @@ private fun VaultSettingsTab(
         }
         item {
             VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Migrasi dari Bitwarden / Chrome / 1Password", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Impor akun langsung secara offline dari file ekspor Bitwarden (.json / .csv), Google Chrome / Edge (.csv), atau 1Password (.csv). Mendukung hingga ${VaultStore.MAX_ITEMS} item (terisi $itemCount).",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(10.dp))
-                Button(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Autofill Android", style = MaterialTheme.typography.titleMedium)
+                    IconButton(
+                        onClick = {
+                            infoTopic = "Autofill Aplikasi & Browser" to
+                                "Mengisi otomatis username & sandi di aplikasi Android dan browser (Chrome, Samsung Internet, Brave, Edge, Firefox) serta menawarkan simpan sandi baru."
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Outlined.Info, contentDescription = "Info Autofill", modifier = Modifier.size(18.dp))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onOpenAutofillSettings,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Aktifkan Layanan Autofill")
+                }
+            }
+        }
+        item {
+            VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Impor dari Bitwarden / Chrome", style = MaterialTheme.typography.titleMedium)
+                    IconButton(
+                        onClick = {
+                            infoTopic = "Migrasi Password Manager" to
+                                "Mendukung file ekspor Bitwarden (.json / .csv), Chrome / Edge (.csv), dan 1Password (.csv) hingga ${VaultStore.MAX_ITEMS} item (saat ini terisi $itemCount)."
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Outlined.Info, contentDescription = "Info Migrasi", modifier = Modifier.size(18.dp))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
                     enabled = !transferring,
                     onClick = onOpenMigrationImport,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Pilih Berkas .json / .csv")
+                    Text("Pilih File Ekspor (.json / .csv)")
                 }
             }
         }
 
         item {
             VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Emergency Kit (Master Password + Secret Key)", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Buat cadangan .lov2 bergaya 1Password dengan Master Password + Secret Key 256-bit (PBKDF2 600.000 iterasi + AES-256-GCM) agar Vault tetap dapat dipulihkan walau HP hilang/rusak.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    enabled = itemCount > 0 && !transferring,
-                    onClick = onOpenEmergencyKit,
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Buat Emergency Kit (.lov2)")
+                    Text("Cadangan & Transfer Perangkat", style = MaterialTheme.typography.titleMedium)
+                    IconButton(
+                        onClick = {
+                            infoTopic = "Cadangan Offline & Transfer Kuantum" to
+                                "• Cadangan File: Menyimpan berkas cadangan terenkripsi offline untuk dipulihkan di HP baru.\n• Emergency Kit: Cadangan dengan Secret Key cetak untuk darurat.\n• Transfer Perangkat: Pemindahan satu kali antar HP dengan enkripsi tahan kuantum (X-Wing)."
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Outlined.Info, contentDescription = "Info Cadangan", modifier = Modifier.size(18.dp))
+                    }
                 }
-            }
-        }
-
-        item {
-            VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Autofill Android & Browser (Auto-Save)", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Aktifkan Life OS sebagai layanan Isi Otomatis Android untuk mengisi login di aplikasi native & browser (Chrome, Samsung Internet, Brave, Edge, Firefox) serta menawarkan simpan/perbarui sandi otomatis.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onOpenAutofillSettings,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Aktifkan Autofill Android")
-                }
-            }
-        }
-
-        item {
-            VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Cadangan Cepat Terenkripsi (.lov)", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Ekspor seluruh isi brankas ke berkas .lov terenkripsi AES-256-GCM dengan kode pemulihan acak 43 karakter.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         enabled = itemCount > 0 && !transferring,
                         onClick = onExportBackup,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Buat .lov")
+                        Text("Ekspor File")
                     }
                     OutlinedButton(
                         enabled = !transferring,
                         onClick = onRestoreBackup,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Pulihkan .lov/.lov2")
+                        Text("Pulihkan File")
                     }
                 }
-            }
-        }
-
-        item {
-            VaultCleanCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Transfer Antarperangkat (Kuantum X-Wing)", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Pindahkan isi brankas satu kali lewat berkas terenkripsi Hybrid Post-Quantum (HPKE X-Wing: ML-KEM-768 + X25519 + ChaCha20-Poly1305).",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onOpenTransfer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Buka Transfer Antarperangkat")
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        enabled = itemCount > 0 && !transferring,
+                        onClick = onOpenEmergencyKit,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Emergency Kit")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenTransfer,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Transfer HP")
+                    }
                 }
             }
         }

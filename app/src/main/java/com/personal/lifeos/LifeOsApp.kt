@@ -33,6 +33,12 @@ class LifeOsApp : Application() {
         SyncTombstoneTracker.init(this)
         com.personal.lifeos.ai.SystemLearningEngine.init(this)
         com.personal.lifeos.vault.VaultSessionCache.init(this)
+        com.personal.lifeos.vault.VaultOcrBridge.init(this)
+        com.personal.lifeos.vault.VaultOcrBridge.createFinanceWalletFromVault = { name, type ->
+            appScope.launch {
+                repository.addCustomWallet(name = name.trim(), type = type, initialBalance = 0L)
+            }
+        }
 
         // Hubungkan Hybrid AI OCR (OpenRouter Vision + fallback ML Kit Offline) & NFC Reader ke Vault Dompet ID
         com.personal.lifeos.vault.VaultOcrBridge.scanCardImage = { ctx, uri, templateHint ->
@@ -165,13 +171,20 @@ class LifeOsApp : Application() {
                 SupabaseSyncManager.syncNow(this@LifeOsApp)
             }
         }
-        // Sinkronkan daftar Dompet Keuangan secara live ke Vault agar kartu ATM bisa ditautkan manual 1-ketuk
+        // Sinkronkan daftar Dompet Keuangan + saldo live ke Vault agar saling terhubung 2 arah
         appScope.launch {
-            repository.wallets.collect { list ->
-                if (list.isNotEmpty()) {
-                    com.personal.lifeos.vault.VaultOcrBridge.availableFinanceWallets =
-                        list.map { it.id to it.name }
+            kotlinx.coroutines.flow.combine(repository.wallets, preferences.hideBalances) { list, hide ->
+                list.map {
+                    com.personal.lifeos.vault.FinanceWalletSnapshot(
+                        id = it.id,
+                        name = it.name,
+                        type = it.type,
+                        balance = it.balance,
+                        hideBalances = hide
+                    )
                 }
+            }.collect { snapshots ->
+                com.personal.lifeos.vault.VaultOcrBridge.updateFinanceWallets(snapshots)
             }
         }
     }

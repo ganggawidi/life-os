@@ -9,7 +9,8 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-private val lov2Header = byteArrayOf(76, 79, 86, 2) // "LOV\x02"
+private val lov2Header = byteArrayOf(76, 79, 86, 2) // "LOV\x02" (Master Password + Secret Key)
+private val lov3Header = byteArrayOf(76, 79, 86, 3) // "LOV\x03" (Password-Only Bitwarden-Style E2EE)
 private const val LOV2_SALT_SIZE = 16
 private const val LOV2_IV_SIZE = 12
 private const val LOV2_PBKDF2_ITERATIONS = 600_000
@@ -26,6 +27,75 @@ internal object VaultRecoveryKit {
 
     fun isLov2Backup(bytes: ByteArray): Boolean =
         bytes.size >= lov2Header.size && bytes.copyOfRange(0, lov2Header.size).contentEquals(lov2Header)
+
+    fun isLov3Backup(bytes: ByteArray): Boolean =
+        bytes.size >= lov3Header.size && bytes.copyOfRange(0, lov3Header.size).contentEquals(lov3Header)
+
+    private fun derivePasswordOnlyAes256Key(masterPassword: String, salt: ByteArray): ByteArray {
+        require(masterPassword.length >= 8) { "Password Vault minimal 8 karakter." }
+        val chars = masterPassword.toCharArray()
+        val spec = PBEKeySpec(chars, salt, LOV2_PBKDF2_ITERATIONS, 256)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            chars.fill('\u0000')
+            spec.clearPassword()
+        }
+    }
+
+    /**
+     * Enkripsi E2EE gaya Bitwarden (.lov3): cukup Password Vault saja (PBKDF2 600.000 iterasi + AES-256-GCM)
+     * tanpa perlu memasukkan token Secret Key tambahan saat membuka di Ekstensi Browser maupun PC Web.
+     */
+    fun exportWithPasswordOnly(
+        logins: List<Login>,
+        masterPassword: String
+    ): ByteArray {
+        val random = SecureRandom()
+        val salt = ByteArray(LOV2_SALT_SIZE).also(random::nextBytes)
+        val iv = ByteArray(LOV2_IV_SIZE).also(random::nextBytes)
+        val keyBytes = derivePasswordOnlyAes256Key(masterPassword, salt)
+        val plain = encodeLogins(logins)
+        try {
+            require(plain.size <= LOV2_MAX_BYTES - lov3Header.size - LOV2_SALT_SIZE - LOV2_IV_SIZE - 16)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(lov3Header + salt)
+            val ct = cipher.doFinal(plain)
+            return lov3Header + salt + iv + ct
+        } finally {
+            keyBytes.fill(0)
+            plain.fill(0)
+        }
+    }
+
+    fun importWithPasswordOnly(
+        bytes: ByteArray,
+        masterPassword: String
+    ): List<Login> {
+        require(isLov3Backup(bytes)) { "Format berkas bukan .lov3." }
+        val minSize = lov3Header.size + LOV2_SALT_SIZE + LOV2_IV_SIZE + 16
+        require(bytes.size in minSize..LOV2_MAX_BYTES)
+        val saltStart = lov3Header.size
+        val ivStart = saltStart + LOV2_SALT_SIZE
+        val ctStart = ivStart + LOV2_IV_SIZE
+        val salt = bytes.copyOfRange(saltStart, ivStart)
+        val iv = bytes.copyOfRange(ivStart, ctStart)
+        val keyBytes = derivePasswordOnlyAes256Key(masterPassword, salt)
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(lov3Header + salt)
+            val plain = cipher.doFinal(bytes, ctStart, bytes.size - ctStart)
+            try {
+                decodeLogins(plain)
+            } finally {
+                plain.fill(0)
+            }
+        } finally {
+            keyBytes.fill(0)
+        }
+    }
 
     /**
      * Menghasilkan Secret Key 256-bit bergaya 1Password:
