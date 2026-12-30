@@ -1371,67 +1371,14 @@ internal fun IdentityWalletTab(
                         }
                         onSaveIdentityLogin(existingIdx, PersonalVcWallet.toVaultLogin(signed), false)
                         showEditorSheet = false
-                        onShowMessage("Kartu '${signed.cardTitle}' ditandatangani StrongBox/TEE & disimpan.")
+                        onShowMessage("Kartu '${signed.cardTitle}' disimpan.")
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Tandatangani & Simpan ke Dompet ID")
+                    Text("Simpan Kartu")
                 }
                 Spacer(Modifier.height(14.dp))
             }
-        }
-
-        if (showTechnicalProofDialog) {
-            val prettyJson = remember(vc) {
-                runCatching {
-                    org.json.JSONObject(
-                        PersonalVcWallet.encodeToJson(
-                            vc.copy(photoJpegBase64 = if (vc.photoJpegBase64.isNotBlank()) "<FOTO_TERENKRIPSI>" else "")
-                        )
-                    ).toString(2)
-                }.getOrDefault("{}")
-            }
-            AlertDialog(
-                onDismissRequest = { showTechnicalProofDialog = false },
-                title = { Text("Detail Kriptografi & Bukti VC") },
-                text = {
-                    Column(
-                        modifier = Modifier
-                            .heightIn(max = 360.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Status Tanda Tangan: ${if (isIntegrityValid) "Valid (Tamper-Verified)" else "Perlu diperbarui"} · Suite: ${vc.cryptosuite}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = prettyJson,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            onCopySensitive("VC JSON", PersonalVcWallet.encodeToJson(vc))
-                            showTechnicalProofDialog = false
-                        }
-                    ) { Text("Salin JSON") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showTechnicalProofDialog = false }) { Text("Tutup") }
-                }
-            )
         }
     }
 
