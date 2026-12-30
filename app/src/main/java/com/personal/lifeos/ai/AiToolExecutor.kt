@@ -20,6 +20,7 @@ import com.personal.lifeos.vpn.TunnelKind
 import com.personal.lifeos.vpn.VpnConfigStore
 import com.personal.lifeos.vpn.VpnStateHolder
 import com.personal.lifeos.widget.LifeOsWidgetProvider
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
