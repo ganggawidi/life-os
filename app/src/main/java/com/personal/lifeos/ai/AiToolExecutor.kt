@@ -129,8 +129,10 @@ class AiToolExecutor(private val app: LifeOsApp) {
         if (learnedBlock.isNotBlank()) {
             sb.appendLine(learnedBlock)
         }
-        val jdihCount = runCatching { app.database.workDao().getAllJdihDocumentsSnapshot().size }.getOrDefault(0)
-        val empCount = runCatching { app.database.workDao().getAllEmployeesSnapshot().size }.getOrDefault(0)
+        val allJdihDocs = runCatching { app.database.workDao().getAllJdihDocumentsSnapshot() }.getOrDefault(emptyList())
+        val allEmployees = runCatching { app.database.workDao().getAllEmployeesSnapshot() }.getOrDefault(emptyList())
+        val jdihCount = allJdihDocs.size
+        val empCount = allEmployees.size
         val pendingConfirmCount = runCatching {
             app.database.financeDao().getAllSkippedNotificationsSnapshot()
                 .count { com.personal.lifeos.data.FinanceCategoryCatalog.isPendingConfirmation(it) }
@@ -147,6 +149,64 @@ class AiToolExecutor(private val app: LifeOsApp) {
                 decoded.forEach { d ->
                     val ctx = if (d.context.isNotBlank()) " (${d.context})" else ""
                     sb.appendLine("- [${d.type.label}] ${d.key} => ${d.meaning}$ctx")
+                }
+            }
+
+            // Auto-RAG Data Pegawai Work OS: jika pesan menyebut nama orang/unit, langsung sertakan kecocokan
+            if (allEmployees.isNotEmpty()) {
+                val stopWords = setOf(
+                    "siapa", "itu", "yang", "apa", "dari", "dan", "untuk", "saya", "aku", "kamu", "anda",
+                    "bagaimana", "gimana", "berapa", "tentang", "ada", "bisa", "tolong", "cari", "data",
+                    "pegawai", "nama", "ini", "dengan", "pada", "atau", "yang", "adalah", "dimana", "mana",
+                    "cek", "lihat", "info", "profil", "detail", "apakah", "sudah", "belum", "semua", "daftar"
+                )
+                val tokens = incomingUserMessage.lowercase(Locale.ROOT)
+                    .split(Regex("[^a-z0-9]+"))
+                    .filter { it.length >= 3 && it !in stopWords }
+                    .distinct()
+                if (tokens.isNotEmpty()) {
+                    val empMatches = allEmployees.mapNotNull { e ->
+                        val hayName = e.nama.lowercase(Locale.ROOT)
+                        val hayMeta = "${e.kedudukan} ${e.kategori} ${e.rumpun} ${e.tingkat} ${e.kelUker} ${e.status}".lowercase(Locale.ROOT)
+                        val score = tokens.sumOf { t ->
+                            when {
+                                hayName.contains(t) -> 3
+                                hayMeta.contains(t) -> 1
+                                else -> 0
+                            }
+                        }
+                        if (score >= 3) score to e else null
+                    }.sortedByDescending { it.first }.take(5)
+                    if (empMatches.isNotEmpty()) {
+                        sb.appendLine("KECOCOKAN OTOMATIS DATA PEGAWAI WORK OS:")
+                        empMatches.forEach { (_, e) ->
+                            sb.appendLine(
+                                "- [No.${e.orderNo}] ${e.nama} | Kedudukan: ${e.kedudukan} | Kategori: ${e.kategori} | " +
+                                    "Rumpun: ${e.rumpun} | Tingkat: ${e.tingkat} | Kel Uker: ${e.kelUker} | Status: ${e.status}"
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Auto-RAG JDIH Work OS: langsung sertakan potongan pasal relevan jika cocok
+            if (allJdihDocs.isNotEmpty()) {
+                val allChunks = runCatching { app.database.workDao().getAllJdihChunksSnapshot() }.getOrDefault(emptyList())
+                val jdihHits = com.personal.lifeos.work.JdihDocumentProcessor.searchRelevantChunks(
+                    incomingUserMessage,
+                    allJdihDocs,
+                    allChunks,
+                    limit = 3
+                )
+                if (jdihHits.isNotEmpty()) {
+                    sb.appendLine("KUTIPAN OTOMATIS JDIH WORK OS RELEVAN:")
+                    jdihHits.forEach { hit ->
+                        val d = hit.document
+                        sb.appendLine(
+                            "- [${d.docType} No. ${d.docNumber}/${d.docYear}: ${d.title} | ${hit.chunk.heading}] " +
+                                hit.chunk.content.replace('\n', ' ').take(400)
+                        )
+                    }
                 }
             }
         }
