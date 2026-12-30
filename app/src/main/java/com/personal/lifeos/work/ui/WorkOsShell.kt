@@ -431,6 +431,7 @@ fun WorkOsShell(
                     state = workState,
                     onSaveEmployee = workViewModel::saveEmployee,
                     onDeleteEmployee = workViewModel::deleteEmployee,
+                    onClearAllEmployees = workViewModel::clearAllEmployees,
                     onImportCsvUri = { uri, replace -> workViewModel.importEmployeesFromUri(context, uri, replace) },
                     onImportRawText = workViewModel::importEmployeesFromText
                 )

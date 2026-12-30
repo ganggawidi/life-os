@@ -104,14 +104,42 @@ class WorkOsViewModel(private val app: LifeOsApp) : ViewModel() {
 
     fun importEmployeesFromUri(context: Context, uri: Uri, replaceExisting: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            val raw = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(StandardCharsets.UTF_8) }
+            transient.value = transient.value.copy(
+                isBusy = true,
+                busyLabel = "Membaca file Excel / CSV pegawai..."
+            )
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             }.getOrNull()
-            if (raw.isNullOrBlank()) {
-                transient.value = transient.value.copy(banner = "Gagal membaca berkas CSV pegawai.")
+            if (bytes == null || bytes.isEmpty()) {
+                transient.value = transient.value.copy(
+                    isBusy = false,
+                    busyLabel = "",
+                    banner = "Gagal membaca berkas Excel / CSV pegawai."
+                )
                 return@launch
             }
-            importEmployeesFromText(raw, replaceExisting)
+            val parsedRes = EmployeeCsvImporter.parseBytes(bytes)
+            parsedRes.fold(
+                onSuccess = { parsed ->
+                    if (replaceExisting) {
+                        workDao.clearAllEmployees()
+                    }
+                    workDao.upsertEmployeesBatch(parsed)
+                    transient.value = transient.value.copy(
+                        isBusy = false,
+                        busyLabel = "",
+                        banner = "Berhasil mengimpor ${parsed.size} data pegawai."
+                    )
+                },
+                onFailure = { err ->
+                    transient.value = transient.value.copy(
+                        isBusy = false,
+                        busyLabel = "",
+                        banner = err.message ?: "Gagal membaca berkas Excel / CSV pegawai."
+                    )
+                }
+            )
         }
     }
 

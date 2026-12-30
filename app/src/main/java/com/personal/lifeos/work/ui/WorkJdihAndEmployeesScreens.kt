@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.GridOn
@@ -568,6 +569,7 @@ fun WorkEmployeesScreen(
     state: WorkOsUiState,
     onSaveEmployee: (WorkEmployeeEntity) -> Unit,
     onDeleteEmployee: (String) -> Unit,
+    onClearAllEmployees: () -> Unit,
     onImportCsvUri: (Uri, replaceExisting: Boolean) -> Unit,
     onImportRawText: (String, replaceExisting: Boolean) -> Unit
 ) {
@@ -579,6 +581,7 @@ fun WorkEmployeesScreen(
     var editingEmp by remember { mutableStateOf<WorkEmployeeEntity?>(null) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var showClearAllDialog by remember { mutableStateOf(false) }
 
     val ukerOptions = remember(state.employees) {
         state.employees.map { it.kelUker.trim() }.filter { it.isNotBlank() }.distinct().sorted()
@@ -636,6 +639,15 @@ fun WorkEmployeesScreen(
                         imageVector = if (tableViewMode) Icons.Outlined.ViewAgenda else Icons.Outlined.GridOn,
                         contentDescription = "Ganti Tampilan Tabel / Kartu"
                     )
+                }
+                if (state.employees.isNotEmpty()) {
+                    IconButton(onClick = { showClearAllDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteSweep,
+                            contentDescription = "Hapus Semua Pegawai",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
 
@@ -910,11 +922,35 @@ fun WorkEmployeesScreen(
         )
     }
 
-    // Dialog Impor CSV atau Paste Tabel Excel Langsung
+    // Dialog Konfirmasi Hapus Semua Pegawai
+    if (showClearAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearAllDialog = false },
+            title = { Text("Hapus Semua Data Pegawai?") },
+            text = {
+                Text(
+                    "Menghapus seluruh ${state.employees.size} baris data pegawai saat ini agar Anda dapat mengimpor ulang file Excel (.xlsx) atau CSV yang bersih."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearAllEmployees()
+                        showClearAllDialog = false
+                    }
+                ) { Text("Hapus Semua") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+
+    // Dialog Impor Excel (.xlsx) / CSV atau Paste Tabel Excel Langsung
     if (showImportDialog) {
         var pastedText by remember { mutableStateOf("") }
-        var replaceExisting by remember { mutableStateOf(false) }
-        val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        var replaceExisting by remember { mutableStateOf(state.employees.isNotEmpty()) }
+        val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null) {
                 onImportCsvUri(uri, replaceExisting)
                 showImportDialog = false
@@ -922,11 +958,11 @@ fun WorkEmployeesScreen(
         }
         AlertDialog(
             onDismissRequest = { showImportDialog = false },
-            title = { Text("Impor Data Pegawai (CSV / Excel)") },
+            title = { Text("Impor Data Pegawai (Excel / CSV)") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Mendukung kolom: NO, NAMA, KEDUDUKAN, KATEGORI, RUMPUN, TINGKAT, KEL UKER, STATUS. Anda bisa memilih berkas .csv ATAU langsung copy-paste baris dari Excel di bawah ini.",
+                        text = "Mendukung file Excel (.xlsx) maupun CSV langsung dari HP, atau copy-paste tabel Excel. Kolom otomatis: NO, NAMA, KEDUDUKAN, KATEGORI, RUMPUN, TINGKAT, KEL UKER, STATUS.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -935,12 +971,12 @@ fun WorkEmployeesScreen(
                         Text("Ganti (timpa) seluruh daftar pegawai lama", style = MaterialTheme.typography.bodySmall)
                     }
                     OutlinedButton(
-                        onClick = { csvPicker.launch("*/*") },
+                        onClick = { filePicker.launch("*/*") },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Pilih File CSV dari HP")
+                        Text("Pilih File Excel (.xlsx) / CSV")
                     }
                     OutlinedTextField(
                         value = pastedText,
