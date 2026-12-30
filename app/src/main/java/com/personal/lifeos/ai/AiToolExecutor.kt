@@ -169,14 +169,15 @@ class AiToolExecutor(private val app: LifeOsApp) {
                     val empMatches = allEmployees.mapNotNull { e ->
                         val hayName = e.nama.lowercase(Locale.ROOT)
                         val hayMeta = "${e.kedudukan} ${e.kategori} ${e.rumpun} ${e.tingkat} ${e.kelUker} ${e.status}".lowercase(Locale.ROOT)
-                        val score = tokens.sumOf { t ->
-                            when {
+                        var score = 0
+                        for (t in tokens) {
+                            score += when {
                                 hayName.contains(t) -> 3
                                 hayMeta.contains(t) -> 1
                                 else -> 0
                             }
                         }
-                        if (score >= 3) score to e else null
+                        if (score >= 3) Pair(score, e) else null
                     }.sortedByDescending { it.first }.take(5)
                     if (empMatches.isNotEmpty()) {
                         sb.appendLine("KECOCOKAN OTOMATIS DATA PEGAWAI WORK OS:")
